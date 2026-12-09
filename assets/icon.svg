@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-label="editor-lite">
+  <rect width="256" height="256" rx="56" fill="#15171b"/>
+  <rect x="6" y="6" width="244" height="244" rx="50" fill="none" stroke="#2a2d33" stroke-width="2"/>
+  <text x="120" y="172" font-family="Inter, 'Segoe UI', system-ui, sans-serif"
+        font-size="132" font-weight="600" fill="#f2f3f5" text-anchor="middle">e</text>
+  <path d="M166 80 L198 60" stroke="#e0a458" stroke-width="14" stroke-linecap="round"/>
+</svg>
