@@ -21,8 +21,8 @@ $root = "dist/$name"
 Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $root | Out-Null
 
-Copy-Item -Path $bin -Destination "$root/editor-lite.exe"
-Copy-Item -Path README.md, LICENSE, "assets/icon.svg" -Destination $root
+Copy-Item $bin "$root/editor-lite.exe"
+Copy-Item README.md, LICENSE, "assets/icon.svg" $root
 
 @"
 editor-lite $version — Windows x64 portable

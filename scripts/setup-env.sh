@@ -77,4 +77,3 @@ if [ -x "$REPO/target/debug/editor-lite" ]; then
 else
   echo "还没构建 editor-lite，构建后再跑：cargo build && ./target/debug/editor-lite --snap /tmp/x.png"
 fi
-

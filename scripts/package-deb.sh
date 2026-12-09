@@ -60,4 +60,3 @@ EOF
 mkdir -p dist
 dpkg-deb --root-owner-group --build "$ROOT" "dist/$NAME.deb" >/dev/null
 echo "built dist/$NAME.deb"
-
