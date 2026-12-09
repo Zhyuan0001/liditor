@@ -14,7 +14,7 @@ permissions:
 env:
   RUNE_REV: f118ed6f0aa1920ee2f3f773f9ad4f600658bff9
   RUNE_REPO: https://github.com/anomalyco/rune.git
-  VERSION: "0.1.1"
+  VERSION: "0.2.0"
   CARGO_TERM_COLOR: always
 
 jobs:
@@ -103,8 +103,12 @@ jobs:
           name: editor-lite ${{ env.VERSION }} — portable
           body: |
             No-install builds of editor-lite. Windows and Linux only; there is no Mac artifact.
-            0.1.1 adds a real menu bar (File / Edit / View / Help), a Settings panel, native
-            Open file / Open folder dialogs, and hides the Windows console window.
+            0.2.0 is the daily-driver pass: Save As, EOL/BOM/encoding handling, external-change
+            conflict detection, case/word/regex find and project search, fuzzy palette, lazy
+            file tree with new/rename/delete, Hot Exit session backup, incremental LSP with
+            definition/hover/completion, scrollable PROBLEMS, debounced section-cached Markdown
+            preview, Vim operators/text objects/`.` repeat/`:s`, line operations, split view,
+            and an external `~/.config/editor-lite/config.toml`. No `build.rs` any more.
 
             - **Windows x64** — `editor-lite-${{ env.VERSION }}-windows-x64-portable.zip`.
               Extract and run `editor-lite.exe`. Built with the static MSVC runtime, so no
@@ -117,10 +121,11 @@ jobs:
               `~/rune-env/env.sh`.
             - `SHA256SUMS.txt` covers both archives.
 
-            Still the same lightweight editor: tabs, find/replace, command palette, Vim mode,
-            four themes, LSP diagnostics, session restore. Known limits: release headless
-            `--snap/--at` hangs (window mode is fine), IME and HiDPI are only verified on
-            Linux/X11, and Vim is a subset.
+            Still deliberately small: no plugins, extension marketplace, terminal, debugger or
+            Git panel. LSP is read-only. Session restores the cursor but not an exact pixel
+            scroll offset. Vim is a common subset, not registers/macros/visual-block. IME and
+            HiDPI are only verified on Linux/X11; the Windows build is linked and inspected in
+            CI, not launched on a physical desktop.
           files: |
             artifacts/*.zip
             artifacts/*.tar.gz
