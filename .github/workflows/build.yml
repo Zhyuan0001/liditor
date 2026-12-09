@@ -5,6 +5,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 # Rune is consumed as a path dependency at this exact revision, cloned next to this repo
 # (`../rune`). Bump RUNE_REV and Cargo.lock together, or the vendor patches stop matching.
 env:
@@ -40,6 +43,22 @@ jobs:
       - name: Build
         run: cargo build
       - name: Headless regression (11 cases)
+        id: smoke
+        continue-on-error: true
         env:
           VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.x86_64.json
-        run: python3 tests/smoke.py target/debug/editor-lite
+        run: |
+          set +e
+          { echo "--- target/debug ---"; ls -l target/debug; echo "--- smoke ---"; python3 tests/smoke.py target/debug/editor-lite; } 2>&1 | tee smoke.log
+          exit ${PIPESTATUS[0]}
+      - name: Publish smoke log
+        if: always()
+        run: |
+          git config user.name "ci"
+          git config user.email "ci@users.noreply.github.com"
+          git add smoke.log
+          git commit -m "ci: smoke log [skip ci]" || true
+          git push || true
+      - name: Fail job when smoke failed
+        if: steps.smoke.outcome == 'failure'
+        run: exit 1
