@@ -1,0 +1,45 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+# Rune is consumed as a path dependency at this exact revision, cloned next to this repo
+# (`../rune`). Bump RUNE_REV and Cargo.lock together, or the vendor patches stop matching.
+env:
+  RUNE_REV: f118ed6f0aa1920ee2f3f773f9ad4f600658bff9
+  RUNE_REPO: https://github.com/anomalyco/rune.git
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    # Linux only for the first green run. Windows/macOS are added once this job is stable.
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rune checkout at the pinned revision
+        run: |
+          git clone --filter=blob:none --no-checkout "$RUNE_REPO" ../rune
+          git -C ../rune fetch --depth 1 origin "$RUNE_REV"
+          git -C ../rune checkout FETCH_HEAD
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.1"
+      - name: Build/run deps (software Vulkan; the runner has no GPU)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon-dev libx11-dev libxcb1-dev libwayland-dev mesa-vulkan-drivers
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: pyright for the two LSP cases
+        run: npm i -g pyright
+      - name: Build
+        run: cargo build
+      - name: Headless regression (11 cases)
+        env:
+          VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.x86_64.json
+        run: python3 tests/smoke.py target/debug/editor-lite
