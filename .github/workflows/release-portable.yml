@@ -14,7 +14,7 @@ permissions:
 env:
   RUNE_REV: f118ed6f0aa1920ee2f3f773f9ad4f600658bff9
   RUNE_REPO: https://github.com/anomalyco/rune.git
-  VERSION: "0.1.0"
+  VERSION: "0.1.1"
   CARGO_TERM_COLOR: always
 
 jobs:
@@ -103,6 +103,8 @@ jobs:
           name: editor-lite ${{ env.VERSION }} — portable
           body: |
             No-install builds of editor-lite. Windows and Linux only; there is no Mac artifact.
+            0.1.1 adds a real menu bar (File / Edit / View / Help), a Settings panel, native
+            Open file / Open folder dialogs, and hides the Windows console window.
 
             - **Windows x64** — `editor-lite-${{ env.VERSION }}-windows-x64-portable.zip`.
               Extract and run `editor-lite.exe`. Built with the static MSVC runtime, so no
@@ -112,13 +114,13 @@ jobs:
             - **Linux x86_64** — `editor-lite-${{ env.VERSION }}-linux-x86_64-portable.tar.gz`.
               Built on Ubuntu 22.04 (glibc 2.35+). Needs `libxkbcommon` and a Vulkan loader;
               on a GPU-less box run the bundled `setup-env.sh` once, then source
-              `~/.rune-env/env.sh`.
+              `~/rune-env/env.sh`.
             - `SHA256SUMS.txt` covers both archives.
 
-            The editor is still the same 0.1.0 build: tabs, find/replace, command palette,
-            Vim mode, four themes, LSP diagnostics, session restore. Known limits: release
-            headless `--snap/--at` hangs (window mode is fine), IME and HiDPI are only
-            verified on Linux/X11, and Vim is a subset.
+            Still the same lightweight editor: tabs, find/replace, command palette, Vim mode,
+            four themes, LSP diagnostics, session restore. Known limits: release headless
+            `--snap/--at` hangs (window mode is fine), IME and HiDPI are only verified on
+            Linux/X11, and Vim is a subset.
           files: |
             artifacts/*.zip
             artifacts/*.tar.gz
