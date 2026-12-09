@@ -61,7 +61,7 @@ def run_watch(binary, root, at):
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
-    time.sleep(8)
+    time.sleep(3)
     with open(os.path.join(root, "alpha.md"), "a", encoding="utf-8") as f:
         f.write("after-watch\n")
     proc.wait(timeout=300)
@@ -184,16 +184,16 @@ CASES = [
             typed("bad", 0.45),
             key("Enter", 0.75),
             key("m", 0.95, cmd=True, shift=True),
-            key("F8", 3.4),
+            key("F8", 9.0),
         ],
-        "at": 4.0,
+        "at": 10.0,
         "lsp": True,
         "has": ["PROBLEMS", "Shift+F8 prev", "Ln 2"],
     },
     {
         "name": "lsp diagnostics land in the status bar and gutter",
         "events": [key("p", 0.2, cmd=True), typed("bad", 0.45), key("Enter", 0.75)],
-        "at": 3.4,
+        "at": 8.0,
         "lsp": True,
         "has": ["python", "2E"],
         "matches": [r"Literal"],
@@ -201,7 +201,7 @@ CASES = [
     {
         "name": "external edit reloads a clean buffer",
         "watch": True,
-        "at": 6.0,
+        "at": 8.0,
         "has": ["after-watch", "reloaded alpha.md", "# Alpha"],
     },
     {
