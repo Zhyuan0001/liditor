@@ -23,7 +23,15 @@ EDITOR_ROOT=/path/to/project cargo run
 
 - 已在 GitHub 托管 runner 上跑绿：Linux、无 GPU、lavapipe，**11/11 通过**，用时约 4 分钟（构建 + 回归）。
 - `RUNE_REV` 与 `Cargo.lock` 必须成对升；纯文本镜像不提交锁文件，CI 现场解析。
-- Windows/macOS 没有放进矩阵：这两个平台一次都没在真实 runner 上跑过，等 Linux 绿了再加，免得把“没验证”伪装成“跨平台支持”。
+- 常规 CI 只跑 Linux。Windows 只在 `release-portable.yml` 里构建：`windows-latest` 上真实链接通过，但还没在物理 Windows 机器上启动过，所以不把常规 CI 扩成双平台矩阵。
+
+## 便携版（Windows / Linux）
+
+免安装压缩包在 [v0.1.0 Release](https://github.com/Zhyuan0001/editor-lite/releases/tag/v0.1.0)：Windows x64 的 `.zip`（解压后直接跑 `editor-lite.exe`）和 Linux x86_64 的 `.tar.gz`（解压后 `EDITOR_ROOT=... ./editor-lite`）。没有 macOS 包。
+
+- Windows 用静态 MSVC runtime 链接，不需要 VC++ 运行库；渲染走 Direct3D 12，没独显时可用 WARP。首个 0.1.0 的 exe 是 console 子系统，双击会附带一个命令行窗口，不影响编辑窗口。
+- Linux 在 Ubuntu 22.04 上构建，要求 glibc 2.35+；需要 `libxkbcommon` 和 Vulkan loader。无 GPU 的机器先跑包内的 `setup-env.sh`，再 `. ~/rune-env/env.sh`。
+- 两个包都只含二进制、README、LICENSE、SVG 图标和说明文本；版本号在 `Cargo.toml`，发新版时改 `.release-trigger` 触发 workflow。
 
 ## 本地打包（.deb）
 
@@ -80,7 +88,8 @@ python3 tests/smoke.py target/debug/editor-lite
 - release 二进制的**无头** `--snap/--at` 路径会卡在 `do_epoll_wait`；窗口模式（Xvfb）正常，所以回归走 debug，分发包用 release
 - 没有 release 帧时间；所有性能数字来自 debug + lavapipe 软件 Vulkan，不代表真实帧时间
 - IME 未在真机验证；`rgb`/`clear-type` 未在真实 LCD 验彩边；`auto` 只在 X11 `xrdb` 回退分支验过
-- Wayland/Windows/macOS 的 DPI、打包、构建都没有真机证据
+- Wayland/Windows/macOS 的 DPI、打包、构建都没有真机证据；Windows 版只在 runner 上完成编译和链接，没有在物理 Windows 上启动过
+- 0.1.0 的 Windows exe 还是 console 子系统，双击会多一个命令行窗口；下个版本再用 `windows_subsystem` 属性收掉
 - Vim 是子集：无系统剪贴板寄存器、无宏/标记/块选择；ex 只认少数命令
 - 外部改动监听是轮询，不是 inotify/FSEvents；会话恢复只在同一 `EDITOR_ROOT` 下生效
 
