@@ -237,8 +237,7 @@
 
     fn new_doc(&mut self) {
         let n = self.docs.len() + 1;
-        let mut edit = TextEdit::new(format!("# untitled {n}\n"));
-        edit.set_caret(0);
+        let edit = TextEdit::new(String::new());
         let saved = edit.text.clone();
         self.docs.push(Doc {
             path: None,
