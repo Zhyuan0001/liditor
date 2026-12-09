@@ -1,0 +1,26 @@
+[package]
+name = "editor-lite"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "A native editor that sits between a notepad and an IDE, drawn entirely by Rune"
+publish = false
+
+[dependencies]
+serde_json = "1"
+rune = { path = "../rune/crates/rune" }
+rune-kit = { path = "../rune/crates/rune-kit", features = ["markdown", "mermaid", "math"] }
+
+[profile.release]
+debug = 1
+
+[patch.crates-io]
+wgpu-hal = { path = "../rune/vendor/wgpu-hal" }
+naga = { path = "../rune/vendor/naga" }
+winit = { path = "../rune/vendor/winit" }
+sctk-adwaita = { path = "../rune/vendor/sctk-adwaita" }
+parley_engine = { path = "../rune/vendor/parley_engine" }
+accesskit_windows = { path = "../rune/vendor/accesskit_windows" }
+accesskit_atspi_common = { path = "../rune/vendor/accesskit_atspi_common" }
+accesskit_unix = { path = "../rune/vendor/accesskit_unix" }
+accesskit_macos = { path = "../rune/vendor/accesskit_macos" }
