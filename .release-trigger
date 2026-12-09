@@ -1,3 +1,3 @@
-editor-lite portable release 0.1.1
+editor-lite portable release 0.2.0
 
-Rebuild attempt 3: the first 0.1.1 archives bundled the stale 0.1.0 README. This run rebuilds both archives from the README that documents the menu bar, Settings and native dialogs.
+Gemini review upgrade pass: Save As, encoding/EOL/BOM, conflict detection, find modes, fuzzy palette, lazy tree CRUD, Hot Exit, incremental LSP navigation, scrollable PROBLEMS, cached Markdown preview, Vim operators/text objects/:s, line ops, split view and external config. No build.rs.
