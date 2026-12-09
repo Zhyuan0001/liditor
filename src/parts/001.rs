@@ -205,6 +205,10 @@ struct App {
     files: Vec<PathBuf>,
     docs: Vec<Doc>,
     active: usize,
+    /// Which top menu is open; only one at a time.
+    menu: Option<Menu>,
+    settings_open: bool,
+    help_open: bool,
     preview: bool,
     palette: Option<Palette>,
     find: Option<Find>,
