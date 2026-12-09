@@ -2,3 +2,4 @@ editor-lite portable release 0.1.1
 
 Bump this file (or run the workflow manually) to build and publish the
 Windows and Linux no-install archives.
+Release attempt 2: the previous workflow ran against a truncated src/parts/009.rs.
