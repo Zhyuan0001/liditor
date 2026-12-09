@@ -70,19 +70,50 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .justify_between()
         .padding(12.0)
         .fill(t.card)
-        .child(text("Rune Edit").font(type_::TITLE).color(t.text))
         .child(
-            el()
-                .key("toggle-preview")
-                .role("button")
-                .label("Preview")
-                .h(24.0)
-                .padding(9.0)
-                .radius(6.0)
-                .fill(if s.preview { tok::accent(0, true) } else { t.control_off })
-                .center()
-                .child(text(if cfg!(target_os = "macos") { "⌘E preview" } else { "Ctrl+E preview" }).font(type_::SECTION).color(if s.preview { t.bg } else { t.text_secondary }))
-                .on_press(|s: &mut App| s.preview = !s.preview),
+            row()
+                .items_center()
+                .gap(3.0)
+                .child(text("editor-lite").font(type_::TITLE).color(t.text).padding(6.0))
+                .child(top_menu_button("File", Menu::File, s.menu == Some(Menu::File), &t))
+                .child(top_menu_button("Edit", Menu::Edit, s.menu == Some(Menu::Edit), &t))
+                .child(top_menu_button("View", Menu::View, s.menu == Some(Menu::View), &t))
+                .child(top_menu_button("Help", Menu::Help, s.menu == Some(Menu::Help), &t)),
+        )
+        .child(
+            row()
+                .items_center()
+                .gap(6.0)
+                .child(
+                    el()
+                        .key("toggle-preview")
+                        .role("button")
+                        .label("Preview")
+                        .h(24.0)
+                        .padding(9.0)
+                        .radius(6.0)
+                        .fill(if s.preview { tok::accent(0, true) } else { t.control_off })
+                        .center()
+                        .child(text(if cfg!(target_os = "macos") { "⌘E preview" } else { "Ctrl+E preview" }).font(type_::SECTION).color(if s.preview { t.bg } else { t.text_secondary }))
+                        .on_press(|s: &mut App| s.preview = !s.preview),
+                )
+                .child(
+                    el()
+                        .key("settings-toggle")
+                        .role("button")
+                        .label("Settings")
+                        .h(24.0)
+                        .padding(9.0)
+                        .radius(6.0)
+                        .fill(if s.settings_open { tok::accent(0, true) } else { t.control_off })
+                        .center()
+                        .child(text("Settings").font(type_::SECTION).color(if s.settings_open { t.bg } else { t.text_secondary }))
+                        .on_press(|s: &mut App| {
+                            s.settings_open = !s.settings_open;
+                            s.menu = None;
+                            s.help_open = false;
+                        }),
+                ),
         );
 
     let mut tabs = row().w_full().h(TAB_H).items_center().gap(2.0).padding(6.0).fill(t.bg);
@@ -117,7 +148,9 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
                 .color(oklcha(0.72, 0.02, 265.0, 1.0)),
         );
 
-    let body = if s.goto.is_some() {
+    let body = if s.help_open {
+        help_panel(&t)
+    } else if s.goto.is_some() {
         goto_view(s, &t)
     } else if s.ex.is_some() {
         ex_view(s, &t)
@@ -131,8 +164,9 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         } else {
             0.0
         };
-        let chrome = 40.0 + 34.0 + 24.0 + if s.find.as_ref().map(|f| f.replace.is_some()).unwrap_or(false) { 76.0 } else if s.find.is_some() { 38.0 } else { 0.0 } + problems_h;
+        let chrome = 40.0 + 34.0 + 24.0 + if s.menu.is_some() { 38.0 } else { 0.0 } + if s.find.as_ref().map(|f| f.replace.is_some()).unwrap_or(false) { 76.0 } else if s.find.is_some() { 38.0 } else { 0.0 } + problems_h;
         let pane_h = (view_h - chrome - 6.0).max(180.0);
+        let blank_new = s.docs.get(s.active).map(|d| d.path.is_none() && d.edit.text.is_empty()).unwrap_or(false);
         let main = if s.preview {
             let d = &s.docs[s.active];
             row()
@@ -155,7 +189,13 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
                         ),
                 )
         } else {
-            row().w_full().grow(1.0).child(editor(s, &k, &t, pane_h, None))
+            row().w_full().grow(1.0).child(
+                if blank_new {
+                    welcome(&t, pane_h)
+                } else {
+                    editor(s, &k, &t, pane_h, None)
+                },
+            )
         };
         row()
             .w_full()
@@ -171,6 +211,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
                     .child(main)
                     .child(if s.problems_open { problems_panel(s, &t) } else { col().w_full().h(0.0) }),
             )
+            .child(if s.settings_open { settings_panel(s, &t) } else { col().w(0.0) })
     };
 
     col()
@@ -178,6 +219,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .h_full()
         .fill(t.bg)
         .child(top)
+        .child(if s.menu.is_some() { menu_strip(s, &t) } else { col().h(0.0) })
         .child(tabs)
         .child(body)
         .child(status)
@@ -278,6 +320,18 @@ fn on_key(s: &mut App, e: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return true;
     }
+    if e.is_command('o') {
+        if e.mods.shift {
+            pick_folder(s, tx);
+        } else {
+            pick_file(s, tx);
+        }
+        return true;
+    }
+    if let Key::Function(1) = e.key {
+        s.help_open = !s.help_open;
+        return true;
+    }
     if e.is_command('s') {
         s.save();
         return true;
@@ -298,4 +352,3 @@ fn on_key(s: &mut App, e: &KeyEvent, tx: &mut Tx) -> bool {
         s.zoom = (s.zoom - 0.1).clamp(0.7, 2.0);
         return true;
     }
-
