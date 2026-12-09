@@ -36,6 +36,9 @@ fn init() -> App {
         files,
         docs: Vec::new(),
         active: 0,
+        menu: None,
+        settings_open: false,
+        help_open: false,
         preview: false,
         palette: None,
         find: None,
@@ -298,4 +301,3 @@ fn tab(s: &App, i: usize, t: &tok::Theme) -> El {
         .size(16.0, 16.0)
         .radius(4.0)
         .center()
-
