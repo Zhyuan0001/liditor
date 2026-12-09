@@ -34,7 +34,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libxkbcommon-dev libx11-dev libxcb1-dev libwayland-dev mesa-vulkan-drivers
+            libxkbcommon-dev libx11-dev libxcb1-dev libwayland-dev \
+            libvulkan1 mesa-vulkan-drivers vulkan-tools
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -45,11 +46,15 @@ jobs:
       - name: Headless regression (11 cases)
         id: smoke
         continue-on-error: true
-        env:
-          VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.x86_64.json
         run: |
           set +e
-          { echo "--- target/debug ---"; ls -l target/debug; echo "--- smoke ---"; python3 tests/smoke.py target/debug/editor-lite; } 2>&1 | tee smoke.log
+          ICD=$(ls /usr/share/vulkan/icd.d/*lvp*.json 2>/dev/null | head -1)
+          {
+            echo "--- target/debug ---"; ls -l target/debug
+            echo "--- icd ---"; echo "ICD=$ICD"; ls -l /usr/share/vulkan/icd.d || true
+            echo "--- smoke ---"
+            VK_ICD_FILENAMES="$ICD" VK_DRIVER_FILES="$ICD" python3 tests/smoke.py target/debug/editor-lite
+          } 2>&1 | tee smoke.log
           exit ${PIPESTATUS[0]}
       - name: Publish smoke log
         if: always()
