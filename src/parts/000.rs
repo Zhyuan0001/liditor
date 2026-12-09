@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use rune::tok::{self, type_};
 use rune::{
-    AppSpec, Cx, El, FontSmoothing, Key, KeyEvent, ScrollSpec, Span, TextEdit, Tx, Waker, col, el, oklch,
+    AppSpec, Cx, El, FileDialogOptions, FontSmoothing, Key, KeyEvent, ScrollSpec, Span, TextEdit, Tx, Waker, col, el, oklch,
     oklcha, row,
     text, text_input,
 };
@@ -298,3 +298,4 @@ mod lsp {
 
         /// Handshake. Capabilities say "I want diagnostics and versioned pushes"; nothing else.
         pub fn initialize(&mut self) {
+

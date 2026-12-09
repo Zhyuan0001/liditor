@@ -9,5 +9,7 @@
 //! concatenates the parts into `OUT_DIR/main.rs` before compilation.
 
 #![forbid(unsafe_code)]
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 include!(concat!(env!("OUT_DIR"), "/main.rs"));
+
