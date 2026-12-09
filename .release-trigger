@@ -1,5 +1,3 @@
 editor-lite portable release 0.1.1
 
-Bump this file (or run the workflow manually) to build and publish the
-Windows and Linux no-install archives.
-Release attempt 2: the previous workflow ran against a truncated src/parts/009.rs.
+Rebuild attempt 3: the first 0.1.1 archives bundled the stale 0.1.0 README. This run rebuilds both archives from the README that documents the menu bar, Settings and native dialogs.
