@@ -1,0 +1,128 @@
+name: release-portable
+
+# One intentional trigger file keeps this out of the normal CI loop:
+# bump .release-trigger when you want new portable archives.
+on:
+  push:
+    paths:
+      - ".release-trigger"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  RUNE_REV: f118ed6f0aa1920ee2f3f773f9ad4f600658bff9
+  RUNE_REPO: https://github.com/anomalyco/rune.git
+  VERSION: "0.1.0"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    name: Linux x64 portable
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rune checkout at the pinned revision
+        run: |
+          git clone --filter=blob:none --no-checkout "$RUNE_REPO" ../rune
+          git -C ../rune fetch --depth 1 origin "$RUNE_REV"
+          git -C ../rune checkout FETCH_HEAD
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.1"
+      - name: Build deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon-dev libx11-dev libxcb1-dev libwayland-dev \
+            libvulkan1 mesa-vulkan-drivers
+      - name: Release build
+        env:
+          CARGO_PROFILE_RELEASE_DEBUG: "false"
+          CARGO_PROFILE_RELEASE_STRIP: symbols
+        run: cargo build --release
+      - name: Package tarball
+        run: bash scripts/package-portable.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-portable
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  windows:
+    name: Windows x64 portable
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rune checkout at the pinned revision
+        run: |
+          git clone --filter=blob:none --no-checkout "$RUNE_REPO" ../rune
+          git -C ../rune fetch --depth 1 origin "$RUNE_REV"
+          git -C ../rune checkout FETCH_HEAD
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.1"
+      - name: Release build (static MSVC runtime)
+        env:
+          RUSTFLAGS: "-C target-feature=+crt-static"
+          CARGO_PROFILE_RELEASE_DEBUG: "false"
+          CARGO_PROFILE_RELEASE_STRIP: symbols
+        run: cargo build --release
+      - name: Package zip
+        shell: pwsh
+        run: ./scripts/package-portable.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-portable
+          path: dist/*.zip
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Checksums
+        run: |
+          cd artifacts
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.VERSION }}
+          name: editor-lite ${{ env.VERSION }} — portable
+          body: |
+            No-install builds of editor-lite. Windows and Linux only; there is no Mac artifact.
+
+            - **Windows x64** — `editor-lite-${{ env.VERSION }}-windows-x64-portable.zip`.
+              Extract and run `editor-lite.exe`. Built with the static MSVC runtime, so no
+              Visual C++ redistributable is needed. Rendering uses Direct3D 12; WARP works
+              when there is no GPU. Built on GitHub's `windows-latest` runner and linked
+              successfully, but not yet launched on a physical Windows machine.
+            - **Linux x86_64** — `editor-lite-${{ env.VERSION }}-linux-x86_64-portable.tar.gz`.
+              Built on Ubuntu 22.04 (glibc 2.35+). Needs `libxkbcommon` and a Vulkan loader;
+              on a GPU-less box run the bundled `setup-env.sh` once, then source
+              `~/.rune-env/env.sh`.
+            - `SHA256SUMS.txt` covers both archives.
+
+            The editor is still the same 0.1.0 build: tabs, find/replace, command palette,
+            Vim mode, four themes, LSP diagnostics, session restore. Known limits: release
+            headless `--snap/--at` hangs (window mode is fine), IME and HiDPI are only
+            verified on Linux/X11, and Vim is a subset.
+          files: |
+            artifacts/*.zip
+            artifacts/*.tar.gz
+            artifacts/SHA256SUMS.txt
+          fail_on_unmatched_files: true
+          draft: false
+          prerelease: false
