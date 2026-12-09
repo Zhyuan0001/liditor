@@ -19,11 +19,11 @@ EDITOR_ROOT=/path/to/project cargo run
 
 ## CI
 
-`.github/workflows/build.yml` **先只跑 Linux**：一个 job 里 checkout、按固定提交浅克隆 Rune 到 `../rune`、装 `libxkbcommon-dev libx11-dev libxcb1-dev libwayland-dev mesa-vulkan-drivers` 和 pyright、`cargo build`，然后用 `VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json` 跑整套无头回归。
+`.github/workflows/build.yml` **先只跑 Linux**：一个 job 里 checkout、按固定提交浅克隆 Rune 到 `../rune`、装 `libxkbcommon-dev libx11-dev libxcb1-dev libwayland-dev libvulkan1 mesa-vulkan-drivers vulkan-tools` 和 pyright、`cargo build`，然后自动挑 `/usr/share/vulkan/icd.d/lvp_icd.json` 作为 `VK_ICD_FILENAMES` 跑整套无头回归。
 
+- 已在 GitHub 托管 runner 上跑绿：Linux、无 GPU、lavapipe，**11/11 通过**，用时约 4 分钟（构建 + 回归）。
 - `RUNE_REV` 与 `Cargo.lock` 必须成对升；纯文本镜像不提交锁文件，CI 现场解析。
 - Windows/macOS 没有放进矩阵：这两个平台一次都没在真实 runner 上跑过，等 Linux 绿了再加，免得把“没验证”伪装成“跨平台支持”。
-- 这套 CI 还在等第一盏绿灯。
 
 ## 本地打包（.deb）
 
@@ -73,7 +73,7 @@ cargo build
 python3 tests/smoke.py target/debug/editor-lite
 ```
 
-11 个用例，不比较像素：用 `--script` 驱动真实二进制，断言 `--tree` 导出的文本、状态栏、面板标题、选区落点，以及保存用例真正写到磁盘的内容。软件渲染下约 8–9 分钟；没有 pyright 时两条 LSP 用例 SKIP。
+11 个用例，不比较像素：用 `--script` 驱动真实二进制，断言 `--tree` 导出的文本、状态栏、面板标题、选区落点，以及保存用例真正写到磁盘的内容。本地软件渲染下约 8 分钟，CI 上约 41 秒；没有 pyright 时两条 LSP 用例 SKIP。
 
 ## 已知限制
 
