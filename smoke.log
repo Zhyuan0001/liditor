@@ -1,0 +1,53 @@
+--- target/debug ---
+total 786980
+drwxr-xr-x 104 runner runner      4096 Dec  9 11:51 build
+drwxr-xr-x   2 runner runner     69632 Dec  9 11:54 deps
+-rwxr-xr-x   2 runner runner 807722448 Dec  9 11:54 editor-lite
+-rw-r--r--   1 runner runner    128579 Dec  9 11:54 editor-lite.d
+drwxr-xr-x   2 runner runner      4096 Dec  9 11:51 examples
+drwxr-xr-x   2 runner runner      4096 Dec  9 11:51 incremental
+--- smoke ---
+FAIL  opens the first markdown file  (0.0s)
+      exit 2
+stderr: no GPU adapter: No suitable graphics adapter found; noop support not compiled in, vulkan drivers/libraries could not be loaded, metal support not compiled in, dx12 support not compiled in, gl support not compiled in, webgpu support not compiled in
+
+FAIL  quick open filters to one file and opens it  (0.0s)
+      exit 2
+stderr: no GPU adapter: No suitable graphics adapter found; noop support not compiled in, vulkan drivers/libraries could not be loaded, metal support not compiled in, dx12 support not compiled in, gl support not compiled in, webgpu support not compiled in
+
+FAIL  find reports a single match  (0.0s)
+      exit 2
+stderr: no GPU adapter: No suitable graphics adapter found; noop support not compiled in, vulkan drivers/libraries could not be loaded, metal support not compiled in, dx12 support not compiled in, gl support not compiled in, webgpu support not compiled in
+
+FAIL  project search lists hits and jumps to one  (0.0s)
+      exit 2
+stderr: no GPU adapter: No suitable graphics adapter found; noop support not compiled in, vulkan drivers/libraries could not be loaded, metal support not compiled in, dx12 support not compiled in, gl support not compiled in, webgpu support not compiled in
+
+FAIL  look cycles past dark and light into sepia  (0.0s)
+      exit 2
+stderr: no GPU adapter: No suitable graphics adapter found; noop support not compiled in, vulkan drivers/libraries could not be loaded, metal support not compiled in, dx12 support not compiled in, gl support not compiled in, webgpu support not compiled in
+
+FAIL  typing then saving writes the file  (0.0s)
+      exit 2
+stderr: no GPU adapter: No suitable graphics adapter found; noop support not compiled in, vulkan drivers/libraries could not be loaded, metal support not compiled in, dx12 support not compiled in, gl support not compiled in, webgpu support not compiled in
+
+FAIL  problems panel opens and F8 walks diagnostics  (0.0s)
+      exit 2
+stderr: no GPU adapter: No suitable graphics adapter found; noop support not compiled in, vulkan drivers/libraries could not be loaded, metal support not compiled in, dx12 support not compiled in, gl support not compiled in, webgpu support not compiled in
+
+FAIL  lsp diagnostics land in the status bar and gutter  (0.0s)
+      exit 2
+stderr: no GPU adapter: No suitable graphics adapter found; noop support not compiled in, vulkan drivers/libraries could not be loaded, metal support not compiled in, dx12 support not compiled in, gl support not compiled in, webgpu support not compiled in
+
+FAIL  external edit reloads a clean buffer  (3.0s)
+      exit 2
+FAIL  session restore reopens tabs and the look  (0.0s)
+      exit 2
+stderr: no GPU adapter: No suitable graphics adapter found; noop support not compiled in, vulkan drivers/libraries could not be loaded, metal support not compiled in, dx12 support not compiled in, gl support not compiled in, webgpu support not compiled in
+
+FAIL  light theme and wrap switch without losing the file  (0.0s)
+      exit 2
+stderr: no GPU adapter: No suitable graphics adapter found; noop support not compiled in, vulkan drivers/libraries could not be loaded, metal support not compiled in, dx12 support not compiled in, gl support not compiled in, webgpu support not compiled in
+
+
+0/11 passed in 3.1s
