@@ -1,3 +1,8 @@
-editor-lite portable release 0.2.3
+editor-lite portable release 0.2.4
 
-Chinese command palette: every command shows a Chinese name and matches Chinese search terms such as 切换 / 保存 / 分屏. Built on the 0.2.2 runtime language switch; smoke suite is now 13 cases including the live language flip and Chinese command search.
+A language server per language: a .py file gets pyright, a .c file gets clangd, a .rs file gets
+rust-analyzer, and several run at once. [lsp] in config.toml switches one off or names the
+command line, so c = "clangd --compile-commands-dir=build" points a large project at its build,
+and the opened folder is announced as the workspace so clangd and rust-analyzer index it
+themselves. Under that: src/main.rs (5,156 lines) is now ten topic modules, six defects found
+while writing the tests are fixed, and the smoke suite grows from 13 to 31 cases.
