@@ -3505,6 +3505,7 @@ fn menu_strip(s: &App, t: &tok::Theme) -> El {
                 .child(menu_action_tx("Open file…", pick_file, t))
                 .child(menu_action_tx("Open folder…", pick_folder, t))
                 .child(menu_action("Save", act_save, t))
+                .child(menu_action_tx("Reload from disk", act_reload, t))
                 .child(menu_action_tx("Save as…", open_save_as, t))
                 .child(menu_action("Close tab", act_close_tab, t));
         }
@@ -3514,6 +3515,7 @@ fn menu_strip(s: &App, t: &tok::Theme) -> El {
                 .child(menu_action_tx("Replace", act_replace, t))
                 .child(menu_action_tx("Project search", act_project_search, t))
                 .child(menu_action_tx("Command palette", act_palette, t))
+                .child(menu_action_tx("Go to line", act_goto, t))
                 .child(menu_action("Go to definition", act_definition, t))
                 .child(menu_action("Hover", act_hover, t))
                 .child(menu_action("Complete", act_completion, t));
@@ -3527,6 +3529,7 @@ fn menu_strip(s: &App, t: &tok::Theme) -> El {
                 .child(menu_action("100%", act_zoom_reset, t))
                 .child(menu_action(if s.wrap { "Wrap off" } else { "Wrap on" }, act_wrap, t))
                 .child(menu_action(if s.vim { "Vim off" } else { "Vim on" }, act_vim, t))
+                .child(menu_action(if s.problems_open { "Problems off" } else { "Problems" }, act_problems, t))
                 .child(menu_action(if s.split.is_some() { "Split off" } else { "Split" }, act_split, t));
         }
         Some(Menu::Help) => {
@@ -3560,23 +3563,27 @@ fn settings_panel(s: &App, t: &tok::Theme) -> El {
                 .on_press(move |s: &mut App| s.look = look),
         );
     }
-    let mut fonts = row().w_full().gap(3.0);
-    for i in 0..MONO_PICKS.len() {
-        let label = MONO_PICKS[i].0;
-        fonts = fonts.child(
-            el()
-                .key(format!("set-font-{label}"))
-                .h(24.0)
-                .grow(1.0)
-                .radius(5.0)
-                .center()
-                .fill(if s.mono == i { tok::accent(0, true) } else { t.control_off })
-                .child(text(label).font(type_::SECTION).color(if s.mono == i { t.bg } else { t.text_secondary }))
-                .on_press_tx(move |s: &mut App, tx: &mut Tx| {
-                    s.mono = i;
-                    tx.set_font_families(SANS, MONO_PICKS[i].1);
-                }),
-        );
+    let mut fonts = col().w_full().gap(3.0);
+    for chunk in (0..MONO_PICKS.len()).collect::<Vec<_>>().chunks(3) {
+        let mut row_fonts = row().w_full().gap(3.0);
+        for &i in chunk {
+            let label = MONO_PICKS[i].0;
+            row_fonts = row_fonts.child(
+                el()
+                    .key(format!("set-font-{label}"))
+                    .h(24.0)
+                    .grow(1.0)
+                    .radius(5.0)
+                    .center()
+                    .fill(if s.mono == i { tok::accent(0, true) } else { t.control_off })
+                    .child(text(label).font(type_::SECTION).color(if s.mono == i { t.bg } else { t.text_secondary }))
+                    .on_press_tx(move |s: &mut App, tx: &mut Tx| {
+                        s.mono = i;
+                        tx.set_font_families(SANS, MONO_PICKS[i].1);
+                    }),
+            );
+        }
+        fonts = fonts.child(row_fonts);
     }
 
     col()
@@ -3675,6 +3682,23 @@ fn settings_panel(s: &App, t: &tok::Theme) -> El {
                             s.vim_mode = if s.vim { VimMode::Normal } else { VimMode::Insert };
                         }),
                 ),
+        )
+        .child(text("Tab width (soft tabs)").font(type_::SECTION).color(t.text_secondary))
+        .child(
+            row().w_full().gap(3.0).children([2usize, 4, 8].into_iter().map(|w| {
+                el()
+                    .key(format!("set-tab-{w}"))
+                    .h(24.0)
+                    .grow(1.0)
+                    .radius(5.0)
+                    .center()
+                    .fill(if s.config.tab_width == w { tok::accent(0, true) } else { t.control_off })
+                    .child(text(format!("{w}")).font(type_::SECTION).color(if s.config.tab_width == w { t.bg } else { t.text_secondary }))
+                    .on_press(move |s: &mut App| {
+                        s.config.tab_width = w;
+                        s.note = format!("tab width: {w} spaces");
+                    })
+            })),
         )
         .child(text("Font smoothing").font(type_::SECTION).color(t.text_secondary))
         .child(
@@ -3785,6 +3809,8 @@ fn help_panel(t: &tok::Theme) -> El {
 
 fn act_new(s: &mut App) { s.new_doc(); }
 fn act_save(s: &mut App) { s.save(); }
+fn act_reload(s: &mut App, tx: &mut Tx) { s.run_command("reload from disk", tx); }
+fn act_goto(s: &mut App, tx: &mut Tx) { s.run_command("go to line", tx); }
 fn act_close_tab(s: &mut App) { let i = s.active; s.close(i); }
 fn act_preview(s: &mut App) { s.preview = !s.preview; }
 fn act_theme(s: &mut App) { s.look = s.look.next(); }
@@ -3797,12 +3823,13 @@ fn act_vim(s: &mut App) {
     s.vim_mode = if s.vim { VimMode::Normal } else { VimMode::Insert };
 }
 fn act_help(s: &mut App) { s.help_open = true; }
-fn act_about(s: &mut App) { s.note = "editor-lite 0.1.1 — MIT, no telemetry".into(); }
+fn act_about(s: &mut App) { s.note = "editor-lite 0.2.1 — MIT, no telemetry".into(); }
 fn act_settings(s: &mut App) { s.settings_open = true; s.help_open = false; }
 fn act_definition(s: &mut App) { s.request_definition(); }
 fn act_hover(s: &mut App) { s.request_hover(); }
 fn act_completion(s: &mut App) { s.request_completion(); }
 fn act_split(s: &mut App) { s.toggle_split(); }
+fn act_problems(s: &mut App) { s.problems_open = !s.problems_open; s.problem_at = None; }
 
 fn act_find(s: &mut App, tx: &mut Tx) { open_find(s, tx, false); }
 fn act_replace(s: &mut App, tx: &mut Tx) { open_find(s, tx, true); }
