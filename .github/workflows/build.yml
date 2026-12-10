@@ -45,10 +45,19 @@ jobs:
       # cases for multi-language routing), then one live pyright case as a smoke check.
       - name: Headless regression (no pyright needed)
         run: |
+          set -o pipefail
           ICD=$(ls /usr/share/vulkan/icd.d/*lvp*.json 2>/dev/null | head -1)
           echo "using ICD: $ICD"
-          VK_ICD_FILENAMES="$ICD" VK_DRIVER_FILES="$ICD" python3 tests/smoke.py target/debug/editor-lite --fast
+          VK_ICD_FILENAMES="$ICD" VK_DRIVER_FILES="$ICD" \
+            python3 tests/smoke.py target/debug/editor-lite --fast | tee smoke.log
       - name: One live language-server case
         run: |
+          set -o pipefail
           ICD=$(ls /usr/share/vulkan/icd.d/*lvp*.json 2>/dev/null | head -1)
-          VK_ICD_FILENAMES="$ICD" VK_DRIVER_FILES="$ICD" python3 tests/smoke.py target/debug/editor-lite --only=F12
+          VK_ICD_FILENAMES="$ICD" VK_DRIVER_FILES="$ICD" \
+            python3 tests/smoke.py target/debug/editor-lite --only=F12 | tee live.log
+      # The run page shows this summary without signing in, so the case count is on record.
+      - name: Smoke summary
+        if: always()
+        run: |
+          { echo "### smoke.py"; tail -8 smoke.log 2>/dev/null || true; tail -4 live.log 2>/dev/null || true; } >> "$GITHUB_STEP_SUMMARY"
