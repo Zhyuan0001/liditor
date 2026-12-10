@@ -7,7 +7,7 @@ LSP (diagnostics, hover, completion, go-to-definition) and a Vim subset with ope
 text objects. Everything is drawn by [Rune](https://github.com/anomalyco/rune); there is no
 Electron, no WebView and no web bundle.
 
-**Current version: 0.2.3** — portable Windows and Linux builds are on the
+**Current version: 0.2.4** — portable Windows and Linux builds are on the
 [Releases](https://github.com/Zhyuan0001/editor-lite/releases) page. There is no Mac build.
 
 ## What changed in 0.2.0 / 0.2.1 / 0.2.2 / 0.2.3
@@ -40,19 +40,29 @@ day instead of Notepad or an early VS Code.
   repeat, `dd`/`3dd`, `:%s/old/new/g`, `:s/…`, `:e file`, `:bn`/`:bp`, and yanks copied to the
   system clipboard; `Ctrl+Shift+V` pastes the system clipboard in insert mode.
 - **Configuration** — external `~/.config/editor-lite/config.toml` for language, theme, font,
-  zoom, wrap, Vim, system-clipboard yanks, tab width, `[keys]` shortcut overrides and `[lsp]`
-  extension→command mapping. `EDITOR_CONFIG=/path/to/config.toml` overrides the location.
+  zoom, wrap, Vim, system-clipboard yanks, tab width, `[keys]` shortcut overrides and a `[lsp]`
+  table naming one server per language. `EDITOR_CONFIG=/path/to/config.toml` overrides the
+  location.
 - **Build** — no `build.rs`; `src/main.rs` is a normal, committed source file.
 - **0.2.1** — Settings exposes soft-tab width (2/4/8), the font list wraps to two rows instead of clipping the fifth family, View has a Problems-panel toggle, File has Reload from disk and Edit has Go to line.
 - **0.2.2** — the interface can switch between English and Simplified Chinese in Settings (no restart). Menus, Settings, welcome screen, keyboard-shortcut panel and status bar are translated; the choice is written to `config.toml` as `lang = "zh"` or `lang = "en"`. Code language detection stays automatic.
 - **0.2.3** — command-palette names and search now have Chinese labels/aliases, and `tests/smoke.py` grows from 11 to 13 cases covering the live language switch and Chinese command search.
+- **0.2.4** — one language server per language instead of one for the whole window: a `.py` file
+  gets pyright, a `.c` file gets clangd, and both can run at once. A language is off until its
+  first file opens, `python = "off"` in `[lsp]` turns one off, and the command line there is
+  passed through verbatim (`c = "clangd --compile-commands-dir=build"`). Servers are found on
+  `PATH`, in `~/lsp/node_modules/.bin` and in `~/.local/bin`, and npm's `.cmd` shims are launched
+  through `cmd /c` so they work on Windows. The handshake now announces the opened folder as the
+  workspace, so clangd and rust-analyzer index the project; requests a server sends back
+  (`workspace/configuration`) are answered instead of ignored. **Adds** a `server info` palette
+  command. `src/main.rs` (5,156 lines) is split into topic modules under `src/`: `app`, `config`, `fs`, `keys`, `lsp`, `menu`, `search`, `session`, `ui`, `vim`. Fixes found while writing tests: `vim = true` in `config.toml` now starts in normal mode (it used to be read and ignored); letters typed into the `:` line, the find bar or the palette are no longer also run as normal-mode commands (`:%s/a/b/` used to lose the focus at `/`, and a path containing `dd` deleted a line); with the caret in the editor, `Alt+Left/Right` (back/forward) and `Alt+Up/Down` (move line) now reach the editor's own commands instead of moving the caret one word or one line as the text widget does by default; `Ctrl+Space` (completion) works, since a space press never used to match its shortcut; the caret stays at the start of a line moved down with `Alt+Down`; on Windows, where `HOME` is not set, the config, the session and the backups now fall back to `%USERPROFILE%`. `tests/smoke.py` grows to 26 cases (regex find, Vim config/text objects/`:%s`, split, Hot Exit, F12, back after F12, hover, completion, move line, incremental diagnostics). A Windows desktop checklist is in `docs/windows-verification.md`.
 
 ## Download
 
 | Platform | Archive | Notes |
 | --- | --- | --- |
-| Windows x64 | `editor-lite-0.2.3-windows-x64-portable.zip` | Static MSVC runtime, no redistributable; Direct3D 12 or WARP. |
-| Linux x86_64 | `editor-lite-0.2.3-linux-x86_64-portable.tar.gz` | Ubuntu 22.04/glibc 2.35+, Vulkan loader; `setup-env.sh` for GPU-less boxes. |
+| Windows x64 | `editor-lite-0.2.4-windows-x64-portable.zip` | Static MSVC runtime, no redistributable; Direct3D 12 or WARP. |
+| Linux x86_64 | `editor-lite-0.2.4-linux-x86_64-portable.tar.gz` | Ubuntu 22.04/glibc 2.35+, Vulkan loader; `setup-env.sh` for GPU-less boxes. |
 
 `SHA256SUMS.txt` covers both. Unzip/untar and run `editor-lite.exe` or `editor-lite`; there is
 no installer and no registry write.
@@ -80,14 +90,31 @@ tab_width = 4
 "Ctrl+Alt+S" = "save as"
 
 [lsp]
-py = "pyright-langserver --stdio"
-rs = "rust-analyzer"
+python = "pyright-langserver --stdio"
+c = "clangd --compile-commands-dir=build"
+rust = "rust-analyzer"
+lua = "off"
 ```
+
+The `[lsp]` key is a language name or one of its extensions (`py` still works). Listed means
+enabled: with no entry the built-in candidates are tried (`pyright-langserver`,
+`basedpyright-langserver`, `pylsp` for Python; `clangd` for C and C++; `rust-analyzer` for Rust;
+`typescript-language-server`, `gopls`, `lua-language-server`, `bash-language-server`,
+`solargraph` for the rest), and `off` turns that language's server off entirely. Only languages
+you open a file for are started. Arguments are passed through unchanged, which is how a large
+project is pointed at its build: clangd reads `compile_commands.json` from the file's folder and
+its parents, or from the directory named by `--compile-commands-dir`; rust-analyzer finds
+`Cargo.toml` on its own. `EDITOR_LSP` still overrides every language, and `EDITOR_LSP=off`
+turns all of them off.
 
 Unknown keys are ignored; a missing file means defaults. Editing commands available in
 `[keys]` are the palette command names (`save`, `save as`, `find in file`, `replace in file`,
 `search project`, `go to definition`, `hover info`, `completion`, `toggle theme`,
 `toggle word wrap`, `problems panel`, `go to line`, `split editor`, …).
+
+The file is read from `~/.config/editor-lite/config.toml` (`%USERPROFILE%\.config\editor-lite\config.toml`
+on Windows). The session and the Hot Exit backups go to `~/.local/state/editor-lite/`, under
+the same home directory.
 
 ## Limits
 
@@ -99,7 +126,8 @@ Unknown keys are ignored; a missing file means defaults. Editing commands availa
 - Vim covers common normal-mode operators and text objects, not registers, macros or
   visual-block mode.
 - IME and HiDPI have only been verified on Linux/X11; Windows launch is verified in CI by
-  linking, not by a physical desktop run.
+  linking, not by a physical desktop run. `docs/windows-verification.md` lists the checks to
+  make by hand on a Windows desktop before a release.
 
 ## Build
 
@@ -111,8 +139,17 @@ git clone https://github.com/anomalyco/rune.git ../rune
 git -C ../rune checkout f118ed6f0aa1920ee2f3f773f9ad4f600658bff9
 source ~/rune-env/env.sh      # Vulkan loader + lavapipe on a GPU-less box
 cargo build
-python3 tests/smoke.py target/debug/editor-lite
+python3 tests/smoke.py target/debug/editor-lite          # all 31 cases, about 55 minutes
+python3 tests/smoke.py target/debug/editor-lite --fast   # the 23 cases that run without pyright
 ```
+
+The eight pyright cases take three to four minutes each on a GPU-less box; the four routing
+cases run against `tests/fake_lsp.py` instead, so `--fast` still covers the multi-language
+code. Use `--fast` while iterating and `--only=split` to run the cases whose name contains a
+word. The
+smoke suite drives the **debug** binary; the release build's headless `--tree` path blocks.
+
+The source is one crate split by topic; `src/main.rs` lists the modules and what each holds.
 
 `EDITOR_ROOT=/path cargo run` opens a folder; `-- --tree out.json --at 1.5` dumps the
 accessibility tree headlessly and exits. `cargo build --release` for a portable binary.

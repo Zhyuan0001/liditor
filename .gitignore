@@ -3,3 +3,4 @@
 /shots
 # This text-only mirror does not carry Cargo.lock; CI resolves it from the pinned Rune rev.
 /Cargo.lock
+__pycache__/

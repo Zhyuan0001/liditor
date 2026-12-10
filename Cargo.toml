@@ -1,6 +1,6 @@
 [package]
 name = "editor-lite"
-version = "0.2.3"
+version = "0.2.4"
 edition = "2024"
 license = "MIT"
 description = "A native editor that sits between a notepad and an IDE, drawn entirely by Rune"

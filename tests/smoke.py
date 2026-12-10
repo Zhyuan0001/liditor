@@ -5,11 +5,17 @@ Drives the already-built binary with `--script`, then asserts on the accessibili
 (`--tree`): text content, status line, and — for the save case — the file on disk. Pixels are never
 compared, so the suite runs on a GPU-less box in software Vulkan.
 
-    python3 tests/smoke.py target/debug/editor-lite
+    python3 tests/smoke.py target/debug/editor-lite          # everything, about 55 minutes
+    python3 tests/smoke.py target/debug/editor-lite --fast   # skip the cases that need pyright
+    python3 tests/smoke.py target/debug/editor-lite --only=split   # cases whose name matches
 
-Exit code 0 means every case passed.
+Exit code 0 means every case that ran passed. A case asserts on `has` / `lacks` / `matches`
+(raw tree text), `count` (a needle appears exactly n times), `value_has` / `value_lacks`
+(the text an editor shows), `nodes` (an accessibility node with a role and name) and, for
+the save and Hot Exit cases, the files on disk.
 """
 
+import glob
 import json
 import os
 import re
@@ -19,12 +25,21 @@ import sys
 import tempfile
 import time
 
+HERE = os.path.dirname(os.path.abspath(__file__))
+# A stand-in server, so the multi-language cases need no clangd or rust-analyzer installed.
+FAKE = os.path.join(HERE, "fake_lsp.py")
+PY = sys.executable or "python3"
+
 FILES = {
     "alpha.md": "# Alpha\n\nRune is here.\n\n```mermaid\ngraph LR\n  A --> B\n```\n",
     "beta.rs": "fn main() { let rune = 1; }\n",
     "notes.txt": "rune appears twice: rune\n",
     "bad.py": 'def greet(name: str) -> str:\n    return 42\n\ncount: int = "three"\n',
 }
+
+# A definition on line 1 and the call that names it on line 4, for go-to-definition, hover
+# and completion. Only the cases that list it under `extra` write it.
+DEF_PY = "def greet():\n    return 1\n\nx = greet()\n"
 
 
 def fixture(root):
@@ -92,7 +107,7 @@ def run_session(binary, root):
     return _tree(binary, ["--size", "600x420", "--at", "1.2",
                           "--tree", os.path.join(root, "t2.json")], env)
 
-def run(binary, root, events, at, lsp=False, zh=False, config=False):
+def run(binary, root, events, at, lsp=False, zh=False, config=False, config_text=None):
     script = os.path.join(root, "script.json")
     tree = os.path.join(root, "tree.json")
     with open(script, "w", encoding="utf-8") as f:
@@ -103,10 +118,12 @@ def run(binary, root, events, at, lsp=False, zh=False, config=False):
         RUNE_PERF_WARN="0",
         EDITOR_STATE=os.path.join(root, "session.json"),
     )
-    if zh or config:
+    if config_text is not None or zh or config:
         cfg = os.path.join(root, "config.toml")
         with open(cfg, "w", encoding="utf-8") as f:
-            f.write('lang = "zh"\n' if zh else 'lang = "en"\n')
+            text = config_text if config_text is not None else ('lang = "zh"\n' if zh else 'lang = "en"\n')
+            # Only the language-server cases use placeholders; plain settings pass through.
+            f.write(text.format(fake=FAKE, root=root, py=PY) if "{" in text else text)
         env["EDITOR_CONFIG"] = cfg
     if not lsp:
         env["EDITOR_LSP"] = "off"
@@ -118,8 +135,64 @@ def run(binary, root, events, at, lsp=False, zh=False, config=False):
         return f.read()
 
 
-def key(name, t, cmd=False, shift=False, alt=False):
-    return {"t": t, "type": "key", "name": name, "cmd": cmd, "shift": shift, "alt": alt}
+def key(name, t, cmd=False, shift=False, alt=False, ctrl=False):
+    return {"t": t, "type": "key", "name": name, "cmd": cmd, "shift": shift, "alt": alt, "ctrl": ctrl}
+
+
+def tap(name, t, step=0.15, times=1, **mods):
+    """`times` presses of one key, `step` seconds apart."""
+    return [key(name, t + step * i, **mods) for i in range(times)]
+
+
+def open_by_palette(stem, t0=0.2):
+    """Quick-open the one file whose name contains `stem`; the editor is focused afterwards."""
+    return [key("p", t0, cmd=True), typed(stem, t0 + 0.2), key("Enter", t0 + 0.5)]
+
+
+def caret_on_line_four_call(t0=0.9):
+    """Go to line 4 and step right onto the call's name: `x = greet()` puts the caret on `greet`."""
+    return [key("g", t0, cmd=True), typed("4", t0 + 0.2), key("Enter", t0 + 0.4),
+            *tap("Right", t0 + 1.0, times=4)]
+
+
+def run_hot_exit(binary, root):
+    """Type into a file, leave without saving, then relaunch and expect the text back.
+
+    Returns the relaunched tree and the session the first run wrote, so the case can assert
+    that the text came from the backup and not from the file on disk.
+    """
+    state = os.path.join(root, "session.json")
+    events = [*open_by_palette("be"), click("editor", 0.8), typed("//hot", 1.0)]
+    run(binary, root, events, 1.5)
+    with open(state, encoding="utf-8") as f:
+        session = json.load(f)
+    tree = run(binary, root, [], 1.2)
+    return tree, session
+
+
+def nodes(tree):
+    """Every accessibility node of a dumped tree, as (role, key, name, value)."""
+    out = []
+
+    def walk(node):
+        if isinstance(node, dict):
+            if "role" in node:
+                out.append((node.get("role"), node.get("key") or "", node.get("name") or "", node.get("value")))
+            for v in node.values():
+                walk(v)
+        elif isinstance(node, list):
+            for v in node:
+                walk(v)
+
+    try:
+        walk(json.loads(tree))
+    except ValueError:
+        pass
+    return out
+
+
+def editor_texts(tree):
+    return [n[3] for n in nodes(tree) if n[0] == "multiline-text-input" and isinstance(n[3], str)]
 
 
 def typed(text, t):
@@ -193,6 +266,7 @@ CASES = [
         ],
         "at": 10.0,
         "lsp": True,
+        "pyright": True,
         "has": ["PROBLEMS", "Shift+F8 prev", "Ln 2"],
     },
     {
@@ -200,6 +274,7 @@ CASES = [
         "events": [key("p", 0.2, cmd=True), typed("bad", 0.45), key("Enter", 0.75)],
         "at": 8.0,
         "lsp": True,
+        "pyright": True,
         "has": ["python", "2E"],
         "matches": [r"Literal"],
     },
@@ -236,11 +311,175 @@ CASES = [
         "has": ["切换主题", "切换自动换行", "切换等宽字体"],
         "lacks": ["toggle theme", "toggle word wrap"],
     },
+    {
+        "name": "regex find matches what a literal search misses",
+        "events": [*open_by_palette("notes"), key("f", 0.9, cmd=True), typed("r\\w+e", 1.1),
+                   click("find-regex", 1.5)],
+        "at": 1.9,
+        "has": ["1 / 2"],
+    },
+    {
+        "name": "vim = true in config.toml starts in normal mode",
+        "events": [*open_by_palette("notes"), typed("ciw", 0.9), typed("X", 1.3), key("Escape", 1.6)],
+        "at": 2.0,
+        "cfg": "vim = true\n",
+        "has": ["NORMAL"],
+        "value_has": ["X appears twice: rune"],
+        "value_lacks": ["rune appears twice"],
+    },
+    {
+        "name": "vim text object edits inside the brackets",
+        "events": [*open_by_palette("be"), typed("12l", 0.9), typed("ci{", 1.2), typed("y", 1.6),
+                   key("Escape", 1.9)],
+        "at": 2.2,
+        "cfg": "vim = true\n",
+        "value_has": ["fn main() {y}"],
+        "value_lacks": ["let rune"],
+    },
+    {
+        "name": "vim :%s replaces every occurrence in the file",
+        "events": [*open_by_palette("notes"), typed(":%s/rune/RUNE/g", 0.9), key("Enter", 1.7)],
+        "at": 2.1,
+        "cfg": "vim = true\n",
+        "value_has": ["RUNE appears twice: RUNE"],
+        "value_lacks": ["rune appears"],
+    },
+    {
+        "name": "split shows a second tab side by side",
+        "events": [*open_by_palette("be"), key("\\", 0.9, cmd=True)],
+        "at": 1.4,
+        "has": ["alpha.md", "beta.rs"],
+        "count": [["multiline-text-input", 2]],
+    },
+    {
+        "name": "split closes on the second press",
+        "events": [*open_by_palette("be"), key("\\", 0.9, cmd=True), key("\\", 1.2, cmd=True)],
+        "at": 1.7,
+        "count": [["multiline-text-input", 1]],
+    },
+    {
+        # `Alt+Up/Down` move the line; without the editor's own handler Rune reads them as
+        # a plain caret move and the text stays as it was.
+        "name": "Alt+Down moves the current line down",
+        "events": [*open_by_palette("lines"), key("Down", 1.0), key("Down", 1.5, alt=True)],
+        "at": 3.0,
+        "extra": {"lines.txt": "one\ntwo\nthree\n"},
+        "value_has": ["one\nthree\ntwo\n"],
+        "matches": [r"Ln 3, Col 1"],
+    },
+    {
+        "name": "hot exit restores an unsaved buffer from its backup",
+        "hot": True,
+    },
+    {
+        "name": "F12 jumps to the definition",
+        "events": [*open_by_palette("def.p"), *caret_on_line_four_call(), key("F12", 3.0)],
+        "at": 6.0,
+        "lsp": True,
+        "pyright": True,
+        "extra": {"def.py": DEF_PY},
+        "has": ["definition: 1 location(s)"],
+        "matches": [r"Ln 1, Col 5"],
+    },
+    {
+        # With the caret in the editor, `Alt+Left` must be "back", not Rune's "previous word".
+        "name": "Alt+Left after F12 returns to the line it came from",
+        "events": [*open_by_palette("def.p"), *caret_on_line_four_call(), key("F12", 3.0),
+                   key("Left", 6.5, alt=True)],
+        "at": 8.0,
+        "lsp": True,
+        "pyright": True,
+        "extra": {"def.py": DEF_PY},
+        "matches": [r"Ln 4, Col 5"],
+    },
+    {
+        "name": "Ctrl+K shows the hover signature",
+        "events": [*open_by_palette("def.p"), *caret_on_line_four_call(), key("k", 3.0, cmd=True)],
+        "at": 8.0,
+        "lsp": True,
+        "pyright": True,
+        "extra": {"def.py": DEF_PY},
+        "has": ['"key": "hover"'],
+        "matches": [r"\(function\)[^\n]*greet"],
+    },
+    {
+        "name": "Ctrl+Space lists the file's names as completions",
+        "events": [*open_by_palette("def.p"), key("End", 1.0, cmd=True), key(" ", 1.5, cmd=True)],
+        # A space press is the key " "; "space" is only its name in a shortcut string. Like
+        # every Ctrl shortcut in a script it needs `cmd` (Rune reports Ctrl as both off macOS).
+        "at": 8.0,
+        "lsp": True,
+        "pyright": True,
+        "extra": {"def.py": DEF_PY},
+        "has": ['"key": "completion"'],
+        # At the end of the file the server offers the module's names, dunders first.
+        "nodes": [["button", "completion-0", "__name__", None]],
+    },
+    {
+        "name": "python and rust each start their own language server",
+        "events": [*open_by_palette("bad"), key("Escape", 3.0), *open_by_palette("beta", 3.4)],
+        "at": 7.0,
+        "lsp": True,
+        "cfg": '[lsp]\npython = "{py} {fake} --tag=py --log={root}/py.log"\n'
+               'rust = "{py} {fake} --tag=rs --log={root}/rs.log"\n',
+        "log_has": [("py.log", "recv\tinitialize"), ("rs.log", "recv\tinitialize")],
+        "nodes": [],
+    },
+    {
+        "name": "a rust file gets the rust server's diagnostic",
+        "events": [*open_by_palette("beta"), key("m", 3.0, cmd=True, shift=True)],
+        "at": 5.0,
+        "lsp": True,
+        "cfg": '[lsp]\nrust = "{py} {fake} --tag=rs --log={root}/rs.log"\n',
+        "has": ["fakelsp:rs", "1E"],
+    },
+    {
+        "name": "off in the lsp table disables a language",
+        "events": [*open_by_palette("bad")],
+        "at": 4.0,
+        "lsp": True,
+        "pyright": True,
+        "cfg": '[lsp]\npython = "off"\n',
+        "lacks": ["1E", "fakelsp"],
+        "log_absent": ["py.log"],
+    },
+    {
+        "name": "the configured arguments reach the server",
+        "events": [*open_by_palette("beta")],
+        "at": 4.0,
+        "lsp": True,
+        "cfg": '[lsp]\nrust = "{py} {fake} --tag=rs --log={root}/rs.log --compile-commands-dir=build"\n',
+        "log_has": [("rs.log", "--compile-commands-dir=build")],
+    },
+    {
+        "name": "the editor answers workspace/configuration",
+        "events": [*open_by_palette("beta")],
+        "at": 4.0,
+        "lsp": True,
+        "cfg": '[lsp]\nrust = "{py} {fake} --tag=rs --log={root}/rs.log"\n',
+        "log_has": [("rs.log", "config-reply\t[null]")],
+    },
+    {
+        "name": "an appended line adds a diagnostic (incremental didChange)",
+        # A valid appended line leaves the count at 2, so the new line must be broken itself
+        # (a lone `(` or `"` is auto-closed into valid code).
+        "events": [*open_by_palette("bad"), key("End", 1.0, cmd=True), key("Enter", 3.0),
+                   typed("x = nope_name", 5.0)],
+        "at": 10.0,
+        "lsp": True,
+        "pyright": True,
+        "value_has": ["x = nope_name"],
+        "matches": [r"[3-9]E"],
+    },
 ]
 
 
 def main():
-    binary = sys.argv[1] if len(sys.argv) > 1 else "target/debug/editor-lite"
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    fast = "--fast" in sys.argv  # skip the pyright cases, which take minutes each
+    only = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--only=")), None)
+    cases = [c for c in CASES if only is None or only.lower() in c["name"].lower()]
+    binary = args[0] if args else "target/debug/editor-lite"
     if not os.path.exists(binary):
         sys.exit(f"binary not found: {binary}\nbuild it first: cargo build -p editor-lite")
 
@@ -254,38 +493,79 @@ def main():
     skipped = 0
     started = time.time()
     try:
-        for case in CASES:
+        for case in cases:
             fixture(root)
+            for name, body in case.get("extra", {}).items():
+                with open(os.path.join(root, name), "w", encoding="utf-8") as f:
+                    f.write(body)
             # Each case starts from a clean slate: a leftover session would reopen other tabs.
             try:
                 os.remove(os.path.join(root, "session.json"))
             except FileNotFoundError:
                 pass
+            shutil.rmtree(os.path.join(root, "backups"), ignore_errors=True)
+            # The fake language servers append to logs named by the case. Clear them here, or a
+            # later case that asserts "no server started" sees a file an earlier case made.
+            for stale in glob.glob(os.path.join(root, "*.log")):
+                os.remove(stale)
             t0 = time.time()
-            if case.get("lsp") and not server:
+            if case.get("pyright") and (fast or not server):
                 skipped += 1
-                print(f"SKIP  {case['name']}  (no language server installed)")
+                why = "--fast" if fast else "no pyright installed"
+                print(f"SKIP  {case['name']}  ({why})")
                 continue
             try:
                 if case.get("watch"):
                     tree = run_watch(binary, root, case["at"])
                 elif case.get("session"):
                     tree = run_session(binary, root)
+                elif case.get("hot"):
+                    tree, session = run_hot_exit(binary, root)
                 else:
                     tree = run(binary, root, case["events"], case["at"], lsp=case.get("lsp", False),
-                               zh=case.get("zh", False), config=case.get("config", False))
+                               zh=case.get("zh", False), config=case.get("config", False),
+                               config_text=case.get("cfg"))
                 for needle in case.get("has", []):
                     assert needle in tree, f"missing {needle!r}"
                 for needle in case.get("lacks", []):
                     assert needle not in tree, f"unexpected {needle!r} left on screen"
                 for pattern in case.get("matches", []):
                     assert re.search(pattern, tree), f"no match for {pattern!r}"
+                for needle, want in case.get("count", []):
+                    got = tree.count(needle)
+                    assert got == want, f"{needle!r} found {got} times, expected {want}"
+                for needle in case.get("value_has", []):
+                    assert any(needle in text for text in editor_texts(tree)), \
+                        f"no editor shows {needle!r}: {editor_texts(tree)}"
+                for needle in case.get("value_lacks", []):
+                    assert all(needle not in text for text in editor_texts(tree)), \
+                        f"an editor still shows {needle!r}"
+                for name, needle in case.get("log_has", []):
+                    path = os.path.join(root, name)
+                    assert os.path.exists(path), f"no {name} written"
+                    text = open(path, encoding="utf-8").read()
+                    assert needle in text, f"{needle!r} not in {name}: {text[:300]!r}"
+                for name in case.get("log_absent", []):
+                    assert not os.path.exists(os.path.join(root, name)), f"{name} should not have been started"
+                for role, key_, name, value in case.get("nodes", []):
+                    assert any(n[0] == role and (not key_ or n[1] == key_) and n[2] == name
+                               and (value is None or n[3] == value) for n in nodes(tree)), \
+                        f"no {role} node named {name!r}"
                 if "wrote" in case:
                     needle = case["wrote"]
                     assert any(
                         needle in open(os.path.join(root, n), encoding="utf-8").read()
                         for n in FILES
                     ), f"{needle!r} never reached disk"
+                if case.get("hot"):
+                    disk = open(os.path.join(root, "beta.rs"), encoding="utf-8").read()
+                    assert "//hot" not in disk, "the buffer was saved instead of left dirty"
+                    assert "//hot" in "\n".join(editor_texts(tree)), "the unsaved text was not restored"
+                    assert any("modified" in n[2] for n in nodes(tree)), "the restored buffer is not marked modified"
+                    dirty = [b for b in session["buffers"] if b.get("dirty")]
+                    assert len(dirty) == 1, f"session lists {len(dirty)} dirty buffers, expected 1"
+                    with open(dirty[0]["backup"], encoding="utf-8") as f:
+                        assert "//hot" in f.read(), "the backup does not hold the unsaved text"
                 print(f"PASS  {case['name']}  ({time.time() - t0:.1f}s)")
             except AssertionError as err:
                 failed += 1
@@ -294,7 +574,7 @@ def main():
         shutil.rmtree(root, ignore_errors=True)
 
     total = time.time() - started
-    ran = len(CASES) - skipped
+    ran = len(cases) - skipped
     print(f"\n{ran - failed}/{ran} passed in {total:.1f}s" + (f"  ({skipped} skipped)" if skipped else ""))
     sys.exit(1 if failed else 0)
 
