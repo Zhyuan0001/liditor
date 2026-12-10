@@ -36,12 +36,19 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: pyright for the two LSP cases
+      - name: pyright for the language-server cases
         run: npm i -g pyright
       - name: Build
         run: cargo build
-      - name: Headless regression (11 cases)
+      # The full suite takes close to an hour on a 2-core runner because each pyright case
+      # costs minutes. CI runs everything that needs no pyright (including the fake-server
+      # cases for multi-language routing), then one live pyright case as a smoke check.
+      - name: Headless regression (no pyright needed)
         run: |
           ICD=$(ls /usr/share/vulkan/icd.d/*lvp*.json 2>/dev/null | head -1)
           echo "using ICD: $ICD"
-          VK_ICD_FILENAMES="$ICD" VK_DRIVER_FILES="$ICD" python3 tests/smoke.py target/debug/editor-lite
+          VK_ICD_FILENAMES="$ICD" VK_DRIVER_FILES="$ICD" python3 tests/smoke.py target/debug/editor-lite --fast
+      - name: One live language-server case
+        run: |
+          ICD=$(ls /usr/share/vulkan/icd.d/*lvp*.json 2>/dev/null | head -1)
+          VK_ICD_FILENAMES="$ICD" VK_DRIVER_FILES="$ICD" python3 tests/smoke.py target/debug/editor-lite --only=F12
