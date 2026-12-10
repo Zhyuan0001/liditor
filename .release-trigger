@@ -6,3 +6,6 @@ command line, so c = "clangd --compile-commands-dir=build" points a large projec
 and the opened folder is announced as the workspace so clangd and rust-analyzer index it
 themselves. Under that: src/main.rs (5,156 lines) is now ten topic modules, six defects found
 while writing the tests are fixed, and the smoke suite grows from 13 to 31 cases.
+
+Second attempt: the first publish step died on a transient API error after both archives had
+been built.
