@@ -715,6 +715,8 @@ struct App {
     /// A dirty tab whose close was armed by the first `Ctrl+W`.
     close_armed: Option<usize>,
     look: Look,
+    /// Interface language: false = English, true = Simplified Chinese.
+    zh: bool,
     zoom: f32,
     mono: usize,
     wrap: bool,
@@ -820,6 +822,10 @@ fn pretty(path: &Path, root: &Path) -> String {
 }
 
 impl App {
+    /// Pick an English or Chinese label for the current interface language.
+    fn tr<'a>(&self, en: &'a str, zh: &'a str) -> &'a str {
+        if self.zh { zh } else { en }
+    }
 
     /// Replace the buffer with what is on disk, keeping the caret where it was (clamped).
     fn reload_from_disk(&mut self, i: usize) -> bool {
@@ -917,6 +923,7 @@ impl App {
             "root": self.root.to_string_lossy(),
             "active": active,
             "look": self.look.name(),
+            "zh": self.zh,
             "zoom": self.zoom,
             "mono": self.mono,
             "aa": self.aa,
@@ -947,6 +954,9 @@ impl App {
         }
         if let Some(z) = v.get("zoom").and_then(|x| x.as_f64()) {
             self.zoom = (z as f32).clamp(0.7, 2.0);
+        }
+        if let Some(zh) = v.get("zh").and_then(|x| x.as_bool()) {
+            self.zh = zh;
         }
         if let Some(m) = v.get("mono").and_then(|x| x.as_u64()) {
             self.mono = (m as usize) % MONO_PICKS.len();
@@ -1979,6 +1989,7 @@ fn init() -> App {
         search: None,
         close_armed: None,
         look: Look::Nocturne,
+        zh: false,
         zoom: 1.0,
         aa: 0,
         aa_dirty: true,
@@ -2035,6 +2046,7 @@ fn init() -> App {
         None => app.new_doc(),
     }
     app.look = app.config.look;
+    app.zh = app.config.zh;
     app.zoom = app.config.zoom;
     app.mono = app.config.mono;
     app.wrap = app.config.wrap;
@@ -2380,7 +2392,7 @@ fn sidebar(s: &App, t: &tok::Theme) -> El {
                     row()
                         .items_center()
                         .gap(6.0)
-                        .child(text("FILES").font(type_::SECTION).color(t.text_secondary))
+                        .child(text(s.tr("FILES", "文件")).font(type_::SECTION).color(t.text_secondary))
                         .child(
                             text(s.root.file_name().and_then(|n| n.to_str()).unwrap_or(""))
                                 .font(type_::SECTION)
@@ -2405,7 +2417,7 @@ fn problems_panel(s: &App, t: &tok::Theme) -> El {
     let mut rows = col().w_full().gap(1.0);
     if list.is_empty() {
         rows = rows.child(
-            text("no diagnostics").font(type_::SECTION).color(t.text_secondary).padding(6.0),
+            text(s.tr("no diagnostics", "没有诊断问题")).font(type_::SECTION).color(t.text_secondary).padding(6.0),
         );
     }
     for i in 0..shown {
@@ -2447,12 +2459,12 @@ fn problems_panel(s: &App, t: &tok::Theme) -> El {
                 .w_full()
                 .justify_between()
                 .child(
-                    text(format!("PROBLEMS  {}", list.len()))
+                    text(if s.zh { format!("问题  {}", list.len()) } else { format!("PROBLEMS  {}", list.len()) })
                         .font(type_::SECTION)
                         .color(t.text_secondary),
                 )
                 .child(
-                    text("F8 next · Shift+F8 prev · Esc close")
+                    text(s.tr("F8 next · Shift+F8 prev · Esc close", "F8 下一个 · Shift+F8 上一个 · Esc 关闭"))
                         .font(type_::SECTION)
                         .color(t.text_secondary),
                 ),
@@ -2479,7 +2491,7 @@ fn find_bar(s: &App, t: &tok::Theme) -> El {
                 .grow(1.0)
                 .h(26.0)
                 .color(t.text)
-                .placeholder("type to search this file", t.text_secondary)
+                .placeholder(s.tr("type to search this file", "在此文件中搜索"), t.text_secondary)
                 .on_edit(|s: &mut App| &mut s.find.as_mut().unwrap().input)
                 .on_input_change(|s: &mut App, _tx: &mut Tx| {
                     s.recompute_find();
@@ -2957,13 +2969,19 @@ fn vim_editor_key(s: &mut App, e: &KeyEvent, tx: &mut Tx) -> bool {
 fn status_text(s: &App, line: usize, column: usize, selected: usize) -> String {
     let mut out = String::new();
     if s.vim { out.push_str(&format!("{}  ", s.vim_label())); }
+    let pos = if s.zh {
+        format!("行 {line}，列 {column}")
+    } else {
+        format!("Ln {line}, Col {column}")
+    };
     out.push_str(&format!(
-        "Ln {line}, Col {column}{}    {}    {} lines    {}{}    {}    {}    aa {}    {}",
-        if selected > 0 { format!("    sel {selected}") } else { String::new() },
-        s.docs[s.active].lang.unwrap_or("plain"),
+        "{pos}{}    {}    {} {}    {}{}    {}    {}    aa {}    {}",
+        if selected > 0 { if s.zh { format!("    已选 {selected}") } else { format!("    sel {selected}") } } else { String::new() },
+        s.docs[s.active].lang.unwrap_or(if s.zh { "纯文本" } else { "plain" }),
         s.docs[s.active].edit.text.lines().count(),
-        if s.docs[s.active].dirty { "modified" } else { "saved" },
-        if s.wrap { "  wrap" } else { "" },
+        if s.zh { "行" } else { "lines" },
+        if s.docs[s.active].dirty { s.tr("modified", "已修改") } else { s.tr("saved", "已保存") },
+        if s.wrap { s.tr("  wrap", "  换行") } else { "" },
         s.look.name(),
         MONO_PICKS[s.mono].0,
         if s.aa == 0 { format!("auto ({})", s.current_smoothing().1) } else { s.current_smoothing().1.to_string() },
@@ -2993,10 +3011,10 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
                 .items_center()
                 .gap(3.0)
                 .child(text("editor-lite").font(type_::TITLE).color(t.text).padding(6.0))
-                .child(top_menu_button("File", Menu::File, s.menu == Some(Menu::File), &t))
-                .child(top_menu_button("Edit", Menu::Edit, s.menu == Some(Menu::Edit), &t))
-                .child(top_menu_button("View", Menu::View, s.menu == Some(Menu::View), &t))
-                .child(top_menu_button("Help", Menu::Help, s.menu == Some(Menu::Help), &t)),
+                .child(top_menu_button("file", s.tr("File", "文件"), Menu::File, s.menu == Some(Menu::File), &t))
+                .child(top_menu_button("edit", s.tr("Edit", "编辑"), Menu::Edit, s.menu == Some(Menu::Edit), &t))
+                .child(top_menu_button("view", s.tr("View", "视图"), Menu::View, s.menu == Some(Menu::View), &t))
+                .child(top_menu_button("help", s.tr("Help", "帮助"), Menu::Help, s.menu == Some(Menu::Help), &t)),
         )
         .child(
             row()
@@ -3012,7 +3030,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
                         .radius(6.0)
                         .fill(if s.preview { tok::accent(0, true) } else { t.control_off })
                         .center()
-                        .child(text(if cfg!(target_os = "macos") { "⌘E preview" } else { "Ctrl+E preview" }).font(type_::SECTION).color(if s.preview { t.bg } else { t.text_secondary }))
+                        .child(text(s.tr(if cfg!(target_os = "macos") { "⌘E preview" } else { "Ctrl+E preview" }, "Ctrl+E 预览")).font(type_::SECTION).color(if s.preview { t.bg } else { t.text_secondary }))
                         .on_press(|s: &mut App| s.preview = !s.preview),
                 )
                 .child(
@@ -3025,7 +3043,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
                         .radius(6.0)
                         .fill(if s.settings_open { tok::accent(0, true) } else { t.control_off })
                         .center()
-                        .child(text("Settings").font(type_::SECTION).color(if s.settings_open { t.bg } else { t.text_secondary }))
+                        .child(text(s.tr("Settings", "设置")).font(type_::SECTION).color(if s.settings_open { t.bg } else { t.text_secondary }))
                         .on_press(|s: &mut App| {
                             s.settings_open = !s.settings_open;
                             s.menu = None;
@@ -3062,24 +3080,24 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
                     let d = &mut s.docs[s.active];
                     d.eol = d.eol.next();
                     d.dirty = true;
-                    s.note = format!("line endings: {}", d.eol.label());
+                    s.note = if s.zh { format!("换行符：{}", d.eol.label()) } else { format!("line endings: {}", d.eol.label()) };
                 }))
-                .child(status_chip("bom", if s.docs[s.active].bom { "BOM" } else { "no BOM" }, &t, |s: &mut App| {
+                .child(status_chip("bom", if s.docs[s.active].bom { "BOM" } else if s.zh { "无 BOM" } else { "no BOM" }, &t, |s: &mut App| {
                     let d = &mut s.docs[s.active];
                     d.bom = !d.bom;
                     d.dirty = true;
-                    s.note = format!("BOM: {}", if d.bom { "on" } else { "off" });
+                    s.note = if s.zh { format!("BOM：{}", if d.bom { "开" } else { "关" }) } else { format!("BOM: {}", if d.bom { "on" } else { "off" }) };
                 }))
                 .child(if s.docs[s.active].read_only {
-                    status_chip("readonly", "read-only", &t, |s: &mut App| s.note = "file is not valid UTF-8".into())
+                    status_chip("readonly", s.tr("read-only", "只读"), &t, |s: &mut App| s.note = if s.zh { "文件不是有效 UTF-8".into() } else { "file is not valid UTF-8".into() })
                 } else { el() }),
         )
         .child(
             row().items_center().gap(8.0)
                 .child(if s.docs[s.active].conflict {
                     row().gap(4.0)
-                        .child(status_chip("reload-disk", "disk changed: reload", &t, |s: &mut App| s.reload_force()))
-                        .child(status_chip("overwrite-disk", "overwrite", &t, |s: &mut App| s.overwrite_conflict()))
+                        .child(status_chip("reload-disk", s.tr("disk changed: reload", "磁盘已变：重载"), &t, |s: &mut App| s.reload_force()))
+                        .child(status_chip("overwrite-disk", s.tr("overwrite", "覆盖"), &t, |s: &mut App| s.overwrite_conflict()))
                 } else { el() })
                 .child(text(if s.note.is_empty() { String::new() } else { s.note.clone() })
                     .font(type_::SECTION)
@@ -3087,7 +3105,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         );
 
     let body = if s.help_open {
-        help_panel(&t)
+        help_panel(s, &t)
     } else if s.goto.is_some() {
         goto_view(s, &t)
     } else if s.ex.is_some() {
@@ -3119,7 +3137,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         } else {
             row().w_full().grow(1.0).child(
                 if blank_new {
-                    welcome(&t, pane_h)
+                    welcome(s, &t, pane_h)
                 } else {
                     editor_doc(s, s.active, &k, &t, pane_h, None, false)
                 },
@@ -3436,9 +3454,9 @@ enum Menu {
     Help,
 }
 
-fn top_menu_button(label: &str, which: Menu, open: bool, t: &tok::Theme) -> El {
+fn top_menu_button(id: &str, label: &str, which: Menu, open: bool, t: &tok::Theme) -> El {
     el()
-        .key(format!("menu-{}", label.to_ascii_lowercase()))
+        .key(format!("menu-{id}"))
         .role("button")
         .label(label)
         .h(26.0)
@@ -3462,9 +3480,9 @@ fn slug(label: &str) -> String {
         .to_string()
 }
 
-fn menu_action(label: &str, f: fn(&mut App), t: &tok::Theme) -> El {
+fn menu_action(id: &str, label: &str, f: fn(&mut App), t: &tok::Theme) -> El {
     el()
-        .key(format!("act-{}", slug(label)))
+        .key(format!("act-{id}"))
         .role("button")
         .label(label)
         .h(26.0)
@@ -3479,9 +3497,9 @@ fn menu_action(label: &str, f: fn(&mut App), t: &tok::Theme) -> El {
         })
 }
 
-fn menu_action_tx(label: &str, f: fn(&mut App, &mut Tx), t: &tok::Theme) -> El {
+fn menu_action_tx(id: &str, label: &str, f: fn(&mut App, &mut Tx), t: &tok::Theme) -> El {
     el()
-        .key(format!("act-{}", slug(label)))
+        .key(format!("act-{id}"))
         .role("button")
         .label(label)
         .h(26.0)
@@ -3501,41 +3519,41 @@ fn menu_strip(s: &App, t: &tok::Theme) -> El {
     match s.menu {
         Some(Menu::File) => {
             bar = bar
-                .child(menu_action("New", act_new, t))
-                .child(menu_action_tx("Open file…", pick_file, t))
-                .child(menu_action_tx("Open folder…", pick_folder, t))
-                .child(menu_action("Save", act_save, t))
-                .child(menu_action_tx("Reload from disk", act_reload, t))
-                .child(menu_action_tx("Save as…", open_save_as, t))
-                .child(menu_action("Close tab", act_close_tab, t));
+                .child(menu_action("new", s.tr("New", "新建"), act_new, t))
+                .child(menu_action_tx("open-file", s.tr("Open file…", "打开文件…"), pick_file, t))
+                .child(menu_action_tx("open-folder", s.tr("Open folder…", "打开文件夹…"), pick_folder, t))
+                .child(menu_action("save", s.tr("Save", "保存"), act_save, t))
+                .child(menu_action_tx("reload", s.tr("Reload from disk", "从磁盘重载"), act_reload, t))
+                .child(menu_action_tx("save-as", s.tr("Save as…", "另存为…"), open_save_as, t))
+                .child(menu_action("close-tab", s.tr("Close tab", "关闭标签页"), act_close_tab, t));
         }
         Some(Menu::Edit) => {
             bar = bar
-                .child(menu_action_tx("Find", act_find, t))
-                .child(menu_action_tx("Replace", act_replace, t))
-                .child(menu_action_tx("Project search", act_project_search, t))
-                .child(menu_action_tx("Command palette", act_palette, t))
-                .child(menu_action_tx("Go to line", act_goto, t))
-                .child(menu_action("Go to definition", act_definition, t))
-                .child(menu_action("Hover", act_hover, t))
-                .child(menu_action("Complete", act_completion, t));
+                .child(menu_action_tx("find", s.tr("Find", "查找"), act_find, t))
+                .child(menu_action_tx("replace", s.tr("Replace", "替换"), act_replace, t))
+                .child(menu_action_tx("project-search", s.tr("Project search", "项目搜索"), act_project_search, t))
+                .child(menu_action_tx("palette", s.tr("Command palette", "命令面板"), act_palette, t))
+                .child(menu_action_tx("goto", s.tr("Go to line", "转到行"), act_goto, t))
+                .child(menu_action("definition", s.tr("Go to definition", "转到定义"), act_definition, t))
+                .child(menu_action("hover", s.tr("Hover", "悬停提示"), act_hover, t))
+                .child(menu_action("complete", s.tr("Complete", "补全"), act_completion, t));
         }
         Some(Menu::View) => {
             bar = bar
-                .child(menu_action(if s.preview { "Preview off" } else { "Preview on" }, act_preview, t))
-                .child(menu_action("Next theme", act_theme, t))
-                .child(menu_action("Zoom −", act_zoom_out, t))
-                .child(menu_action("Zoom +", act_zoom_in, t))
-                .child(menu_action("100%", act_zoom_reset, t))
-                .child(menu_action(if s.wrap { "Wrap off" } else { "Wrap on" }, act_wrap, t))
-                .child(menu_action(if s.vim { "Vim off" } else { "Vim on" }, act_vim, t))
-                .child(menu_action(if s.problems_open { "Problems off" } else { "Problems" }, act_problems, t))
-                .child(menu_action(if s.split.is_some() { "Split off" } else { "Split" }, act_split, t));
+                .child(menu_action("preview", s.tr(if s.preview { "Preview off" } else { "Preview on" }, if s.preview { "关闭预览" } else { "开启预览" }), act_preview, t))
+                .child(menu_action("theme", s.tr("Next theme", "下一主题"), act_theme, t))
+                .child(menu_action("zoom-out", s.tr("Zoom −", "缩小"), act_zoom_out, t))
+                .child(menu_action("zoom-in", s.tr("Zoom +", "放大"), act_zoom_in, t))
+                .child(menu_action("zoom-reset", "100%", act_zoom_reset, t))
+                .child(menu_action("wrap", s.tr(if s.wrap { "Wrap off" } else { "Wrap on" }, if s.wrap { "关闭换行" } else { "开启换行" }), act_wrap, t))
+                .child(menu_action("vim", s.tr(if s.vim { "Vim off" } else { "Vim on" }, if s.vim { "关闭 Vim" } else { "开启 Vim" }), act_vim, t))
+                .child(menu_action("problems", s.tr(if s.problems_open { "Problems off" } else { "Problems" }, if s.problems_open { "关闭问题" } else { "问题" }), act_problems, t))
+                .child(menu_action("split", s.tr(if s.split.is_some() { "Split off" } else { "Split" }, if s.split.is_some() { "关闭分屏" } else { "分屏" }), act_split, t));
         }
         Some(Menu::Help) => {
             bar = bar
-                .child(menu_action("Keyboard shortcuts", act_help, t))
-                .child(menu_action("About editor-lite", act_about, t));
+                .child(menu_action("help", s.tr("Keyboard shortcuts", "键盘快捷键"), act_help, t))
+                .child(menu_action("about", s.tr("About editor-lite", "关于 editor-lite"), act_about, t));
         }
         None => {}
     }
@@ -3551,6 +3569,13 @@ fn settings_panel(s: &App, t: &tok::Theme) -> El {
     ];
     let mut chips = row().w_full().gap(3.0);
     for (look, name) in themes {
+        let shown = match (s.zh, name) {
+            (true, "nocturne") => "夜曲",
+            (true, "daylight") => "日光",
+            (true, "sepia") => "棕褐",
+            (true, "ink") => "墨黑",
+            _ => name,
+        };
         chips = chips.child(
             el()
                 .key(format!("set-theme-{name}"))
@@ -3559,7 +3584,7 @@ fn settings_panel(s: &App, t: &tok::Theme) -> El {
                 .radius(5.0)
                 .center()
                 .fill(if s.look == look { tok::accent(0, true) } else { t.control_off })
-                .child(text(name).font(type_::SECTION).color(if s.look == look { t.bg } else { t.text_secondary }))
+                .child(text(shown).font(type_::SECTION).color(if s.look == look { t.bg } else { t.text_secondary }))
                 .on_press(move |s: &mut App| s.look = look),
         );
     }
@@ -3598,7 +3623,7 @@ fn settings_panel(s: &App, t: &tok::Theme) -> El {
                 .w_full()
                 .justify_between()
                 .items_center()
-                .child(text("SETTINGS").font(type_::SECTION).color(t.text_secondary))
+                .child(text(s.tr("SETTINGS", "设置")).font(type_::SECTION).color(t.text_secondary))
                 .child(
                     el()
                         .key("settings-close")
@@ -3609,11 +3634,49 @@ fn settings_panel(s: &App, t: &tok::Theme) -> El {
                         .on_press(|s: &mut App| s.settings_open = false),
                 ),
         )
-        .child(text("Theme").font(type_::SECTION).color(t.text_secondary))
+        .child(text(s.tr("Interface language", "界面语言")).font(type_::SECTION).color(t.text_secondary))
+        .child(
+            row()
+                .w_full()
+                .gap(3.0)
+                .child(
+                    el()
+                        .key("set-lang-en")
+                        .h(24.0)
+                        .grow(1.0)
+                        .radius(5.0)
+                        .center()
+                        .fill(if !s.zh { tok::accent(0, true) } else { t.control_off })
+                        .child(text("English").font(type_::SECTION).color(if !s.zh { t.bg } else { t.text_secondary }))
+                        .on_press(|s: &mut App| {
+                            s.zh = false;
+                            s.config.zh = false;
+                            Config::save_lang(false);
+                            s.note = "interface language: English".into();
+                        }),
+                )
+                .child(
+                    el()
+                        .key("set-lang-zh")
+                        .h(24.0)
+                        .grow(1.0)
+                        .radius(5.0)
+                        .center()
+                        .fill(if s.zh { tok::accent(0, true) } else { t.control_off })
+                        .child(text("中文").font(type_::SECTION).color(if s.zh { t.bg } else { t.text_secondary }))
+                        .on_press(|s: &mut App| {
+                            s.zh = true;
+                            s.config.zh = true;
+                            Config::save_lang(true);
+                            s.note = "界面语言：中文".into();
+                        }),
+                ),
+        )
+        .child(text(s.tr("Theme", "主题")).font(type_::SECTION).color(t.text_secondary))
         .child(chips)
-        .child(text("Monospace font").font(type_::SECTION).color(t.text_secondary))
+        .child(text(s.tr("Monospace font", "等宽字体")).font(type_::SECTION).color(t.text_secondary))
         .child(fonts)
-        .child(text("Zoom").font(type_::SECTION).color(t.text_secondary))
+        .child(text(s.tr("Zoom", "缩放")).font(type_::SECTION).color(t.text_secondary))
         .child(
             row()
                 .w_full()
@@ -3652,7 +3715,7 @@ fn settings_panel(s: &App, t: &tok::Theme) -> El {
                         .on_press(|s: &mut App| s.zoom = 1.0),
                 ),
         )
-        .child(text("Behavior").font(type_::SECTION).color(t.text_secondary))
+        .child(text(s.tr("Behavior", "行为")).font(type_::SECTION).color(t.text_secondary))
         .child(
             row()
                 .w_full()
@@ -3665,7 +3728,7 @@ fn settings_panel(s: &App, t: &tok::Theme) -> El {
                         .radius(5.0)
                         .center()
                         .fill(if s.wrap { tok::accent(0, true) } else { t.control_off })
-                        .child(text(if s.wrap { "wrap: on" } else { "wrap: off" }).font(type_::SECTION).color(if s.wrap { t.bg } else { t.text_secondary }))
+                        .child(text(s.tr(if s.wrap { "wrap: on" } else { "wrap: off" }, if s.wrap { "换行：开" } else { "换行：关" })).font(type_::SECTION).color(if s.wrap { t.bg } else { t.text_secondary }))
                         .on_press(|s: &mut App| s.wrap = !s.wrap),
                 )
                 .child(
@@ -3676,14 +3739,14 @@ fn settings_panel(s: &App, t: &tok::Theme) -> El {
                         .radius(5.0)
                         .center()
                         .fill(if s.vim { tok::accent(0, true) } else { t.control_off })
-                        .child(text(if s.vim { "vim: on" } else { "vim: off" }).font(type_::SECTION).color(if s.vim { t.bg } else { t.text_secondary }))
+                        .child(text(s.tr(if s.vim { "vim: on" } else { "vim: off" }, if s.vim { "Vim：开" } else { "Vim：关" })).font(type_::SECTION).color(if s.vim { t.bg } else { t.text_secondary }))
                         .on_press(|s: &mut App| {
                             s.vim = !s.vim;
                             s.vim_mode = if s.vim { VimMode::Normal } else { VimMode::Insert };
                         }),
                 ),
         )
-        .child(text("Tab width (soft tabs)").font(type_::SECTION).color(t.text_secondary))
+        .child(text(s.tr("Tab width (soft tabs)", "制表符宽度（软 Tab）")).font(type_::SECTION).color(t.text_secondary))
         .child(
             row().w_full().gap(3.0).children([2usize, 4, 8].into_iter().map(|w| {
                 el()
@@ -3696,11 +3759,11 @@ fn settings_panel(s: &App, t: &tok::Theme) -> El {
                     .child(text(format!("{w}")).font(type_::SECTION).color(if s.config.tab_width == w { t.bg } else { t.text_secondary }))
                     .on_press(move |s: &mut App| {
                         s.config.tab_width = w;
-                        s.note = format!("tab width: {w} spaces");
+                        s.note = if s.zh { format!("制表符宽度：{w} 空格") } else { format!("tab width: {w} spaces") };
                     })
             })),
         )
-        .child(text("Font smoothing").font(type_::SECTION).color(t.text_secondary))
+        .child(text(s.tr("Font smoothing", "字体平滑")).font(type_::SECTION).color(t.text_secondary))
         .child(
             el()
                 .key("set-aa")
@@ -3720,12 +3783,12 @@ fn settings_panel(s: &App, t: &tok::Theme) -> El {
                 .radius(5.0)
                 .center()
                 .fill(t.control_off)
-                .child(text("Keyboard shortcuts").font(type_::SECTION).color(t.text))
+                .child(text(s.tr("Keyboard shortcuts", "键盘快捷键")).font(type_::SECTION).color(t.text))
                 .on_press(|s: &mut App| s.help_open = true),
         )
 }
 
-fn welcome(t: &tok::Theme, pane_h: f32) -> El {
+fn welcome(s: &App, t: &tok::Theme, pane_h: f32) -> El {
     col()
         .w_full()
         .h(pane_h)
@@ -3733,41 +3796,44 @@ fn welcome(t: &tok::Theme, pane_h: f32) -> El {
         .center()
         .gap(10.0)
         .fill(t.bg)
-        .child(text("Open a file or a folder").font(type_::TITLE).color(t.text))
+        .child(text(s.tr("Open a file or a folder", "打开文件或文件夹")).font(type_::TITLE).color(t.text))
         .child(
-            text("editor-lite has no project model: pick a folder and it lists the text files inside.")
+            text(s.tr(
+                "editor-lite has no project model: pick a folder and it lists the text files inside.",
+                "editor-lite 没有项目模型：选择一个文件夹，它会列出里面的文本文件。",
+            ))
                 .font(type_::LABEL)
                 .color(t.text_secondary),
         )
         .child(
             row()
                 .gap(8.0)
-                .child(menu_action_tx("Open file…", pick_file, t))
-                .child(menu_action_tx("Open folder…", pick_folder, t))
-                .child(menu_action("New file", act_new, t))
-                .child(menu_action("Settings", act_settings, t)),
+                .child(menu_action_tx("open-file", s.tr("Open file…", "打开文件…"), pick_file, t))
+                .child(menu_action_tx("open-folder", s.tr("Open folder…", "打开文件夹…"), pick_folder, t))
+                .child(menu_action("new", s.tr("New file", "新建文件"), act_new, t))
+                .child(menu_action("settings", s.tr("Settings", "设置"), act_settings, t)),
         )
 }
 
-fn help_panel(t: &tok::Theme) -> El {
-    let rows: [(&str, &str); 14] = [
-        ("Ctrl+N / Ctrl+W / Ctrl+S", "new tab / close tab / save"),
-        ("Ctrl+O", "open a file"),
-        ("Ctrl+Shift+O", "open a folder"),
-        ("Ctrl+P", "quick open (files)"),
-        ("Ctrl+Shift+P", "command palette"),
-        ("Ctrl+F / Ctrl+H", "find / replace"),
-        ("Ctrl+Shift+F", "project search"),
-        ("Ctrl+E", "Markdown preview"),
-        ("Ctrl+T", "next theme"),
-        ("Ctrl+= / Ctrl+- / Ctrl+0", "zoom in / out / reset"),
-        ("Alt+Z", "toggle word wrap"),
-        ("Ctrl+Alt+V", "toggle Vim mode"),
-        ("Ctrl+G", "go to line"),
-        ("F8 / Shift+F8", "next / previous diagnostic"),
+fn help_panel(s: &App, t: &tok::Theme) -> El {
+    let rows: [(&str, &str, &str); 14] = [
+        ("Ctrl+N / Ctrl+W / Ctrl+S", "new tab / close tab / save", "新建标签页 / 关闭标签页 / 保存"),
+        ("Ctrl+O", "open a file", "打开文件"),
+        ("Ctrl+Shift+O", "open a folder", "打开文件夹"),
+        ("Ctrl+P", "quick open (files)", "快速打开文件"),
+        ("Ctrl+Shift+P", "command palette", "命令面板"),
+        ("Ctrl+F / Ctrl+H", "find / replace", "查找 / 替换"),
+        ("Ctrl+Shift+F", "project search", "项目搜索"),
+        ("Ctrl+E", "Markdown preview", "Markdown 预览"),
+        ("Ctrl+T", "next theme", "切换下一主题"),
+        ("Ctrl+= / Ctrl+- / Ctrl+0", "zoom in / out / reset", "放大 / 缩小 / 重置缩放"),
+        ("Alt+Z", "toggle word wrap", "切换自动换行"),
+        ("Ctrl+Alt+V", "toggle Vim mode", "切换 Vim 模式"),
+        ("Ctrl+G", "go to line", "转到行"),
+        ("F8 / Shift+F8", "next / previous diagnostic", "下一个 / 上一个诊断"),
     ];
     let mut list = col().w_full().gap(6.0);
-    for (keys, what) in rows {
+    for (keys, en, zh) in rows {
         list = list.child(
             row()
                 .w_full()
@@ -3775,7 +3841,7 @@ fn help_panel(t: &tok::Theme) -> El {
                 .items_center()
                 .justify_between()
                 .child(text(keys).font(type_::MONO_CAPTION).color(t.text))
-                .child(text(what).font(type_::SECTION).color(t.text_secondary)),
+                .child(text(s.tr(en, zh)).font(type_::SECTION).color(t.text_secondary)),
         );
     }
     col()
@@ -3791,7 +3857,7 @@ fn help_panel(t: &tok::Theme) -> El {
                 .w_full()
                 .justify_between()
                 .items_center()
-                .child(text("KEYBOARD SHORTCUTS").font(type_::TITLE).color(t.text))
+                .child(text(s.tr("KEYBOARD SHORTCUTS", "键盘快捷键")).font(type_::TITLE).color(t.text))
                 .child(
                     el()
                         .key("help-close")
@@ -3823,7 +3889,7 @@ fn act_vim(s: &mut App) {
     s.vim_mode = if s.vim { VimMode::Normal } else { VimMode::Insert };
 }
 fn act_help(s: &mut App) { s.help_open = true; }
-fn act_about(s: &mut App) { s.note = "editor-lite 0.2.1 — MIT, no telemetry".into(); }
+fn act_about(s: &mut App) { s.note = if s.zh { "editor-lite 0.2.2 — MIT，无遥测".into() } else { "editor-lite 0.2.2 — MIT, no telemetry".into() }; }
 fn act_settings(s: &mut App) { s.settings_open = true; s.help_open = false; }
 fn act_definition(s: &mut App) { s.request_definition(); }
 fn act_hover(s: &mut App) { s.request_hover(); }
@@ -3924,6 +3990,7 @@ impl App {
 #[derive(Clone)]
 struct Config {
     look: Look,
+    zh: bool,
     zoom: f32,
     mono: usize,
     wrap: bool,
@@ -3937,7 +4004,7 @@ struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { look: Look::Nocturne, zoom: 1.0, mono: 0, wrap: false, vim: false, vim_system_clipboard: true, tab_width: 4, keys: Vec::new(), lsp: Vec::new() }
+        Config { look: Look::Nocturne, zh: false, zoom: 1.0, mono: 0, wrap: false, vim: false, vim_system_clipboard: true, tab_width: 4, keys: Vec::new(), lsp: Vec::new() }
     }
 }
 
@@ -3976,6 +4043,7 @@ impl Config {
                 ("", "font") => {
                     c.mono = MONO_PICKS.iter().position(|(n, _)| *n == val).unwrap_or(0);
                 }
+                ("", "lang") => c.zh = val.eq_ignore_ascii_case("zh") || val == "中文",
                 ("", "zoom") => c.zoom = val.parse::<f32>().unwrap_or(1.0).clamp(0.7, 2.0),
                 ("", "wrap") => c.wrap = val == "true",
                 ("", "vim") => c.vim = val == "true",
@@ -3992,6 +4060,31 @@ impl Config {
             }
         }
         c
+    }
+
+    /// Persist just the interface language, leaving any user-written config lines untouched.
+    fn save_lang(zh: bool) {
+        let path = Self::path();
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let raw = std::fs::read_to_string(&path).unwrap_or_default();
+        let mut out = String::new();
+        let mut found = false;
+        for line in raw.lines() {
+            let key = line.split('=').next().unwrap_or("").trim().trim_matches('"');
+            if key == "lang" {
+                out.push_str(if zh { "lang = \"zh\"\n" } else { "lang = \"en\"\n" });
+                found = true;
+            } else {
+                out.push_str(line);
+                out.push('\n');
+            }
+        }
+        if !found {
+            out.push_str(if zh { "lang = \"zh\"\n" } else { "lang = \"en\"\n" });
+        }
+        let _ = std::fs::write(path, out);
     }
 
     fn lsp_for_ext(&self, ext: &str) -> Option<(String, Vec<String>)> {
