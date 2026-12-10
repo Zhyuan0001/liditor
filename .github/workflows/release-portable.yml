@@ -14,7 +14,7 @@ permissions:
 env:
   RUNE_REV: f118ed6f0aa1920ee2f3f773f9ad4f600658bff9
   RUNE_REPO: https://github.com/anomalyco/rune.git
-  VERSION: "0.2.3"
+  VERSION: "0.2.4"
   CARGO_TERM_COLOR: always
 
 jobs:
@@ -103,18 +103,26 @@ jobs:
           name: editor-lite ${{ env.VERSION }} — portable
           body: |
             No-install builds of editor-lite. Windows and Linux only; there is no Mac artifact.
-            0.2.3 adds Chinese command-palette names and search aliases on top of the 0.2.2
-            runtime interface-language switch. Menus, Settings, welcome screen, shortcuts and
-            status bar are bilingual; the choice is saved as `lang` in `config.toml`. Tests now
-            cover the live language switch and Chinese command search. It sits on the 0.2.1
-            polish pass (soft-tab width, two-row font list, Problems toggle, Reload from disk,
-            Go to line) and the 0.2.0 daily-driver work: Save As, EOL/BOM/encoding handling,
-            external-change conflict detection, case/word/regex find and project search, fuzzy
-            palette, lazy file tree with new/rename/delete, Hot Exit session backup,
-            incremental LSP with definition/hover/completion, scrollable PROBLEMS, debounced
-            section-cached Markdown preview, Vim operators/text objects/`.` repeat/`:s`, line
-            operations, split view, and an external `~/.config/editor-lite/config.toml`. No
-            `build.rs` any more.
+            0.2.4 gives every language its own server instead of one for the whole window: a
+            `.py` file gets pyright, a `.c` file gets clangd, and both run at once. A language
+            starts only when one of its files is opened, `python = "off"` in `[lsp]` turns it
+            off, and the command line there is passed through verbatim, so
+            `c = "clangd --compile-commands-dir=build"` points a large project at its build.
+            Servers are found on `PATH`, in `~/lsp/node_modules/.bin` and in `~/.local/bin`;
+            npm's `.cmd` shims are launched through `cmd /c`. The handshake announces the opened
+            folder as the workspace, so clangd and rust-analyzer index the project themselves,
+            and requests a server sends back (`workspace/configuration`) are answered instead of
+            ignored. New `server info` palette command reports what is running.
+
+            Under that, 0.2.4 replaces the 5,156-line `src/main.rs` with ten topic modules
+            (`app`, `config`, `fs`, `keys`, `lsp`, `menu`, `search`, `session`, `ui`, `vim`),
+            behaviour unchanged, and fixes six defects found while writing the tests: `vim = true`
+            in `config.toml` now starts in normal mode; keys typed into the `:` line, the find bar
+            or the palette are no longer also run as normal-mode commands; `Alt+Left/Right` and
+            `Alt+Up/Down` reach the editor's own commands while the caret is in the editor;
+            `Ctrl+Space` matches its shortcut; the caret follows a line moved down; and the
+            config, the session and the Hot Exit backups fall back to `%USERPROFILE%` where
+            `HOME` is not set. The smoke suite grows from 13 to 31 cases.
 
             - **Windows x64** — `editor-lite-${{ env.VERSION }}-windows-x64-portable.zip`.
               Extract and run `editor-lite.exe`. Built with the static MSVC runtime, so no
@@ -128,10 +136,11 @@ jobs:
             - `SHA256SUMS.txt` covers both archives.
 
             Still deliberately small: no plugins, extension marketplace, terminal, debugger or
-            Git panel. LSP is read-only. Session restores the cursor but not an exact pixel
-            scroll offset. Vim is a common subset, not registers/macros/visual-block. IME and
-            HiDPI are only verified on Linux/X11; the Windows build is linked and inspected in
-            CI, not launched on a physical desktop.
+            Git panel. LSP is read-only: diagnostics, hover, completion and definitions, no
+            rename or code actions. Session restores the cursor but not an exact pixel scroll
+            offset. Vim is a common subset, not registers/macros/visual-block. IME and HiDPI are
+            only verified on Linux/X11; the Windows build is linked and inspected in CI, not
+            launched on a physical desktop.
           files: |
             artifacts/*.zip
             artifacts/*.tar.gz
