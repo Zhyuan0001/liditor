@@ -6,8 +6,9 @@ name: bootstrap-source
 # packing it locally, uploading the tarball, and letting this job lay it over `main` with rsync
 # and push. The tarball carries the exact bytes that were built and tested; nothing is retyped.
 #
-# It excludes itself, so it keeps running until deleted, and excludes `.release-trigger`, so
-# landing the source does not also cut a release.
+# It never touches `.github/workflows`: a push that changes a workflow file is refused for the
+# token Actions runs with, and the workflows are updated through the API instead. It excludes
+# `.release-trigger` too, so landing the source does not also cut a release.
 on:
   push:
     paths:
@@ -54,7 +55,7 @@ jobs:
             --exclude 'target' \
             --exclude '__pycache__' \
             --exclude '.release-trigger' \
-            --exclude '.github/workflows/bootstrap.yml' \
+            --exclude '.github/workflows' \
             /tmp/editor-lite/ ./
           git status --short
           git diff --stat | tail -3
