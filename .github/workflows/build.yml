@@ -36,7 +36,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: pyright for the language-server cases
+      - name: pyright for the two LSP cases
         run: npm i -g pyright
       - name: Build
         run: cargo build
