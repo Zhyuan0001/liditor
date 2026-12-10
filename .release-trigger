@@ -1,3 +1,3 @@
-editor-lite portable release 0.2.1
+editor-lite portable release 0.2.2
 
-Polish pass: soft-tab width in Settings, two-row font list, Problems menu, Reload from disk, Go to line. Built on the 0.2.0 daily-driver source.
+Bilingual interface: switch English/简体中文 in Settings, no restart. Menus, Settings, welcome screen, keyboard shortcuts and status bar translated; choice persists in config.toml.
