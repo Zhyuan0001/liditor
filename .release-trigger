@@ -1,3 +1,3 @@
-editor-lite portable release 0.2.0
+editor-lite portable release 0.2.1
 
-Gemini review upgrade pass: Save As, encoding/EOL/BOM, conflict detection, find modes, fuzzy palette, lazy tree CRUD, Hot Exit, incremental LSP navigation, scrollable PROBLEMS, cached Markdown preview, Vim operators/text objects/:s, line ops, split view and external config. No build.rs.
+Polish pass: soft-tab width in Settings, two-row font list, Problems menu, Reload from disk, Go to line. Built on the 0.2.0 daily-driver source.
