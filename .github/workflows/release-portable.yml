@@ -14,7 +14,7 @@ permissions:
 env:
   RUNE_REV: f118ed6f0aa1920ee2f3f773f9ad4f600658bff9
   RUNE_REPO: https://github.com/anomalyco/rune.git
-  VERSION: "0.2.1"
+  VERSION: "0.2.2"
   CARGO_TERM_COLOR: always
 
 jobs:
@@ -103,15 +103,17 @@ jobs:
           name: editor-lite ${{ env.VERSION }} — portable
           body: |
             No-install builds of editor-lite. Windows and Linux only; there is no Mac artifact.
-            0.2.1 is a polish pass: Settings exposes soft-tab width, the font list no longer
-            clips its fifth family, View has a Problems toggle, File has Reload from disk and
-            Edit has Go to line. This sits on top of the 0.2.0 daily-driver work: Save As,
-            EOL/BOM/encoding handling, external-change conflict detection, case/word/regex
-            find and project search, fuzzy palette, lazy file tree with new/rename/delete,
-            Hot Exit session backup, incremental LSP with definition/hover/completion,
-            scrollable PROBLEMS, debounced section-cached Markdown preview, Vim operators,
-            text objects and `:s`, line operations, split view, and an external
-            `~/.config/editor-lite/config.toml`. No `build.rs` any more.
+            0.2.2 adds a runtime interface-language switch between English and Simplified
+            Chinese, covering menus, Settings, the welcome screen, keyboard shortcuts and the
+            status bar; the choice is saved as `lang` in `config.toml`. It sits on the 0.2.1
+            polish pass (soft-tab width, two-row font list, Problems toggle, Reload from disk,
+            Go to line) and the 0.2.0 daily-driver work: Save As, EOL/BOM/encoding handling,
+            external-change conflict detection, case/word/regex find and project search, fuzzy
+            palette, lazy file tree with new/rename/delete, Hot Exit session backup,
+            incremental LSP with definition/hover/completion, scrollable PROBLEMS, debounced
+            section-cached Markdown preview, Vim operators/text objects/`.` repeat/`:s`, line
+            operations, split view, and an external `~/.config/editor-lite/config.toml`. No
+            `build.rs` any more.
 
             - **Windows x64** — `editor-lite-${{ env.VERSION }}-windows-x64-portable.zip`.
               Extract and run `editor-lite.exe`. Built with the static MSVC runtime, so no
