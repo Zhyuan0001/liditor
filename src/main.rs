@@ -196,6 +196,39 @@ const COMMANDS: [(&str, &str); 26] = [
     ("toggle line endings", "eol chip"),
 ];
 
+/// Display names for the command palette; the English names stay the executable ids.
+fn command_zh(name: &str) -> &'static str {
+    match name {
+        "toggle theme" => "切换主题",
+        "toggle word wrap" => "切换自动换行",
+        "zoom in" => "放大",
+        "zoom out" => "缩小",
+        "reset zoom" => "重置缩放",
+        "cycle mono font" => "切换等宽字体",
+        "cycle antialiasing" => "切换字体平滑",
+        "find in file" => "在文件中查找",
+        "replace in file" => "在文件中替换",
+        "search project" => "项目搜索",
+        "problems panel" => "问题面板",
+        "reload from disk" => "从磁盘重载",
+        "save" => "保存",
+        "close tab" => "关闭标签页",
+        "toggle vim mode" => "切换 Vim 模式",
+        "go to line" => "转到行",
+        "save as" => "另存为",
+        "go to definition" => "转到定义",
+        "hover info" => "悬停提示",
+        "completion" => "代码补全",
+        "toggle split" => "切换分屏",
+        "move line up" => "上移行",
+        "move line down" => "下移行",
+        "duplicate line" => "复制当前行",
+        "select next occurrence" => "选择下一个匹配",
+        "toggle line endings" => "切换换行符",
+        _ => "命令",
+    }
+}
+
 
 /// Sans stack we hand back whenever a mono pick is applied (the picker swaps both slots,
 /// so the sans slot must keep saying what it already said).
@@ -1721,8 +1754,16 @@ impl App {
 
     fn command_hits(&self) -> Vec<(&'static str, &'static str)> {
         let Some(p) = &self.palette else { return Vec::new() };
-        let q = p.input.text.to_ascii_lowercase();
-        COMMANDS.iter().filter(|(name, _)| q.is_empty() || name.contains(&q)).copied().collect()
+        let q = p.input.text.trim().to_ascii_lowercase();
+        COMMANDS
+            .iter()
+            .filter(|(name, _)| {
+                q.is_empty()
+                    || name.contains(&q)
+                    || (self.zh && command_zh(name).contains(p.input.text.trim()))
+            })
+            .copied()
+            .collect()
     }
 
     /// 命令面板选中的那条真的执行；输入框失焦由调用方负责。
@@ -2759,7 +2800,10 @@ fn palette_view(s: &App, t: &tok::Theme) -> El {
     let rows: Vec<(String, String, Option<String>)> = if is_cmd {
         s.command_hits()
             .iter()
-            .map(|(name, key)| (name.to_string(), format!("⌨ {key}"), Some(name.to_string())))
+            .map(|(name, key)| {
+                let shown = if s.zh { command_zh(name) } else { *name };
+                (shown.to_string(), format!("⌨ {key}"), Some(name.to_string()))
+            })
             .collect()
     } else {
         s.palette_hits()
@@ -2805,7 +2849,7 @@ fn palette_view(s: &App, t: &tok::Theme) -> El {
                 .radius(10.0)
                 .fill(t.card)
                 .child(
-                    text(if is_cmd { "command palette" } else { "go to file" })
+                    text(if is_cmd { s.tr("command palette", "命令面板") } else { s.tr("go to file", "转到文件") })
                         .font(type_::SECTION)
                         .color(t.text_secondary),
                 )
@@ -2816,7 +2860,7 @@ fn palette_view(s: &App, t: &tok::Theme) -> El {
                         .grow(1.0)
                         .h(28.0)
                         .color(t.text)
-                        .placeholder(if is_cmd { "command" } else { "file name" }, t.text_secondary)
+                        .placeholder(if is_cmd { s.tr("command", "命令名或中文名") } else { s.tr("file name", "文件名") }, t.text_secondary)
                         .on_edit(|s: &mut App| &mut s.palette.as_mut().unwrap().input)
                         .on_input_change(|s: &mut App, _tx: &mut Tx| {
                             if let Some(p) = &mut s.palette {
@@ -3889,7 +3933,7 @@ fn act_vim(s: &mut App) {
     s.vim_mode = if s.vim { VimMode::Normal } else { VimMode::Insert };
 }
 fn act_help(s: &mut App) { s.help_open = true; }
-fn act_about(s: &mut App) { s.note = if s.zh { "editor-lite 0.2.2 — MIT，无遥测".into() } else { "editor-lite 0.2.2 — MIT, no telemetry".into() }; }
+fn act_about(s: &mut App) { s.note = if s.zh { "editor-lite 0.2.3 — MIT，无遥测".into() } else { "editor-lite 0.2.3 — MIT, no telemetry".into() }; }
 fn act_settings(s: &mut App) { s.settings_open = true; s.help_open = false; }
 fn act_definition(s: &mut App) { s.request_definition(); }
 fn act_hover(s: &mut App) { s.request_hover(); }

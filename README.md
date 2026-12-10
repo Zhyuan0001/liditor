@@ -7,10 +7,10 @@ LSP (diagnostics, hover, completion, go-to-definition) and a Vim subset with ope
 text objects. Everything is drawn by [Rune](https://github.com/anomalyco/rune); there is no
 Electron, no WebView and no web bundle.
 
-**Current version: 0.2.2** — portable Windows and Linux builds are on the
+**Current version: 0.2.3** — portable Windows and Linux builds are on the
 [Releases](https://github.com/Zhyuan0001/editor-lite/releases) page. There is no Mac build.
 
-## What changed in 0.2.0 / 0.2.1 / 0.2.2
+## What changed in 0.2.0 / 0.2.1 / 0.2.2 / 0.2.3
 
 0.1.1 made the editor visible: menu bar, Settings, native file/folder dialogs and a Windows
 GUI subsystem. 0.2.0 closes the gaps between that prototype and an editor you can use every
@@ -45,13 +45,14 @@ day instead of Notepad or an early VS Code.
 - **Build** — no `build.rs`; `src/main.rs` is a normal, committed source file.
 - **0.2.1** — Settings exposes soft-tab width (2/4/8), the font list wraps to two rows instead of clipping the fifth family, View has a Problems-panel toggle, File has Reload from disk and Edit has Go to line.
 - **0.2.2** — the interface can switch between English and Simplified Chinese in Settings (no restart). Menus, Settings, welcome screen, keyboard-shortcut panel and status bar are translated; the choice is written to `config.toml` as `lang = "zh"` or `lang = "en"`. Code language detection stays automatic.
+- **0.2.3** — command-palette names and search now have Chinese labels/aliases, and `tests/smoke.py` grows from 11 to 13 cases covering the live language switch and Chinese command search.
 
 ## Download
 
 | Platform | Archive | Notes |
 | --- | --- | --- |
-| Windows x64 | `editor-lite-0.2.2-windows-x64-portable.zip` | Static MSVC runtime, no redistributable; Direct3D 12 or WARP. |
-| Linux x86_64 | `editor-lite-0.2.2-linux-x86_64-portable.tar.gz` | Ubuntu 22.04/glibc 2.35+, Vulkan loader; `setup-env.sh` for GPU-less boxes. |
+| Windows x64 | `editor-lite-0.2.3-windows-x64-portable.zip` | Static MSVC runtime, no redistributable; Direct3D 12 or WARP. |
+| Linux x86_64 | `editor-lite-0.2.3-linux-x86_64-portable.tar.gz` | Ubuntu 22.04/glibc 2.35+, Vulkan loader; `setup-env.sh` for GPU-less boxes. |
 
 `SHA256SUMS.txt` covers both. Unzip/untar and run `editor-lite.exe` or `editor-lite`; there is
 no installer and no registry write.

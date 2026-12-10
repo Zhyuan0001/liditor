@@ -92,7 +92,7 @@ def run_session(binary, root):
     return _tree(binary, ["--size", "600x420", "--at", "1.2",
                           "--tree", os.path.join(root, "t2.json")], env)
 
-def run(binary, root, events, at, lsp=False):
+def run(binary, root, events, at, lsp=False, zh=False, config=False):
     script = os.path.join(root, "script.json")
     tree = os.path.join(root, "tree.json")
     with open(script, "w", encoding="utf-8") as f:
@@ -103,6 +103,11 @@ def run(binary, root, events, at, lsp=False):
         RUNE_PERF_WARN="0",
         EDITOR_STATE=os.path.join(root, "session.json"),
     )
+    if zh or config:
+        cfg = os.path.join(root, "config.toml")
+        with open(cfg, "w", encoding="utf-8") as f:
+            f.write('lang = "zh"\n' if zh else 'lang = "en"\n')
+        env["EDITOR_CONFIG"] = cfg
     if not lsp:
         env["EDITOR_LSP"] = "off"
     cmd = [binary, "--size", "600x420", "--script", script, "--at", str(at), "--tree", tree]
@@ -215,6 +220,22 @@ CASES = [
         "at": 0.95,
         "has": ["wrap", "# Alpha"],
     },
+    {
+        "name": "language switches to Chinese without a restart",
+        "events": [click("settings-toggle", 0.2), click("set-lang-zh", 0.55)],
+        "at": 1.2,
+        "config": True,
+        "has": ["界面语言", "设置", "中文"],
+        "lacks": ["Interface language"],
+    },
+    {
+        "name": "command palette finds commands by their Chinese names",
+        "events": [key("p", 0.2, cmd=True, shift=True), typed("切换", 0.5)],
+        "at": 1.1,
+        "zh": True,
+        "has": ["切换主题", "切换自动换行", "切换等宽字体"],
+        "lacks": ["toggle theme", "toggle word wrap"],
+    },
 ]
 
 
@@ -251,7 +272,8 @@ def main():
                 elif case.get("session"):
                     tree = run_session(binary, root)
                 else:
-                    tree = run(binary, root, case["events"], case["at"], lsp=case.get("lsp", False))
+                    tree = run(binary, root, case["events"], case["at"], lsp=case.get("lsp", False),
+                               zh=case.get("zh", False), config=case.get("config", False))
                 for needle in case.get("has", []):
                     assert needle in tree, f"missing {needle!r}"
                 for needle in case.get("lacks", []):
