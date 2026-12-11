@@ -44,3 +44,10 @@ Config: ~/.config/editor-lite/config.toml (theme, language, keys, LSP)
 Docs and source: https://github.com/Zhyuan0001/editor-lite
 Licence: MIT, see LICENSE.txt
 EOF
+
+if command -v strip >/dev/null 2>&1; then
+  strip -s "$ROOT/editor-lite" || true
+fi
+
+tar -C dist -czf "dist/$NAME.tar.gz" "$NAME"
+echo "built dist/$NAME.tar.gz"
