@@ -14,7 +14,7 @@ permissions:
 env:
   RUNE_REV: f118ed6f0aa1920ee2f3f773f9ad4f600658bff9
   RUNE_REPO: https://github.com/anomalyco/rune.git
-  VERSION: "0.2.4"
+  VERSION: "0.2.5"
   CARGO_TERM_COLOR: always
 
 jobs:
@@ -103,32 +103,36 @@ jobs:
           name: editor-lite ${{ env.VERSION }} — portable
           body: |
             No-install builds of editor-lite. Windows and Linux only; there is no Mac artifact.
-            0.2.4 gives every language its own server instead of one for the whole window: a
-            `.py` file gets pyright, a `.c` file gets clangd, and both run at once. A language
-            starts only when one of its files is opened, `python = "off"` in `[lsp]` turns it
-            off, and the command line there is passed through verbatim, so
-            `c = "clangd --compile-commands-dir=build"` points a large project at its build.
-            Servers are found on `PATH`, in `~/lsp/node_modules/.bin` and in `~/.local/bin`;
-            npm's `.cmd` shims are launched through `cmd /c`. The handshake announces the opened
-            folder as the workspace, so clangd and rust-analyzer index the project themselves,
-            and requests a server sends back (`workspace/configuration`) are answered instead of
-            ignored. New `server info` palette command reports what is running.
+            0.2.5 is about the parts a first-time user touches before typing anything.
 
-            Under that, 0.2.4 replaces the 5,156-line `src/main.rs` with ten topic modules
-            (`app`, `config`, `fs`, `keys`, `lsp`, `menu`, `search`, `session`, `ui`, `vim`),
-            behaviour unchanged, and fixes six defects found while writing the tests: `vim = true`
-            in `config.toml` now starts in normal mode; keys typed into the `:` line, the find bar
-            or the palette are no longer also run as normal-mode commands; `Alt+Left/Right` and
-            `Alt+Up/Down` reach the editor's own commands while the caret is in the editor;
-            `Ctrl+Space` matches its shortcut; the caret follows a line moved down; and the
-            config, the session and the Hot Exit backups fall back to `%USERPROFILE%` where
-            `HOME` is not set. The smoke suite grows from 13 to 31 cases.
+            File, Edit, View and Help now open real drop-down menus that float over the editor:
+            label on the left, its shortcut on the right, a hairline between groups, a hover wash
+            on every row. `Esc` or a click on the editor closes them, pressing another label
+            swaps menus, and sliding along the bar switches menus the way VS Code does. The
+            window icon is no longer a blank page either: `build.rs` embeds `assets/icon.ico`
+            into the executable's PE resources, and the window itself is drawn with the PNG.
+
+            Markdown preview follows the buffer while you type. Before, `preview_dirty` was
+            never set, so the only refresh path was switching tabs — exactly the "change file to
+            see the preview" behaviour reported on Windows. It now compares the buffer with the
+            rendered text every 180 ms and rebuilds only on a difference. The splitter between
+            editor and preview is draggable between 20% and 75% of the window, and the left half
+            stays editable while the right half re-renders.
+
+            Smaller things: the command palette is a dimmed overlay pinned near the top with
+            right-aligned shortcuts and a "no match" row, Settings chips answer the pointer, the
+            reset-zoom chip says "Reset" instead of repeating "100%", and the portable archives
+            hold only `editor-lite.exe`, `README.txt` and `LICENSE.txt` — the separate
+            `PORTABLE.txt` and stray `icon.svg` are gone. The smoke suite grows from 31 to 36
+            cases: menu rows and shortcuts, `Esc`, a real coordinate click outside the menu, menu
+            switching, and preview refresh while typing.
 
             - **Windows x64** — `editor-lite-${{ env.VERSION }}-windows-x64-portable.zip`.
               Extract and run `editor-lite.exe`. Built with the static MSVC runtime, so no
               Visual C++ redistributable is needed. Rendering uses Direct3D 12; WARP works
               when there is no GPU. Built on GitHub's `windows-latest` runner and linked
-              successfully, but not yet launched on a physical Windows machine.
+              successfully; the embedded icon is verified by inspecting the PE after the build,
+              not by launching on a physical Windows machine.
             - **Linux x86_64** — `editor-lite-${{ env.VERSION }}-linux-x86_64-portable.tar.gz`.
               Built on Ubuntu 22.04 (glibc 2.35+). Needs `libxkbcommon` and a Vulkan loader;
               on a GPU-less box run the bundled `setup-env.sh` once, then source
