@@ -109,6 +109,8 @@ pub(crate) struct App {
     pub(crate) preview_section: usize,
     pub(crate) preview_at: f64,
     pub(crate) preview_dirty: bool,
+    /// Share of the editor row the preview takes; the divider between them drags it.
+    pub(crate) preview_frac: f32,
     pub(crate) config: Config,
     pub(crate) split: Option<usize>,
 }
@@ -368,6 +370,7 @@ pub(crate) fn init() -> App {
         preview_section: 0,
         preview_at: 0.0,
         preview_dirty: false,
+        preview_frac: 0.38,
         config,
         split: None,
     };
@@ -517,22 +520,28 @@ pub(crate) fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
         s.last_fingerprint = fingerprint;
         s.save_session();
     }
+    // The preview follows the buffer it is showing. It used to be rebuilt only when the active
+    // tab changed (`preview_dirty` was never set), so editing left a stale page on screen.
     if s.preview_doc != s.active {
         s.preview_text = s.docs.get(s.active).map(|d| d.edit.text.clone()).unwrap_or_default();
         s.preview_blocks = markdown_sections(&s.preview_text).into_iter().map(|(_, c)| c).collect();
         s.preview_doc = s.active;
         s.preview_section = 0;
         s.preview_dirty = false;
-    }
-    if s.preview_dirty && t - s.preview_at > 0.18 {
-        if let Some(d) = s.docs.get(s.active) {
-            s.preview_text = d.edit.text.clone();
-            s.preview_blocks = markdown_sections(&s.preview_text).into_iter().map(|(_, c)| c).collect();
-            s.preview_doc = s.active;
-        }
-        s.preview_dirty = false;
         s.preview_at = t;
-        changed = true;
+    } else if s.preview && t - s.preview_at > 0.18 {
+        // One comparison per 0.18 s, then a rebuild only if the text really moved. Undo, a Vim
+        // operator and an external reload all end up here, not just typing.
+        s.preview_at = t;
+        let stale = s.docs.get(s.active).map(|d| d.edit.text != s.preview_text).unwrap_or(false);
+        if stale || s.preview_dirty {
+            if let Some(d) = s.docs.get(s.active) {
+                s.preview_text = d.edit.text.clone();
+            }
+            s.preview_blocks = markdown_sections(&s.preview_text).into_iter().map(|(_, c)| c).collect();
+            s.preview_dirty = false;
+            changed = true;
+        }
     }
     if s.preview {
         if let Some(d) = s.docs.get(s.active) {

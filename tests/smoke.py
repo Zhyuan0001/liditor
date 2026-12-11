@@ -471,6 +471,48 @@ CASES = [
         "value_has": ["x = nope_name"],
         "matches": [r"[3-9]E"],
     },
+    {
+        # The menu is a real drop-down now: rows carry their shortcut on the right, and the node
+        # keys the menu has always used stay put so the click helpers keep working.
+        "name": "the view menu drops down with its shortcuts",
+        "events": [click("menu-view", 0.25)],
+        "at": 0.8,
+        "has": ["act-preview", "Preview on", "Ctrl+E", "act-theme", "Ctrl+T", "act-split"],
+    },
+    {
+        "name": "Escape closes an open menu",
+        "events": [click("menu-view", 0.25), key("Escape", 0.7)],
+        "at": 1.0,
+        "lacks": ["act-preview", "Preview on"],
+    },
+    {
+        # A real pointer press (coordinates, not a node key) lands on the scrim behind the panel,
+        # so the menu closes without the caret jumping into the text under it.
+        "name": "a click in the editor closes the menu",
+        "events": [click("menu-view", 0.2), {"t": 0.7, "type": "click", "x": 300, "y": 260}],
+        "at": 1.0,
+        "lacks": ["act-preview"],
+    },
+    {
+        # Pressing another label swaps the open menu instead of stacking a second one. The
+        # pointer-only scrim behind the panel cannot be exercised here: scripted clicks address
+        # nodes by key, not by hit-tested coordinates.
+        "name": "pressing another label swaps the open menu",
+        "events": [click("menu-view", 0.25), click("menu-file", 0.7)],
+        "at": 1.0,
+        "lacks": ["act-preview"],
+        "has": ["act-save", "Ctrl+S"],
+    },
+    {
+        # The preview used to rebuild only when the tab changed. Typing has to reach it now:
+        # once in the buffer, once in the rendered pane.
+        # Two of the four hits are the editor's accessible name and value; the other two come
+        # from the preview pane, so a broken refresh drops back to two.
+        "name": "markdown preview follows the buffer while typing",
+        "events": [key("e", 0.2, cmd=True), click("editor", 0.5), typed("zz42", 0.9)],
+        "at": 1.6,
+        "count": [["zz42", 4]],
+    },
 ]
 
 

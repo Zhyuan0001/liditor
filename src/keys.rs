@@ -32,6 +32,10 @@ pub(crate) fn key_matches(e: &KeyEvent, combo: &str) -> bool {
 }
 
 pub(crate) fn on_key(s: &mut App, e: &KeyEvent, tx: &mut Tx) -> bool {
+    if s.menu.is_some() && matches!(e.key, Key::Escape) {
+        s.menu = None;
+        return true;
+    }
     let mut custom = None;
     for (combo, action) in &s.config.keys {
         if key_matches(e, combo) { custom = Some(action.clone()); break; }

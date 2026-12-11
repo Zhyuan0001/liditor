@@ -500,7 +500,17 @@ pub(crate) fn palette_view(s: &App, t: &tok::Theme) -> El {
             .map(|p| (name_of(p), p.parent().map(|d| pretty(d, &s.root)).unwrap_or_default(), None))
             .collect()
     };
-    let mut list = col().w_full().gap(1.0);
+    let mut list = col().w_full().gap(2.0);
+    if rows.is_empty() {
+        list = list.child(
+            row()
+                .w_full()
+                .h(30.0)
+                .items_center()
+                .padding(7.0)
+                .child(text(s.tr("no match", "没有匹配")).font(type_::LABEL).color(t.text_secondary)),
+        );
+    }
     for (i, (label, sub, command)) in rows.iter().take(12).enumerate() {
         let on = i == idx;
         let path = s.palette_hits().get(i).cloned();
@@ -515,7 +525,7 @@ pub(crate) fn palette_view(s: &App, t: &tok::Theme) -> El {
                 .padding(7.0)
                 .radius(5.0)
                 .fill(if on { t.control_off } else { t.bg })
-                .child(text(label).font(type_::LABEL).color(if on { t.text } else { t.text_secondary }))
+                .child(text(label).font(type_::LABEL).color(if on { t.text } else { t.text_secondary }).grow(1.0))
                 .child(text(sub).font(type_::SECTION).color(oklcha(0.62, 0.0, 0.0, 0.7)))
                 .on_press(move |s: &mut App| match (&cmd, &pth) {
                     (Some(name), _) => s.pending_command = Some(name.clone()),
@@ -527,16 +537,19 @@ pub(crate) fn palette_view(s: &App, t: &tok::Theme) -> El {
     col()
         .grow(1.0)
         .h_full()
-        .fill(t.bg)
-        .padding(60.0)
+        .fill(oklcha(0.0, 0.0, 0.0, 0.45))
+        .padding(84.0)
         .items_center()
+        .justify_start()
         .child(
             col()
-                .w(560.0)
-                .gap(10.0)
-                .padding(14.0)
+                .w(620.0)
+                .gap(8.0)
+                .padding(12.0)
                 .radius(10.0)
                 .fill(t.card)
+                .border(1.0, t.card_border)
+                .shadow(16.0, 36.0, oklcha(0.0, 0.0, 0.0, 0.5))
                 .child(
                     text(if is_cmd { s.tr("command palette", "命令面板") } else { s.tr("go to file", "转到文件") })
                         .font(type_::SECTION)
@@ -594,6 +607,7 @@ pub(crate) fn palette_view(s: &App, t: &tok::Theme) -> El {
                             _ => false,
                         }),
                 )
+                .child(el().w_full().h(1.0).fill(t.card_border))
                 .child(list),
         )
     }

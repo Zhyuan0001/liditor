@@ -112,6 +112,22 @@ If nothing appears: set `EDITOR_LSP` to the full path of the server executable, 
 `cmd /c pyright-langserver --stdio`, and write down which of the two worked. That answer
 decides the fix for the next release.
 
+## 8. What 0.2.5 added (check these first)
+
+1. **Icon** — the zip's `editor-lite.exe` shows the orange "e" in Explorer, the taskbar and
+   Alt+Tab. If it is still a blank page, the PE resource did not link: run
+   `powershell -c "(Get-Item .\editor-lite.exe).VersionInfo"` and look for a FileDescription,
+   then check that `assets/icon.ico` has more than one size with
+   `magick identify assets/icon.ico`.
+2. **Menus** — File/Edit/View/Help drop a vertical panel under the label, shortcut on the right,
+   hairline between groups, hover wash on each row. Sliding along the bar switches menus. `Esc`
+   or a click on the editor closes them. At 125% and 150% scaling the panel must still sit under
+   its own label, not drift to the right.
+3. **Preview** — `Ctrl+E` on a Markdown file, then type in the left half: the right half follows
+   within a fifth of a second, no tab switch. Drag the 5 pt divider: the split stays between
+   20% and 75%, and the editor keeps the caret.
+4. **Package** — the zip holds `editor-lite.exe`, `README.txt`, `LICENSE.txt` and nothing else.
+
 ## Recording results
 
 Copy this table into the issue or the release notes and fill it in:
@@ -125,3 +141,4 @@ Copy this table into the issue or the release notes and fill it in:
 | 5 | Vim and system clipboard | | |
 | 6 | CRLF and paths with spaces / Chinese | | |
 | 7 | Language server | | |
+| 8 | Icon, menus, preview, zip contents | | |

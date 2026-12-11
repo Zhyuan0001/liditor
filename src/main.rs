@@ -60,6 +60,9 @@ use ui::*;
 use vim::*;
 
 fn main() {
+    // The window, the taskbar and the Dock take this image; Windows also carries the icon inside
+    // the .exe (build.rs embeds assets/icon.ico), so Explorer shows it before launch.
+    let _ = rune::set_app_icon_choice(rune::AppIcon::Image(include_bytes!("../assets/icon.png").to_vec()));
     rune::run(AppSpec::<App> {
         scenes: &[],
         setup: Some(setup),

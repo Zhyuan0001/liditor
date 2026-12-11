@@ -202,6 +202,7 @@ where
         .radius(4.0)
         .center()
         .fill(t.control_off)
+        .hover_fill(t.card)
         .child(text(label).font(type_::SECTION).color(t.text_secondary))
         .on_press_tx(f)
 }

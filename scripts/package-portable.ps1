@@ -2,8 +2,8 @@
 #   cargo build --release
 #   pwsh scripts/package-portable.ps1
 #
-# The zip is a plain directory: editor-lite.exe, README, LICENSE and the SVG
-# icon. No installer, no registry writes, no Start Menu entry.
+# The zip is a plain directory: editor-lite.exe, README.txt and LICENSE.txt.
+# No installer, no registry writes, no Start Menu entry.
 
 $ErrorActionPreference = "Stop"
 Set-Location (Split-Path -Parent $PSScriptRoot)
@@ -22,27 +22,32 @@ Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $root | Out-Null
 
 Copy-Item $bin "$root/editor-lite.exe"
-Copy-Item README.md, LICENSE, "assets/icon.svg" $root
+Copy-Item LICENSE "$root/LICENSE.txt"
 
+# One short read-me instead of a markdown file, a licence and a separate note: everything a
+# person needs after unzipping, and nothing they have to guess at.
 @"
-editor-lite $version — Windows x64 portable
+editor-lite $version - Windows x64 portable
 
 No installer. Extract anywhere and run:
 
     editor-lite.exe
 
-Open a folder from the command line instead of the current directory:
+To open a folder instead of the current directory:
 
     editor-lite.exe C:\path\to\project
 
-Only a 64-bit Windows 10/11 system is required; rendering goes through
-Direct3D 12 (WARP works when there is no GPU). The build uses the static
-MSVC runtime, so no Visual C++ redistributable is needed.
+Requirements: 64-bit Windows 10 or 11. Rendering goes through Direct3D 12
+(WARP works when there is no GPU). The build uses the static MSVC runtime, so no
+Visual C++ redistributable is needed.
 
-Keep README.md for the full feature list and known limits. This zip was
-built and linked on GitHub's windows-latest runner; it has not been
-launched on a physical Windows machine yet.
-"@ | Set-Content -Encoding utf8 "$root/PORTABLE.txt"
+Keys:  Ctrl+P command palette   Ctrl+E markdown preview   Ctrl+F find
+       Ctrl+S save              F12 go to definition      F1 all shortcuts
+Config: %USERPROFILE%\.config\editor-lite\config.toml (theme, language, keys, LSP)
+
+Docs and source: https://github.com/Zhyuan0001/editor-lite
+Licence: MIT, see LICENSE.txt
+"@ | Set-Content -Encoding utf8 "$root/README.txt"
 
 Compress-Archive -Path "$root/*" -DestinationPath "dist/$name.zip" -Force
 Write-Host "built dist/$name.zip"

@@ -1,6 +1,6 @@
 [package]
 name = "editor-lite"
-version = "0.2.4"
+version = "0.2.5"
 edition = "2024"
 license = "MIT"
 description = "A native editor that sits between a notepad and an IDE, drawn entirely by Rune"
@@ -102,3 +102,6 @@ accesskit_unix = { path = "../rune/vendor/accesskit_unix" }
 # a merged cell. Re-made by
 # `scripts/vendor-accesskit-macos.sh <version>` when AccessKit is bumped; apps that build Rune patch it too.
 accesskit_macos = { path = "../rune/vendor/accesskit_macos" }
+
+[target."cfg(windows)".build-dependencies]
+embed-resource = "3.0.12"

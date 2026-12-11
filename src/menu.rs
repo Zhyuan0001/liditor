@@ -20,10 +20,17 @@ pub(crate) fn top_menu_button(id: &str, label: &str, which: Menu, open: bool, t:
         .radius(5.0)
         .center()
         .fill(if open { t.card } else { t.bg })
+        .hover_fill(t.control_off)
         .child(text(label).font(type_::LABEL).color(if open { t.text } else { t.text_secondary }))
         .on_press(move |s: &mut App| {
             s.menu = if s.menu == Some(which) { None } else { Some(which) };
             s.settings_open = false;
+        })
+        .on_hover(move |s: &mut App| {
+            // Once a menu is open, sliding along the bar switches menus without a click.
+            if s.menu.is_some() {
+                s.menu = Some(which);
+            }
         })
 }
 
@@ -36,86 +43,157 @@ pub(crate) fn slug(label: &str) -> String {
         .to_string()
 }
 
+/// The shortcut a menu row shows on its right. These are the defaults from `COMMANDS`; a user
+/// who rebinds a key through `config.toml` keeps the default hint, which is what most editors do
+/// until a keymap UI exists.
+fn hint_for(id: &str) -> &'static str {
+    match id {
+        "new" => "Ctrl+N",
+        "open-file" => "Ctrl+O",
+        "open-folder" => "Ctrl+K O",
+        "save" => "Ctrl+S",
+        "reload" => "",
+        "save-as" => "Ctrl+Shift+S",
+        "close-tab" => "Ctrl+W",
+        "find" => "Ctrl+F",
+        "replace" => "Ctrl+H",
+        "project-search" => "Ctrl+Shift+F",
+        "palette" => "Ctrl+P",
+        "goto" => "Ctrl+G",
+        "definition" => "F12",
+        "hover" => "Ctrl+K I",
+        "complete" => "Ctrl+Space",
+        "preview" => "Ctrl+E",
+        "theme" => "Ctrl+T",
+        "zoom-out" => "Ctrl+-",
+        "zoom-in" => "Ctrl+=",
+        "zoom-reset" => "Ctrl+0",
+        "wrap" => "Alt+Z",
+        "vim" => "",
+        "problems" => "Ctrl+Shift+M",
+        "split" => "Ctrl+\\",
+        "help" => "F1",
+        "about" => "",
+        _ => "",
+    }
+}
+
+/// A one pixel rule between groups of menu rows.
+fn menu_sep(t: &tok::Theme) -> El {
+    el().w_full().h(1.0).fill(t.control_off)
+}
+
 pub(crate) fn menu_action(id: &str, label: &str, f: fn(&mut App), t: &tok::Theme) -> El {
-    el()
+    menu_row(id, label, t, move |s: &mut App| {
+        s.menu = None;
+        f(s);
+    })
+}
+
+/// One row of an open menu: the label on the left, its shortcut greyed on the right, and a
+/// hover wash instead of the solid block the row used to be. Rows sit in a vertical panel, not
+/// in a strip beside each other.
+fn menu_row(id: &str, label: &str, t: &tok::Theme, press: impl Fn(&mut App) + 'static) -> El {
+    let hint = hint_for(id).to_string();
+    row()
         .key(format!("act-{id}"))
         .role("button")
         .label(label)
+        .w_full()
         .h(26.0)
-        .padding(9.0)
-        .radius(5.0)
-        .center()
-        .fill(t.control_off)
-        .child(text(label).font(type_::SECTION).color(t.text))
-        .on_press(move |s: &mut App| {
-            s.menu = None;
-            f(s);
-        })
+        .items_center()
+        .gap(12.0)
+        .padding(8.0)
+        .radius(4.0)
+        .fill(t.card)
+        .hover_fill(t.control_off)
+        .child(text(label).font(type_::SECTION).color(t.text).grow(1.0))
+        .child(text(hint).font(type_::SECTION).color(t.text_secondary))
+        .on_press(move |s: &mut App| press(s))
 }
 
 pub(crate) fn menu_action_tx(id: &str, label: &str, f: fn(&mut App, &mut Tx), t: &tok::Theme) -> El {
-    el()
+    let hint = hint_for(id).to_string();
+    row()
         .key(format!("act-{id}"))
         .role("button")
         .label(label)
+        .w_full()
         .h(26.0)
-        .padding(9.0)
-        .radius(5.0)
-        .center()
-        .fill(t.control_off)
-        .child(text(label).font(type_::SECTION).color(t.text))
+        .items_center()
+        .gap(12.0)
+        .padding(8.0)
+        .radius(4.0)
+        .fill(t.card)
+        .hover_fill(t.control_off)
+        .child(text(label).font(type_::SECTION).color(t.text).grow(1.0))
+        .child(text(hint).font(type_::SECTION).color(t.text_secondary))
         .on_press_tx(move |s: &mut App, tx: &mut Tx| {
             s.menu = None;
             f(s, tx);
         })
 }
 
-pub(crate) fn menu_strip(s: &App, t: &tok::Theme) -> El {
-    let mut bar = row().w_full().h(38.0).items_center().gap(4.0).padding(8.0).fill(t.card);
+/// The open menu, as a vertical panel that floats over the editor instead of a strip of solid
+/// blocks under the menu bar. Groups are separated by a hairline, as every desktop menu does it.
+pub(crate) fn menu_panel(s: &App, t: &tok::Theme) -> El {
+    let mut panel = col()
+        .key("menu-panel")
+        .w(248.0)
+        .padding(5.0)
+        .radius(8.0)
+        .fill(t.card)
+        .border(1.0, t.card_border)
+        .shadow(12.0, 28.0, oklcha(0.0, 0.0, 0.0, 0.45));
     match s.menu {
         Some(Menu::File) => {
-            bar = bar
+            panel = panel
                 .child(menu_action("new", s.tr("New", "新建"), act_new, t))
                 .child(menu_action_tx("open-file", s.tr("Open file…", "打开文件…"), pick_file, t))
                 .child(menu_action_tx("open-folder", s.tr("Open folder…", "打开文件夹…"), pick_folder, t))
+                .child(menu_sep(t))
                 .child(menu_action("save", s.tr("Save", "保存"), act_save, t))
-                .child(menu_action_tx("reload", s.tr("Reload from disk", "从磁盘重载"), act_reload, t))
                 .child(menu_action_tx("save-as", s.tr("Save as…", "另存为…"), open_save_as, t))
+                .child(menu_action_tx("reload", s.tr("Reload from disk", "从磁盘重载"), act_reload, t))
+                .child(menu_sep(t))
                 .child(menu_action("close-tab", s.tr("Close tab", "关闭标签页"), act_close_tab, t));
         }
         Some(Menu::Edit) => {
-            bar = bar
+            panel = panel
                 .child(menu_action_tx("find", s.tr("Find", "查找"), act_find, t))
                 .child(menu_action_tx("replace", s.tr("Replace", "替换"), act_replace, t))
                 .child(menu_action_tx("project-search", s.tr("Project search", "项目搜索"), act_project_search, t))
+                .child(menu_sep(t))
                 .child(menu_action_tx("palette", s.tr("Command palette", "命令面板"), act_palette, t))
                 .child(menu_action_tx("goto", s.tr("Go to line", "转到行"), act_goto, t))
+                .child(menu_sep(t))
                 .child(menu_action("definition", s.tr("Go to definition", "转到定义"), act_definition, t))
                 .child(menu_action("hover", s.tr("Hover", "悬停提示"), act_hover, t))
                 .child(menu_action("complete", s.tr("Complete", "补全"), act_completion, t));
         }
         Some(Menu::View) => {
-            bar = bar
+            panel = panel
                 .child(menu_action("preview", s.tr(if s.preview { "Preview off" } else { "Preview on" }, if s.preview { "关闭预览" } else { "开启预览" }), act_preview, t))
                 .child(menu_action("theme", s.tr("Next theme", "下一主题"), act_theme, t))
-                .child(menu_action("zoom-out", s.tr("Zoom −", "缩小"), act_zoom_out, t))
-                .child(menu_action("zoom-in", s.tr("Zoom +", "放大"), act_zoom_in, t))
-                .child(menu_action("zoom-reset", "100%", act_zoom_reset, t))
+                .child(menu_sep(t))
+                .child(menu_action("zoom-in", s.tr("Zoom in", "放大"), act_zoom_in, t))
+                .child(menu_action("zoom-out", s.tr("Zoom out", "缩小"), act_zoom_out, t))
+                .child(menu_action("zoom-reset", s.tr("Actual size", "实际大小"), act_zoom_reset, t))
+                .child(menu_sep(t))
                 .child(menu_action("wrap", s.tr(if s.wrap { "Wrap off" } else { "Wrap on" }, if s.wrap { "关闭换行" } else { "开启换行" }), act_wrap, t))
                 .child(menu_action("vim", s.tr(if s.vim { "Vim off" } else { "Vim on" }, if s.vim { "关闭 Vim" } else { "开启 Vim" }), act_vim, t))
-                .child(menu_action("problems", s.tr(if s.problems_open { "Problems off" } else { "Problems" }, if s.problems_open { "关闭问题" } else { "问题" }), act_problems, t))
-                .child(menu_action("split", s.tr(if s.split.is_some() { "Split off" } else { "Split" }, if s.split.is_some() { "关闭分屏" } else { "分屏" }), act_split, t));
+                .child(menu_action("split", s.tr(if s.split.is_some() { "Split off" } else { "Split" }, if s.split.is_some() { "关闭分屏" } else { "分屏" }), act_split, t))
+                .child(menu_action("problems", s.tr(if s.problems_open { "Problems off" } else { "Problems" }, if s.problems_open { "关闭问题" } else { "问题" }), act_problems, t));
         }
         Some(Menu::Help) => {
-            bar = bar
+            panel = panel
                 .child(menu_action("help", s.tr("Keyboard shortcuts", "键盘快捷键"), act_help, t))
                 .child(menu_action("about", s.tr("About editor-lite", "关于 editor-lite"), act_about, t));
         }
         None => {}
     }
-    bar
+    panel
 }
-
 pub(crate) fn settings_panel(s: &App, t: &tok::Theme) -> El {
     let themes = [
         (Look::Nocturne, "nocturne"),
@@ -245,6 +323,7 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme) -> El {
                         .radius(5.0)
                         .center()
                         .fill(t.control_off)
+                        .hover_fill(t.card)
                         .child(text("−").color(t.text))
                         .on_press(|s: &mut App| s.zoom = (s.zoom - 0.1).clamp(0.7, 2.0)),
                 )
@@ -256,6 +335,7 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme) -> El {
                         .radius(5.0)
                         .center()
                         .fill(t.control_off)
+                        .hover_fill(t.card)
                         .child(text("+").color(t.text))
                         .on_press(|s: &mut App| s.zoom = (s.zoom + 0.1).clamp(0.7, 2.0)),
                 )
@@ -267,7 +347,8 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme) -> El {
                         .radius(5.0)
                         .center()
                         .fill(t.control_off)
-                        .child(text("100%").font(type_::SECTION).color(t.text_secondary))
+                        .hover_fill(t.card)
+                        .child(text(s.tr("Reset", "重置")).font(type_::SECTION).color(t.text_secondary))
                         .on_press(|s: &mut App| s.zoom = 1.0),
                 ),
         )

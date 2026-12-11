@@ -208,6 +208,7 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     let k = s.look.kit();
     let window = cx.window_size();
     let view_h = window.1 / s.zoom;
+    let view_w = window.0 / s.zoom;
     let (line, column) = s.caret();
     let selected = s.docs[s.active].edit.selected().chars().count();
 
@@ -332,16 +333,17 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
         search_view(s, &t)
     } else {
         let problems_h = if s.problems_open { 220.0 } else { 0.0 };
-        let chrome = 40.0 + 34.0 + 24.0 + if s.menu.is_some() { 38.0 } else { 0.0 } + if s.find.as_ref().map(|f| f.replace.is_some()).unwrap_or(false) { 76.0 } else if s.find.is_some() { 38.0 } else { 0.0 } + problems_h;
+        let chrome = 40.0 + 34.0 + 24.0 + if s.find.as_ref().map(|f| f.replace.is_some()).unwrap_or(false) { 76.0 } else if s.find.is_some() { 38.0 } else { 0.0 } + problems_h;
         let pane_h = (view_h - chrome - 6.0).max(180.0);
         let blank_new = s.docs.get(s.active).map(|d| d.path.is_none() && d.edit.text.is_empty()).unwrap_or(false);
         let main = if s.preview {
-            let d = &s.docs[s.active];
+            let frac = s.preview_frac.clamp(0.2, 0.75);
             row()
                 .w_full()
                 .grow(1.0)
-                .child(col().grow(1.7).shrink().h_full().child(editor_doc(s, s.active, &k, &t, pane_h, None, false)))
-                .child(preview_pane(s, &k, &t, pane_h))
+                .child(col().grow(1.0 - frac).shrink().h_full().child(editor_doc(s, s.active, &k, &t, pane_h, None, false)))
+                .child(preview_divider(&t, view_w))
+                .child(preview_pane(s, &k, &t, pane_h, frac))
         } else if let Some(second) = s.split.filter(|i| *i < s.docs.len()) {
             row().w_full().grow(1.0).gap(1.0)
                 .child(col().grow(1.0).shrink().h_full().child(editor_doc(s, s.active, &k, &t, pane_h, None, false)))
@@ -378,10 +380,34 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
         .h_full()
         .fill(t.bg)
         .child(top)
-        .child(if s.menu.is_some() { menu_strip(s, &t) } else { col().h(0.0) })
         .child(tabs)
         .child(body)
         .child(status)
+        .child(menu_scrim(s))
+        .child(menu_overlay(s, &t))
+}
+
+/// The open menu floats over the tabs and the editor, just under the bar it belongs to. The x is
+/// where its button sits; the four labels are fixed, so a table beats measuring the bar.
+fn menu_overlay(s: &App, t: &tok::Theme) -> El {
+    let x = match s.menu {
+        Some(Menu::File) => 104.0,
+        Some(Menu::Edit) => 150.0,
+        Some(Menu::View) => 196.0,
+        Some(Menu::Help) => 246.0,
+        None => return el().w(0.0).h(0.0),
+    };
+    menu_panel(s, t).absolute(x, 40.0)
+}
+
+/// An open menu swallows the next click outside itself: pressing the editor closes it instead of
+/// moving the caret somewhere invisible behind the panel. The bar itself stays live so its labels
+/// can switch menus.
+fn menu_scrim(s: &App) -> El {
+    if s.menu.is_none() {
+        return el().w(0.0).h(0.0);
+    }
+    el().absolute(0.0, 40.0).w_full().h_full().on_press(|s: &mut App| s.menu = None)
 }
 
 pub(crate) fn status_chip(key: &str, label: &str, t: &tok::Theme, f: fn(&mut App)) -> El {
@@ -394,6 +420,7 @@ pub(crate) fn status_chip(key: &str, label: &str, t: &tok::Theme, f: fn(&mut App
         .radius(4.0)
         .center()
         .fill(t.control_off)
+        .hover_fill(t.card)
         .child(text(label).font(type_::SECTION).color(t.text_secondary))
         .on_press(move |s: &mut App| f(s))
 }
@@ -455,7 +482,24 @@ pub(crate) fn section_at(text: &str, byte: usize) -> usize {
     section
 }
 
-pub(crate) fn preview_pane(s: &App, k: &Kit, t: &tok::Theme, height: f32) -> El {
+/// The 5 pt gutter between the editor and its preview. Dragging it moves the split; the share
+/// lives on `App`, so the divider does not need state of its own.
+fn preview_divider(t: &tok::Theme, view_w: f32) -> El {
+    el()
+        .key("preview-divider")
+        .w(5.0)
+        .h_full()
+        .fill(t.card)
+        .on_drag(move |s: &mut App, d: &mut rune::Drag, _tx: &mut rune::Tx| match d.phase {
+            rune::Phase::Down => d.data = s.preview_frac,
+            rune::Phase::Move if view_w > 0.0 => {
+                s.preview_frac = (d.data - d.dx / view_w).clamp(0.2, 0.75);
+            }
+            _ => {}
+        })
+}
+
+pub(crate) fn preview_pane(s: &App, k: &Kit, t: &tok::Theme, height: f32, frac: f32) -> El {
     let blocks = if s.preview_doc == s.active { s.preview_blocks.clone() } else { Vec::new() };
     let mut list = col().w_full().gap(6.0).padding(16.0);
     for (i, chunk) in blocks.into_iter().enumerate() {
@@ -467,7 +511,7 @@ pub(crate) fn preview_pane(s: &App, k: &Kit, t: &tok::Theme, height: f32) -> El 
         );
     }
     col()
-        .grow(1.0)
+        .grow(frac)
         .shrink()
         .h_full()
         .fill(t.card)

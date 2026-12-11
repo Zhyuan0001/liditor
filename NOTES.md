@@ -6,15 +6,37 @@ Rust + [Rune](https://github.com/anomalyco/rune) 写的轻量原生编辑器，�
 公开仓库 <https://github.com/Zhyuan0001/editor-lite>。设计取舍见仓库里的 `README.md`，
 不再重复。
 
-## 现状（2026-12-10）
+## 现状（2026-12-11）
 
-- 远端 `main` 是 0.2.3：`src/main.rs` 单文件 5,156 行，13 条冒烟用例。
-- 本地分支 `refactor/modules` 领先远端，内容有三块：
-  1. 把 `main.rs` 按主题拆成 `app` `config` `fs` `keys` `lsp` `menu` `search` `session` `ui` `vim`
-     十个模块，`main.rs` 只剩模块声明和入口。
-  2. 写测试时查出的缺陷修复，共 6 处，见下一节。
-  3. 冒烟用例从 13 条增加到 26 条。
-- 这些改动**还没有推送到 GitHub**。本地 git 没有远端凭据，推送要用 GitHub 连接器按文件内容提交。
+- 远端 `main` 与本地一致，版本 0.2.5；`src/main.rs` 只留模块声明，十个主题模块在 `src/` 下。
+- 冒烟 36 条（28 条不依赖 pyright），菜单、`Esc`、真实坐标点外部关闭、菜单切换、随打字刷新的预览都有用例。
+- 0.2.5 的三件事：菜单改成真正下拉、Windows exe 带图标、预览随输入刷新且分隔条可拖。
+- 推送不再用本地 git 凭据（已失效），而是 GitHub 连接器改工作流文件 + 一条临时
+  `bootstrap.yml` 工作流把源码 rsync 进仓库；用完即删。
+
+## 0.2.5：菜单、图标、预览
+
+**菜单。** 原来是 `menu_strip`：38 pt 高的一条横带，每项都是 `control_off` 实心块、文字居中、
+没有快捷键提示。现在是浮在编辑区上的竖向下拉（`menu.rs::menu_panel`）：
+
+- 行 = 左标签（`grow(1)`）+ 右快捷键；`hover_fill` 跟随指针；分组之间 1 px 分隔线；
+  面板 `card` 底色 + `card_border` 描边 + 阴影。
+- 面板用 `absolute(x, 40)` 挂在根列末尾，x 是各自的按钮位置（File 104 / Edit 150 / View 196 / Help 246）。
+- `menu_scrim`：菜单打开时铺一层 40 pt 以下的透明遮罩，点编辑区先关菜单而不是移动光标；
+  顶栏保持可点，所以按另一个标签是切换菜单，`on_hover` 也让滑过标签就切换。
+- `Esc` 在 `keys.rs` 最前面拦下菜单。
+
+**图标。** 新增 `build.rs`，只在 Windows 下 `embed_resource::compile("assets/icon.rc")`；`icon.ico`
+由 `icon.svg` 用 ImageMagick 生成七个尺寸。窗口图标另走 `set_app_icon_choice(AppIcon::Image(icon.png))`。
+本机没有 Windows，PE 里的图标只能靠 CI 的 windows job 构建后目视。
+
+**预览。** `preview_dirty` 从来没被置真，唯一刷新路径是切换标签——这就是"切文件才刷新"的根因。
+现在 `app.rs` 每 0.18 秒比一次 `d.edit.text` 和 `s.preview_text`，不同就重建；`preview_frac`
+（0.38 起）由 `ui.rs::preview_divider` 拖动，钳在 0.2–0.75。用例 `markdown preview follows the
+buffer while typing` 用 `count: [["zz42", 4]]` 卡住：编辑器的 name/value 两次 + 预览两次，
+刷新坏掉就只剩两次。
+
+**路径。** 所有日志和产物写 `/home/user/el-work`；`/tmp/user` 会被自动清空（实测跑测试时整个目录消失）。
 
 ## 0.2.4：语言服务按语言分开
 
@@ -59,7 +81,7 @@ Windows 那一条是读代码得出的结论，没有在 Windows 上运行过，
 . ~/rune-env/env.sh                       # 每个新 shell 都要先执行，否则报 no GPU adapter
 cd /home/user/Doubao/chats/38458445834855170/editor-lite
 CARGO_TARGET_DIR=../rune/target cargo build        # 增量约 6 分半，冷启动约 16 分钟
-python3 tests/smoke.py ../rune/target/debug/editor-lite            # 26 条，约 35 分钟
+python3 tests/smoke.py ../rune/target/debug/editor-lite            # 36 条，约 65 分钟
 python3 tests/smoke.py ../rune/target/debug/editor-lite --fast     # 19 条不需要语言服务器的
 python3 tests/smoke.py ../rune/target/debug/editor-lite --only=split
 ```
@@ -95,6 +117,7 @@ python3 tests/smoke.py ../rune/target/debug/editor-lite --only=split
 
 ## 下一步
 
-1. 把本地改动推送到 GitHub（直接推 `main` 还是先推分支，由仓库主人决定）。
-2. 在 Windows 真机上按 `docs/windows-verification.md` 走一遍，尤其是语言服务器能否启动。
+1. Windows 真机复核 0.2.5：exe 图标、下拉菜单在 125%/150% 缩放下的位置、预览分隔条手感。
+2. 预览面板目前整块替换正文（不是浮层）；要像 VS Code 那样"编辑区仍在、预览浮在右侧"需要
+   把 `palette_view` 那类整屏分支改成绝对定位叠加。
 3. Vim 的括号类文本对象：光标在括号前时，还不会像真正的 Vim 那样跳到行内下一对括号。

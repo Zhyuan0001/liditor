@@ -7,7 +7,7 @@ LSP (diagnostics, hover, completion, go-to-definition) and a Vim subset with ope
 text objects. Everything is drawn by [Rune](https://github.com/anomalyco/rune); there is no
 Electron, no WebView and no web bundle.
 
-**Current version: 0.2.4** — portable Windows and Linux builds are on the
+**Current version: 0.2.5** — portable Windows and Linux builds are on the
 [Releases](https://github.com/Zhyuan0001/editor-lite/releases) page. There is no Mac build.
 
 ## What changed in 0.2.0 / 0.2.1 / 0.2.2 / 0.2.3
@@ -43,7 +43,7 @@ day instead of Notepad or an early VS Code.
   zoom, wrap, Vim, system-clipboard yanks, tab width, `[keys]` shortcut overrides and a `[lsp]`
   table naming one server per language. `EDITOR_CONFIG=/path/to/config.toml` overrides the
   location.
-- **Build** — no `build.rs`; `src/main.rs` is a normal, committed source file.
+- **Build** — `build.rs` exists only to embed `assets/icon.ico` in the Windows executable; on other platforms it does nothing. `src/main.rs` is a normal, committed source file.
 - **0.2.1** — Settings exposes soft-tab width (2/4/8), the font list wraps to two rows instead of clipping the fifth family, View has a Problems-panel toggle, File has Reload from disk and Edit has Go to line.
 - **0.2.2** — the interface can switch between English and Simplified Chinese in Settings (no restart). Menus, Settings, welcome screen, keyboard-shortcut panel and status bar are translated; the choice is written to `config.toml` as `lang = "zh"` or `lang = "en"`. Code language detection stays automatic.
 - **0.2.3** — command-palette names and search now have Chinese labels/aliases, and `tests/smoke.py` grows from 11 to 13 cases covering the live language switch and Chinese command search.
@@ -57,12 +57,24 @@ day instead of Notepad or an early VS Code.
   (`workspace/configuration`) are answered instead of ignored. **Adds** a `server info` palette
   command. `src/main.rs` (5,156 lines) is split into topic modules under `src/`: `app`, `config`, `fs`, `keys`, `lsp`, `menu`, `search`, `session`, `ui`, `vim`. Fixes found while writing tests: `vim = true` in `config.toml` now starts in normal mode (it used to be read and ignored); letters typed into the `:` line, the find bar or the palette are no longer also run as normal-mode commands (`:%s/a/b/` used to lose the focus at `/`, and a path containing `dd` deleted a line); with the caret in the editor, `Alt+Left/Right` (back/forward) and `Alt+Up/Down` (move line) now reach the editor's own commands instead of moving the caret one word or one line as the text widget does by default; `Ctrl+Space` (completion) works, since a space press never used to match its shortcut; the caret stays at the start of a line moved down with `Alt+Down`; on Windows, where `HOME` is not set, the config, the session and the backups now fall back to `%USERPROFILE%`. `tests/smoke.py` grows to 26 cases (regex find, Vim config/text objects/`:%s`, split, Hot Exit, F12, back after F12, hover, completion, move line, incremental diagnostics). A Windows desktop checklist is in `docs/windows-verification.md`.
 
+- **0.2.5** — the chrome stops feeling hand-rolled. File/Edit/View/Help open real drop-down
+  menus that float over the editor: label left, shortcut right, a hairline between groups, hover
+  on every row, `Esc` or a click elsewhere closes them, and moving along the bar switches menus
+  the way VS Code does. The binary carries the app icon in its PE resources, so Explorer and the
+  taskbar show the orange "e" instead of a blank page. Markdown preview follows the buffer while
+  you type (180 ms debounce) instead of waiting for a tab switch, and its splitter drags between
+  20% and 75% of the window; the left half stays editable. The command palette is a dimmed
+  overlay pinned near the top with right-aligned shortcuts, the Settings chips answer the
+  pointer, and the portable archives now hold just the binary, `README.txt` and `LICENSE.txt`.
+  `tests/smoke.py` grows to 36 cases (menu rows and shortcuts, `Esc`, a real click outside,
+  menu switching, preview refresh while typing).
+
 ## Download
 
 | Platform | Archive | Notes |
 | --- | --- | --- |
-| Windows x64 | `editor-lite-0.2.4-windows-x64-portable.zip` | Static MSVC runtime, no redistributable; Direct3D 12 or WARP. |
-| Linux x86_64 | `editor-lite-0.2.4-linux-x86_64-portable.tar.gz` | Ubuntu 22.04/glibc 2.35+, Vulkan loader; `setup-env.sh` for GPU-less boxes. |
+| Windows x64 | `editor-lite-0.2.5-windows-x64-portable.zip` | Static MSVC runtime, no redistributable; Direct3D 12 or WARP. |
+| Linux x86_64 | `editor-lite-0.2.5-linux-x86_64-portable.tar.gz` | Ubuntu 22.04/glibc 2.35+, Vulkan loader; `setup-env.sh` for GPU-less boxes. |
 
 `SHA256SUMS.txt` covers both. Unzip/untar and run `editor-lite.exe` or `editor-lite`; there is
 no installer and no registry write.
@@ -139,8 +151,8 @@ git clone https://github.com/anomalyco/rune.git ../rune
 git -C ../rune checkout f118ed6f0aa1920ee2f3f773f9ad4f600658bff9
 source ~/rune-env/env.sh      # Vulkan loader + lavapipe on a GPU-less box
 cargo build
-python3 tests/smoke.py target/debug/editor-lite          # all 31 cases, about 55 minutes
-python3 tests/smoke.py target/debug/editor-lite --fast   # the 23 cases that run without pyright
+python3 tests/smoke.py target/debug/editor-lite          # all 36 cases, about 64 minutes
+python3 tests/smoke.py target/debug/editor-lite --fast   # the 28 cases that run without pyright
 ```
 
 The eight pyright cases take three to four minutes each on a GPU-less box; the four routing
