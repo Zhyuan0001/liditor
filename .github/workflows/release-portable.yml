@@ -14,7 +14,7 @@ permissions:
 env:
   RUNE_REV: f118ed6f0aa1920ee2f3f773f9ad4f600658bff9
   RUNE_REPO: https://github.com/anomalyco/rune.git
-  VERSION: "0.2.5"
+  VERSION: "0.2.6"
   CARGO_TERM_COLOR: always
 
 jobs:
@@ -103,36 +103,35 @@ jobs:
           name: editor-lite ${{ env.VERSION }} — portable
           body: |
             No-install builds of editor-lite. Windows and Linux only; there is no Mac artifact.
-            0.2.5 is about the parts a first-time user touches before typing anything.
+            0.2.6 is the 0.2.5 window work plus one hit-test fix: the scrim behind an open menu
+            is painted now, so a click on the editor closes the menu instead of leaving it up.
 
-            File, Edit, View and Help now open real drop-down menus that float over the editor:
-            label on the left, its shortcut on the right, a hairline between groups, a hover wash
-            on every row. `Esc` or a click on the editor closes them, pressing another label
-            swaps menus, and sliding along the bar switches menus the way VS Code does. The
-            window icon is no longer a blank page either: `build.rs` embeds `assets/icon.ico`
-            into the executable's PE resources, and the window itself is drawn with the PNG.
+            File, Edit, View and Help open real drop-down menus that float over the editor: label
+            left, its shortcut right, a hairline between groups, a hover wash on every row. `Esc`
+            or a click elsewhere closes them, pressing another label swaps menus, and sliding
+            along the bar switches menus the way VS Code does. The window icon is no longer a
+            blank page: `build.rs` embeds `assets/icon.ico` into the executable's PE resources,
+            and the window itself is drawn from the PNG.
 
             Markdown preview follows the buffer while you type. Before, `preview_dirty` was
             never set, so the only refresh path was switching tabs — exactly the "change file to
             see the preview" behaviour reported on Windows. It now compares the buffer with the
             rendered text every 180 ms and rebuilds only on a difference. The splitter between
-            editor and preview is draggable between 20% and 75% of the window, and the left half
-            stays editable while the right half re-renders.
+            editor and preview drags between 20% and 75% of the window, and the left half stays
+            editable while the right half re-renders.
 
             Smaller things: the command palette is a dimmed overlay pinned near the top with
             right-aligned shortcuts and a "no match" row, Settings chips answer the pointer, the
             reset-zoom chip says "Reset" instead of repeating "100%", and the portable archives
-            hold only `editor-lite.exe`, `README.txt` and `LICENSE.txt` — the separate
-            `PORTABLE.txt` and stray `icon.svg` are gone. The smoke suite grows from 31 to 36
-            cases: menu rows and shortcuts, `Esc`, a real coordinate click outside the menu, menu
-            switching, and preview refresh while typing.
+            hold only `editor-lite.exe`, `README.txt` and `LICENSE.txt`. The smoke suite grows
+            from 31 to 36 cases: menu rows and shortcuts, `Esc`, a coordinate click outside the
+            menu, menu switching, and preview refresh while typing.
 
             - **Windows x64** — `editor-lite-${{ env.VERSION }}-windows-x64-portable.zip`.
-              Extract and run `editor-lite.exe`. Built with the static MSVC runtime, so no
-              Visual C++ redistributable is needed. Rendering uses Direct3D 12; WARP works
-              when there is no GPU. Built on GitHub's `windows-latest` runner and linked
-              successfully; the embedded icon is verified by inspecting the PE after the build,
-              not by launching on a physical Windows machine.
+              Extract and run `editor-lite.exe`. Static MSVC runtime, so no Visual C++
+              redistributable. Rendering uses Direct3D 12; WARP works when there is no GPU.
+              Built and linked on GitHub's `windows-latest` runner; the icon is in the PE, but
+              this build has not been launched on a physical Windows machine.
             - **Linux x86_64** — `editor-lite-${{ env.VERSION }}-linux-x86_64-portable.tar.gz`.
               Built on Ubuntu 22.04 (glibc 2.35+). Needs `libxkbcommon` and a Vulkan loader;
               on a GPU-less box run the bundled `setup-env.sh` once, then source
@@ -143,8 +142,7 @@ jobs:
             Git panel. LSP is read-only: diagnostics, hover, completion and definitions, no
             rename or code actions. Session restores the cursor but not an exact pixel scroll
             offset. Vim is a common subset, not registers/macros/visual-block. IME and HiDPI are
-            only verified on Linux/X11; the Windows build is linked and inspected in CI, not
-            launched on a physical desktop.
+            only verified on Linux/X11.
           files: |
             artifacts/*.zip
             artifacts/*.tar.gz
