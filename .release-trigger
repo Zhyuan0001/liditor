@@ -1,10 +1,12 @@
-editor-lite portable release 0.2.5
+editor-lite portable release 0.2.6
 
 The window stops feeling like a prototype: File/Edit/View/Help open real drop-down menus that
 float over the editor -- label left, shortcut right, hairline between groups, hover on every row,
 Escape or a click anywhere else closes them, and sliding along the bar switches menus the way
-VS Code does. The editor-lite.exe now carries the app icon in its PE resources, so Explorer and
-the taskbar show it instead of a blank page. Markdown preview follows the buffer as you type
-(180 ms debounce) instead of waiting for a tab switch, its splitter drags between 20% and 75%
-of the window, and the left half stays editable while the right half re-renders. Portable zips
-now hold editor-lite.exe, README.txt and LICENSE.txt and nothing else to puzzle over.
+VS Code does. editor-lite.exe carries the app icon in its PE resources, so Explorer and the
+taskbar show it instead of a blank page. Markdown preview follows the buffer as you type
+(180 ms debounce) and its splitter drags between 20% and 75% of the window while the left half
+stays editable. The command palette opens as a centred card with a dimmed backdrop, rows show
+their shortcut right-aligned, and portable zips hold editor-lite.exe, README.txt and LICENSE.txt
+and nothing else to puzzle over. Packaging scripts drop their leftover markdown and icon copies,
+and the Linux tarball is produced again after a regression in the script tail.
