@@ -7,7 +7,7 @@ LSP (diagnostics, hover, completion, go-to-definition) and a Vim subset with ope
 text objects. Everything is drawn by [Rune](https://github.com/anomalyco/rune); there is no
 Electron, no WebView and no web bundle.
 
-**Current version: 0.2.5** — portable Windows and Linux builds are on the
+**Current version: 0.2.6** — portable Windows and Linux builds are on the
 [Releases](https://github.com/Zhyuan0001/editor-lite/releases) page. There is no Mac build.
 
 ## What changed in 0.2.0 / 0.2.1 / 0.2.2 / 0.2.3
@@ -68,13 +68,17 @@ day instead of Notepad or an early VS Code.
   pointer, and the portable archives now hold just the binary, `README.txt` and `LICENSE.txt`.
   `tests/smoke.py` grows to 36 cases (menu rows and shortcuts, `Esc`, a real click outside,
   menu switching, preview refresh while typing).
+- **0.2.6** — 0.2.5 shipped with the scrim behind an open menu unpainted, and Rune does not
+  hit-test an element with no fill, so a click on the editor left the menu open (and moved the
+  caret under it). The scrim now carries a 0.1% wash; a coordinate click in the editor closes
+  the menu, which is what the new smoke case asserts. Nothing else changes.
 
 ## Download
 
 | Platform | Archive | Notes |
 | --- | --- | --- |
-| Windows x64 | `editor-lite-0.2.5-windows-x64-portable.zip` | Static MSVC runtime, no redistributable; Direct3D 12 or WARP. |
-| Linux x86_64 | `editor-lite-0.2.5-linux-x86_64-portable.tar.gz` | Ubuntu 22.04/glibc 2.35+, Vulkan loader; `setup-env.sh` for GPU-less boxes. |
+| Windows x64 | `editor-lite-0.2.6-windows-x64-portable.zip` | Static MSVC runtime, no redistributable; Direct3D 12 or WARP. |
+| Linux x86_64 | `editor-lite-0.2.6-linux-x86_64-portable.tar.gz` | Ubuntu 22.04/glibc 2.35+, Vulkan loader; `setup-env.sh` for GPU-less boxes. |
 
 `SHA256SUMS.txt` covers both. Unzip/untar and run `editor-lite.exe` or `editor-lite`; there is
 no installer and no registry write.

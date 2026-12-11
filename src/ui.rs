@@ -407,7 +407,9 @@ fn menu_scrim(s: &App) -> El {
     if s.menu.is_none() {
         return el().w(0.0).h(0.0);
     }
-    el().absolute(0.0, 40.0).w_full().h_full().on_press(|s: &mut App| s.menu = None)
+    // The wash is almost invisible, but an element with no fill is not hit-tested, so a
+    // transparent scrim would let every click through to the editor underneath.
+    el().absolute(0.0, 40.0).w_full().h_full().fill(oklcha(0.0, 0.0, 0.0, 0.001)).on_press(|s: &mut App| s.menu = None)
 }
 
 pub(crate) fn status_chip(key: &str, label: &str, t: &tok::Theme, f: fn(&mut App)) -> El {

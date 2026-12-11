@@ -489,8 +489,9 @@ CASES = [
         # A real pointer press (coordinates, not a node key) lands on the scrim behind the panel,
         # so the menu closes without the caret jumping into the text under it.
         "name": "a click in the editor closes the menu",
-        "events": [click("menu-view", 0.2), {"t": 0.7, "type": "click", "x": 300, "y": 260}],
-        "at": 1.0,
+        "events": [click("menu-view", 0.2), {"t": 0.7, "type": "click", "x": 70, "y": 350}],
+        # The panel fades out over about a third of a second; observe after it is gone.
+        "at": 1.4,
         "lacks": ["act-preview"],
     },
     {
