@@ -1,11 +1,10 @@
-editor-lite portable release 0.2.4
+editor-lite portable release 0.2.5
 
-A language server per language: a .py file gets pyright, a .c file gets clangd, a .rs file gets
-rust-analyzer, and several run at once. [lsp] in config.toml switches one off or names the
-command line, so c = "clangd --compile-commands-dir=build" points a large project at its build,
-and the opened folder is announced as the workspace so clangd and rust-analyzer index it
-themselves. Under that: src/main.rs (5,156 lines) is now ten topic modules, six defects found
-while writing the tests are fixed, and the smoke suite grows from 13 to 31 cases.
-
-Second attempt: the first publish step died on a transient API error after both archives had
-been built.
+The window stops feeling like a prototype: File/Edit/View/Help open real drop-down menus that
+float over the editor -- label left, shortcut right, hairline between groups, hover on every row,
+Escape or a click anywhere else closes them, and sliding along the bar switches menus the way
+VS Code does. The editor-lite.exe now carries the app icon in its PE resources, so Explorer and
+the taskbar show it instead of a blank page. Markdown preview follows the buffer as you type
+(180 ms debounce) instead of waiting for a tab switch, its splitter drags between 20% and 75%
+of the window, and the left half stays editable while the right half re-renders. Portable zips
+now hold editor-lite.exe, README.txt and LICENSE.txt and nothing else to puzzle over.
