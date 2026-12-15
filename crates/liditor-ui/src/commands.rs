@@ -31,6 +31,7 @@ pub const COMMANDS: &[CommandDef] = &[
     cmd!("new file", "file", "Ctrl+N"),
     cmd!("open file", "file", "Ctrl+O"),
     cmd!("open folder", "file", "Ctrl+Shift+O"),
+    cmd!("open config file", "file"),
     cmd!("save", "file", "Ctrl+S"),
     cmd!("save as", "file", "Ctrl+Shift+S"),
     cmd!("reload from disk", "file", "Ctrl+Shift+R"),

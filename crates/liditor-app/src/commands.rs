@@ -75,6 +75,19 @@ impl App {
                     self.encoding_prompt = Some(EncodingPrompt { reopen: false });
                 }
             }
+            "open config file" => {
+                let path = liditor_core::config::config_path();
+                if let Some(dir) = path.parent() {
+                    let _ = std::fs::create_dir_all(dir);
+                }
+                if !path.exists() {
+                    let sample = "# Liditor configuration (saving this file reloads live settings)\n# theme = \"night\"       # night | day | mirage | gruvbox\n# style = \"modern\"      # modern | classic\n# lang = \"zh\"           # zh | en\n# markdown_mode = \"source\"  # source | preview | live | split\n# glass_effects = true\n\n[lsp]\n# python = \"pyright-langserver --stdio\"\n# rust = \"rust-analyzer\"\n# json = \"vscode-json-language-server --stdio\"\n# toml = \"taplo lsp stdio\"\n";
+                    let _ = std::fs::write(&path, sample);
+                }
+                let p = path.clone();
+                self.open(&p);
+                self.note = self.t("msg.config_opened").to_string();
+            }
             "commit changes" => {
                 self.git_prompt = true;
                 self.pending_focus = Some("git-commit-input".to_string());

@@ -175,6 +175,8 @@ def main():
                   "params": {"items": [{"section": "editor-lite"}]}})
         elif method == "textDocument/didOpen":
             opened["uri"] = msg["params"]["textDocument"]["uri"]
+            td = msg["params"]["textDocument"]
+            note("didOpen", f"{td.get('languageId', '?')} {td.get('uri', '')}")
             diag(opened["uri"])
         elif method == "textDocument/didChange":
             diag(msg["params"]["textDocument"]["uri"])

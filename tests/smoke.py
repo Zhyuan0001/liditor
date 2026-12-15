@@ -762,6 +762,36 @@ CASES = [
         "has": ["2 change marks"],
     },
     {
+        "name": "source control commit history opens a patch tab",
+        "events": [click("side-tab-scm", 0.3), click("git-log-0", 1.0)],
+        "at": 2.0,
+        "git": True,
+        "has": ['"key": "git-log-0"', "init", ".patch"],
+        "value_has": ["Author: Smoke", "init"],
+    },
+    {
+        "name": "JSON files start the configured language server with id json",
+        "events": [*open_by_palette("data", 0.2)],
+        "at": 3.2,
+        "lsp": True,
+        "extra": {"data.json": '{"name": "liditor", "count": 1}\n'},
+        "cfg": '[lsp]\njson = "{py} {fake} --tag=json --log={root}/json.log"\n',
+        "log_has": [["json.log", "didOpen\tjson "], ["json.log", "recv\tinitialize"]],
+        "has": ["fakelsp:json"],
+    },
+    {
+        "name": "open config file command edits config.toml as toml",
+        "events": [
+            key("p", 0.2, cmd=True, shift=True),
+            typed("打开配置文件", 0.45),
+            key("Enter", 0.85),
+        ],
+        "at": 1.4,
+        "has": ['"name": "config.toml"'],
+        "value_has": ["# defaults (zh, night)"],
+        "matches": [r"toml\s+\d+ 行"],
+    },
+    {
         "name": "source control discards a file after confirmation",
         "events": [
             click("side-tab-scm", 0.3),

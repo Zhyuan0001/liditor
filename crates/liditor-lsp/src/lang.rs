@@ -131,4 +131,17 @@ mod tests {
         assert_eq!(py[0].1, vec!["--stdio".to_string()]);
         assert!(default_servers("unknown").is_empty());
     }
+
+    #[test]
+    fn json_yaml_toml_have_default_servers() {
+        assert_eq!(lang_of_path(Path::new("/p/Cargo.toml")), Some("toml"));
+        assert_eq!(lang_of_path(Path::new("/p/package.json")), Some("json"));
+        assert_eq!(lang_of_path(Path::new("/p/config.yaml")), Some("yaml"));
+        assert_eq!(lang_id_of("json"), "json");
+        assert_eq!(lang_id_of("toml"), "toml");
+        assert_eq!(default_servers("json")[0].0, "vscode-json-language-server");
+        assert_eq!(default_servers("toml")[0].0, "taplo");
+        assert_eq!(default_servers("toml")[0].1, vec!["lsp".to_string(), "stdio".to_string()]);
+        assert_eq!(default_servers("yaml")[0].0, "yaml-language-server");
+    }
 }

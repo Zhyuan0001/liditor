@@ -264,10 +264,12 @@ pub(crate) struct App {
     pub pending_completion_item: Option<usize>,
     pub pending_format_save: bool,
     pub pending_focus: Option<String>,
+    pub pending_font: Option<usize>,
     pub pending_peek: bool,
     pub pending_rename_pos: Option<(String, u32, u32)>,
     pub recent_workspaces: Vec<PathBuf>,
     pub git: crate::git::GitStatus,
+    pub git_log: Vec<(String, String, String)>,
     pub git_at: f64,
     pub git_commit: TextEdit,
     pub git_amend: bool,
@@ -632,10 +634,12 @@ pub(crate) fn init() -> App {
         pending_completion_item: None,
         pending_format_save: false,
         pending_focus: None,
+        pending_font: None,
         pending_peek: false,
         pending_rename_pos: None,
         recent_workspaces: Vec::new(),
         git: crate::git::GitStatus::default(),
+        git_log: Vec::new(),
         git_at: -10.0,
         git_commit: {
             let mut e = TextEdit::new(String::new());
@@ -838,6 +842,9 @@ impl App {
         self.save_local_history(&path, &text);
         self.save_session();
         self.notify_saved(&path, &text);
+        if path == liditor_core::config::config_path() {
+            self.reload_config_from_disk();
+        }
         if self.pending_format_save {
             self.pending_format_save = false;
             self.format_document();
@@ -1006,6 +1013,35 @@ impl App {
         self.after_activate();
     }
 
+    /// Re-read `config.toml` after the user edited and saved it, applying every live setting.
+    pub(crate) fn reload_config_from_disk(&mut self) {
+        let cfg = Config::load();
+        if cfg.font != self.mono {
+            self.pending_font = Some(cfg.font);
+        }
+        let md = cfg.markdown_mode;
+        self.theme = cfg.theme;
+        self.style = cfg.style;
+        self.lang = cfg.lang;
+        self.zoom = cfg.zoom;
+        self.wrap = cfg.wrap;
+        self.vim = cfg.vim;
+        self.vim_mode = if cfg.vim { crate::vim_ops::VimMode::Normal } else { crate::vim_ops::VimMode::Insert };
+        self.config = cfg;
+        if self.md_mode != md {
+            self.md_mode = md;
+            if md.previews() {
+                self.md_last_preview = md;
+            }
+            self.preview_dirty = true;
+        }
+        self.blame_key = None;
+        if self.config.lsp_enabled {
+            self.lsp_tried.clear();
+        }
+        self.note = self.t("msg.config_reloaded").to_string();
+    }
+
     pub(crate) fn caret(&self) -> (usize, usize) {
         match self.docs.get(self.active) {
             Some(d) => d.caret_line_col(),
@@ -1148,6 +1184,11 @@ pub(crate) fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
         tx.focus(&key, false);
         changed = true;
     }
+    if let Some(i) = s.pending_font.take() {
+        s.mono = i.min(liditor_core::config::MONO_NAMES.len() - 1);
+        tx.set_font_families(crate::files::SANS_FONTS, crate::files::mono_family(s.mono));
+        changed = true;
+    }
     if s.edit_stamp_pending {
         s.edit_stamp_pending = false;
         s.last_edit_at = t;
@@ -1221,6 +1262,11 @@ pub(crate) fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
             s.git = fresh;
             changed = true;
         }
+        let log = if s.git.is_repo { crate::git::log_entries(&s.root, 8) } else { Vec::new() };
+        if log != s.git_log {
+            s.git_log = log;
+            changed = true;
+        }
     }
     s.refresh_blame(t);
     changed |= s.refresh_git_marks(t);
@@ -1248,4 +1294,19 @@ pub(crate) fn looks_like_matlab(text: &str) -> bool {
         let w = l.split_whitespace().next().unwrap_or("");
         w == "function" || w == "classdef" || w == "end" || w.starts_with('%') || l.ends_with("...")
     })
+}
+
+#[cfg(test)]
+mod language_tests {
+    use super::*;
+
+    #[test]
+    fn doc_language_covers_single_file_config_formats() {
+        assert_eq!(doc_language(Path::new("Cargo.toml"), ""), Some("toml"));
+        assert_eq!(doc_language(Path::new("package.json"), ""), Some("json"));
+        assert_eq!(doc_language(Path::new("config.yaml"), ""), Some("yaml"));
+        assert_eq!(doc_language(Path::new("main.rs"), ""), Some("rust"));
+        assert_eq!(doc_language(Path::new("notes.md"), ""), Some("markdown"));
+        assert_eq!(doc_language(Path::new("script.m"), "function y = f(x)\n"), Some("matlab"));
+    }
 }

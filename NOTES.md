@@ -113,9 +113,18 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 - **测试**：新增冒烟 `vim join toggle indent delete and replace commands`（`~J>>GDk0fArZ` 验证切换大小写、合并行、缩进、删除到行尾、查找字符并替换）；既有 4 条 Vim 用例与 SCM 差异/放弃用例回归通过。单测 86 条（config 测试追加）、冒烟 80 条（72 fast + 8 pyright 标记）。
 - **开发机磁盘**：`/` 63G 用满 100%（可用 424M）。定位：`~/.config/com.qodercn.app.stable/remote-control.sqlite` 12G（Qoder 自身数据，未动）；`rune-target` 16G（debug 13G + release 3G）。已清理 `rune-target/release`（3G）、`rune-target/debug/incremental`（6.1G）与 /tmp 临时目录/截图，释放约 9.1G（可用约 9.5G，85%）；后续构建用 `CARGO_INCREMENTAL=0` 防止 incremental 再膨胀；发布构建只在 CI 做。
 
+### 第九批：Git 提交历史、配置文件内编辑即时重载、LSP/JSON/TOML 测试
+
+- **Git 提交历史**：`git.rs` 新增 `parse_log`/`log_entries`（最近 8 条 `%h%x1f%an%x1f%s`）与 `commit_patch`（`git show --stat --patch --format` 提交头/stat/补丁）；poll 每 2s 刷新日志并与缓存比较；SCM 列表底部“提交历史”`git-log-{i}` 点击由 `open_commit_patch` 在只读 `.patch` 标签（语言 `diff`，`dirty=false`）打开，同一 hash 复用标签。
+- **Git 范围明确**：做本地编辑器工作流（状态/暂存/提交/amend/差异/放弃/blame/历史/变更条，后续 hunk 暂存与本地分支切换）；不做远程 fetch/pull/push/clone、合并/变基/冲突 UI、cherry-pick/revert/stash 栈、branch graph、submodule/worktree/LFS。
+- **配置编辑**：命令面板新增“打开配置文件”（`open config file`），缺失时创建带注释模板（含 `[lsp]` 示例）；`save_path` 保存 `config.toml` 后调用 `reload_config_from_disk()` 即时应用主题/风格/语言/缩放/换行/Vim/字体（`pending_font` 在 poll 中用 tx 应用）/Git 开关/LSP 开关与服务器/键位/Markdown 模式。
+- **LSP/语法**：`liditor-lsp::lang` 测试新增 JSON/YAML/TOML 扩展名、`languageId` 与默认服务器断言；`liditor-app::language_tests` 确认 `doc_language` 对 `.json/.toml/.yaml/.rs/.md/.m` 的映射（Rune 内建语法含 TOML/JSON/YAML）；`tests/fake_lsp.py` 记录 `didOpen<TAB>languageId uri`；新增冒烟 3 条：提交历史打开 patch、JSON 文件以 `languageId=json` 启动 fake server、`打开配置文件` 按 toml 语言编辑 `config.toml`。
+- **测试**：单测 89 条全部通过（core 47、lsp 14、editor 14、ui 8、app 6）；冒烟 83 条（75 fast + 8 pyright 标记）。
+
 ### 下一步
 
-1. Git/LSP 细化（hunk 暂存、提交历史/分支切换、LSP 体验细节）。
+1. LSP/配置体验细化（设置内服务器列表/可用性状态、真实 taplo/vscode-json-language-server 测试、更多单文件高亮抽查）。
+2. Git：hunk/行暂存、本地分支列表与切换；体验细节（菜单状态、反馈提示、空状态）。
 2. 余下 Git 打磨：按 hunk/行暂存、提交历史/分支切换。
 2. 多于两栏分屏、文件树键盘导航与右键菜单、SCM 行操作按钮布局优化。
 3. 大文件性能：发布版/真实窗口测量与 Rune 文本布局可视区虚拟化；12/29 v0.4 里程碑文档与测试补齐。
