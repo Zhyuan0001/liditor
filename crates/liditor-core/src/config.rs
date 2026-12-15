@@ -196,6 +196,8 @@ pub struct Config {
     pub accent: Option<String>,
     /// Colored file-type badges in the explorer and tabs.
     pub file_icons: bool,
+    /// Font antialiasing choice: `None`/`auto`, `gray`, `dilated`, `rgb`, `off`, `slug`.
+    pub font_smoothing: Option<String>,
     pub font: usize,
     pub zoom: f32,
     pub wrap: bool,
@@ -226,6 +228,7 @@ impl Default for Config {
             glass_effects: true,
             accent: None,
             file_icons: true,
+            font_smoothing: None,
             font: 0,
             zoom: 1.0,
             wrap: false,
@@ -316,6 +319,10 @@ impl Config {
                     c.accent = (!val.is_empty() && !val.eq_ignore_ascii_case("default")).then(|| val.to_string());
                 }
                 ("", "file_icons") => c.file_icons = parse_bool(val, true),
+                ("", "font_smoothing") => {
+                    let v = val.trim().to_ascii_lowercase();
+                    c.font_smoothing = (!v.is_empty() && v != "auto").then_some(v);
+                }
                 ("", "font") => {
                     c.font = MONO_NAMES.iter().position(|n| n.eq_ignore_ascii_case(val)).unwrap_or_else(|| val.parse().unwrap_or(0)).min(MONO_NAMES.len() - 1);
                 }
@@ -703,6 +710,8 @@ lua = "off"
         assert_eq!(cfg2.accent.as_deref(), Some("#BF5AF2"));
         assert!(!cfg2.file_icons);
         assert_eq!(Config::parse("accent = default\n").accent, None);
+        assert_eq!(Config::parse("font_smoothing = \"rgb\"\n").font_smoothing.as_deref(), Some("rgb"));
+        assert_eq!(Config::parse("font_smoothing = auto\n").font_smoothing, None);
         assert_eq!(StyleChoice::parse("square"), StyleChoice::Classic);
         assert_eq!(StyleChoice::parse("whatever"), StyleChoice::Modern);
         assert_eq!(MarkdownMode::parse("preview"), MarkdownMode::Preview);

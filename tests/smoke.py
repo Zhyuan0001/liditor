@@ -989,6 +989,19 @@ CASES = [
         "lacks": ['"role": "multiline-text-input"'],
     },
     {
+        "name": "font antialiasing choice filters settings and persists",
+        "events": [
+            key("p", 0.2, cmd=True, shift=True),
+            typed("搜索设置", 0.45),
+            key("Enter", 0.85),
+            typed("抗锯齿", 1.15),
+            click("set-aa", 1.6),
+        ],
+        "at": 2.2,
+        "config_written": ['font_smoothing = "gray"'],
+        "has": ["字体抗锯齿与平滑"],
+    },
+    {
         "name": "accent colour swatch applies and persists",
         "events": [
             key("p", 0.2, cmd=True, shift=True),

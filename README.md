@@ -45,6 +45,7 @@ docs/               公开文档（Windows 手工验证清单等）
 - **渲染辅助** — 缩进参考线、配对括号彩虹着色、光标所在括号匹配高亮、跳到匹配括号命令。
 - **个性化** — 主题 4 套、7 种强调色（`accent = "#RRGGBB"` 覆盖当前主题强调色与选中色，可恢复默认）、
   9 档等宽字体栈（system/dejavu/liberation/noto/lmmono/jetbrains/fira/cascadia/sfmono，缺失时回退 DejaVu）、
+  **字体抗锯齿/平滑选择**（`font_smoothing = "auto" | "gray" | "dilated" | "rgb" | "off" | "slug"`，默认跟随系统；`Ctrl+Alt+A` 或设置“字体抗锯齿与平滑”循环切换，写入 `config.toml`）、
   文件类型彩色图标（资源管理器与标签页，可在设置关闭 `file_icons = false`）。
 - **界面风格** — `style = "modern"`（圆角现代：圆角卡片、磨砂玻璃面板、氛围渐变背景、柔影、连续曲率）与
   `style = "classic"`（方正简洁：直角、扁平、高对比、紧凑）；顶栏左上角为折角书页图标 + 菜单（文件/编辑/选择/视图/转到/帮助），
@@ -117,6 +118,9 @@ git_blame = true         # 状态栏内联 blame
 git_gutter_marks = true  # gutter Git 新增/修改/删除变更条
 lsp_enabled = true       # 自动启动语言服务器
 glass_effects = true     # 磨砂玻璃/极光特效；关闭后保留圆角但无模糊（也可在设置中切换）
+accent = "default"       # 强调色（#RRGGBB 或 default）
+file_icons = true        # 文件类型彩色图标
+font_smoothing = "auto"  # auto | gray | dilated | rgb | off | slug
 font = "system"          # system | dejavu | liberation | noto | lmmono
 zoom = 1.0
 wrap = false

@@ -31,6 +31,20 @@ pub(crate) const SMOOTH_PICKS: [(FontSmoothing, &str); 5] = [
 
 pub(crate) const AA_COUNT: usize = SMOOTH_PICKS.len() + 1;
 
+/// Map a config `font_smoothing` value back to the cycle index (`auto`/unknown -> 0).
+pub(crate) fn aa_from_name(name: &str) -> usize {
+    SMOOTH_PICKS
+        .iter()
+        .position(|(_, label)| label.eq_ignore_ascii_case(name.trim()))
+        .map(|i| i + 1)
+        .unwrap_or(0)
+}
+
+/// Config value for a cycle index.
+pub(crate) fn aa_name(aa: usize) -> &'static str {
+    if aa == 0 { "auto" } else { SMOOTH_PICKS[aa.min(AA_COUNT - 1) - 1].1 }
+}
+
 /// A jump target in the navigation history.
 #[derive(Clone, Debug)]
 pub(crate) struct Loc {
@@ -484,6 +498,9 @@ impl App {
         self.aa = (self.aa + 1) % AA_COUNT;
         self.aa_dirty = true;
         let (_, label) = self.current_smoothing();
+        let name = aa_name(self.aa);
+        self.config.font_smoothing = (self.aa != 0).then(|| name.to_string());
+        self.persist("font_smoothing", name);
         let shown = if self.aa == 0 { format!("auto ({label})") } else { label.to_string() };
         self.note = format!("{}: {shown}", self.t("msg.font_smoothing"));
     }
@@ -605,7 +622,7 @@ pub(crate) fn init() -> App {
         zoom: config.zoom,
         mono: config.font,
         wrap: config.wrap,
-        aa: 0,
+        aa: config.font_smoothing.as_deref().map(aa_from_name).unwrap_or(0),
         aa_dirty: true,
         recent_commands: Vec::new(),
         vim: config.vim,
@@ -1026,6 +1043,11 @@ impl App {
             self.pending_font = Some(cfg.font);
         }
         let md = cfg.markdown_mode;
+        let aa = cfg.font_smoothing.as_deref().map(aa_from_name).unwrap_or(0);
+        if aa != self.aa {
+            self.aa = aa;
+            self.aa_dirty = true;
+        }
         self.theme = cfg.theme;
         self.style = cfg.style;
         self.lang = cfg.lang;

@@ -128,6 +128,14 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 - **个性化第一批**：`accent` 配置（`palette_with_accent` 覆盖强调色与深色选中色，7 个预设色 + 默认，设置里色点按钮 `set-accent-*`）；等宽字体栈从 5 扩到 9（新增 JetBrains Mono/Fira Code/Cascadia Code/SF Mono 栈，缺失回退 DejaVu）；文件类型彩色图标 `file_badge`（资源管理器树、过滤列表、标签页，`file_icons` 开关可关）；设置“外观”新增强调色与文件图标开关，搜索“强调色/图标”可过滤。
 - **测试**：单测 91 条全部通过（core 47、lsp 14、editor 14、ui 9、app 7）；冒烟 86 条（新增 accent、file icons、C++ headers 三条，均单独通过）。后续主题扩展（更多内置主题、自定义主题文件）、Git hunk/分支切换，见下一步。
 
+### 第十一批：竞品 Winc 对标与“抗锯齿选择”一等化
+
+- **竞品调研（2026-12-15）**：DEEIX-AI/Winc（GPL-3.0-or-later）——Rust + 自研 CPUI（窗口 winit，渲染层 CPUI 为 CPU 光栅化）；宣称冷启动 95ms、100MB 文件 35MB 内存、3.9GB/4100 万行 154ms 打开、按键到画面 1.0ms；功能覆盖多光标/查找替换/拆分窗格/系统 IME、内建语法高亮与不依赖 LSP 的轻量定义/用法查找、外部格式化（rustfmt/Prettier/Black/Ruff/gofmt）、Markdown(公式/Mermaid)/图片/SVG/PDF/Word/xlsx/csv 预览、Git 并排词级差异/按块暂存/按行勾选/提交图/推送、文件树/快速打开/.gitignore 搜索、内置终端与 venv、实验性 SSH/WSL、16 套内置主题 + JSON 自定义主题、完整中英文界面、模块可关闭与首次启动设置页、`--wait`/`-` 标准输入等 CLI、`.winc/config.json` 项目级 LSP 选择；主要在 macOS 开发测试。
+- **边界**：GPL 代码不可复制进 MIT 的 Liditor；只借鉴交互/功能思路并记录出处。底层路线不同：Winc 为 CPU 渲染追求极限启动/内存；Liditor 为 Rune GPU 渲染 + 磨砂/圆角现代体感、中文优先、轻量无终端/SSH/AI/插件市场。
+- **可借鉴清单（优先级）**：① 性能预算与大文件（视口虚拟化、GB 级文件、启动/内存基准）；② 无 LSP 时的轻量定义/用法查找回退与外部格式化器回退；③ Git 词级并排差异、全部更改单标签、hunk/行暂存、提交图（推送不做）；④ 主题/自定义主题与首次启动设置页、模块开关、便携版旁 `data` 目录；⑤ CLI `file:line:col`、`-`、`--wait`；⑥ 项目级 LSP 选择（venv/node_modules）。
+- **抗锯齿一等化**：`config.toml` 新增 `font_smoothing`（auto/gray/dilated/rgb/off/slug，默认 auto），`App::aa_from_name/aa_name` 映射；`cycle_aa` 写回配置并可被 `reload_config_from_disk` 即时应用；设置搜索“抗锯齿/antialias/aa”可过滤到“字体抗锯齿与平滑”按钮；新增冒烟 `font antialiasing choice filters settings and persists`（点击后写入 `font_smoothing = "gray"`）。
+- **测试**：单测 91 条；冒烟 87 条（79 fast + 8 pyright 标记）。竞品调研私有笔记：`docs/竞品-Winc-对标与借鉴-2026-12-15.md`。
+
 ### 下一步
 
 1. 个性化第二批：更多内置主题（Nord/Tokyo Night/Catppuccin 等）与自定义主题 TOML、字号/自定义字体族、图标风格选项。

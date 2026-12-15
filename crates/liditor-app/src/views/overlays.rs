@@ -1618,7 +1618,7 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme) -> El {
     let show_lang = hit(SettingsCat::Appearance, &["settings.language", "language", "语言", "中文", "english"]);
     let show_font = hit(SettingsCat::Appearance, &["settings.font", "font", "字体", "system", "dejavu", "liberation", "noto", "lmmono"]);
     let show_zoom = hit(SettingsCat::Appearance, &["settings.zoom", "zoom", "缩放"]);
-    let show_aa = hit(SettingsCat::Appearance, &["settings.font_smoothing", "smoothing", "平滑"]);
+    let show_aa = hit(SettingsCat::Appearance, &["settings.font_smoothing", "smoothing", "平滑", "抗锯齿", "antialias", "aa"]);
     if show_theme || show_style || show_glass || show_accent || show_file_icons || show_lang || show_font || show_zoom || show_aa {
         shown_any = true;
         let mut parts: Vec<El> = Vec::new();
