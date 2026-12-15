@@ -8,6 +8,7 @@ Liditor 以路径依赖使用同级 `../rune` 检出。对 Rune 的最小改动�
 |---|---|
 | `0001-code-editor-original-line-numbers.patch` | `rune-kit::CodeEditor` 的 gutter 在存在显示变换（折叠/替换）时，用 `TextEdit::model_index` 把每个可见显示行映射回原始模型行号，保持折叠后的行号与文档一致；gutter 宽度按最大行号计算。 |
 | `0002-editor-gutter-folds-and-pointer-multicursor.patch` | `rune-kit::CodeEditor` 新增 `FoldMarker`/`folds()`/`on_fold_toggle()`：gutter 为可见的折叠头显示可点击箭头（▾ 展开 / ▸ 折叠），并在折叠时保持原行号映射；`rune` 运行时文本输入支持 `Alt+Click` 追加光标/选区与 `Shift+Alt+拖动` 列（框）选择（`click.rs`：`column_carets`）。 |
+| `0003-code-editor-gutter-change-marks.patch` | `rune-kit::CodeEditor` 新增 `ChangeMark`/`change_marks()`：在 gutter 左缘为指定模型行绘制 3pt 彩色变更条（Git 新增/修改/删除行标记），并遵循折叠后的模型行映射。 |
 
 同步应用：
 

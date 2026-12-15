@@ -54,6 +54,21 @@ pub(crate) fn editor_doc(s: &App, idx: usize, k: &Kit, t: &tok::Theme, height: f
         .iter()
         .map(|r| rune_kit::code_editor::FoldMarker { line: r.start_line, collapsed: d.fold_state.is_collapsed(r.start_line) })
         .collect();
+    let change_marks: Vec<rune_kit::code_editor::ChangeMark> = if idx == s.active {
+        s.git_marks
+            .iter()
+            .map(|(line, kind)| rune_kit::code_editor::ChangeMark {
+                line: *line,
+                color: match kind {
+                    0 => p.warning,
+                    1 => p.success,
+                    _ => p.error,
+                },
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     let mut e = CodeEditor::new(&d.edit)
         .label(&d.name)
         .language_opt(d.lang.map(str::to_string))
@@ -71,6 +86,13 @@ pub(crate) fn editor_doc(s: &App, idx: usize, k: &Kit, t: &tok::Theme, height: f
         .height(height)
         .spans(spans)
         .folds(folds)
+        .description(if change_marks.is_empty() {
+            String::new()
+        } else {
+            let n = change_marks.len();
+            format!("{n} change mark{}", if n == 1 { "" } else { "s" })
+        })
+        .change_marks(change_marks)
         .on_fold_toggle(move |s: &mut App, line: u32| s.toggle_fold_line(idx, line))
         .on_key(keys::editor_key)
         .on_edit(move |s: &mut App| &mut s.docs[idx].edit)

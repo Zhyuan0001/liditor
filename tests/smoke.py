@@ -742,6 +742,54 @@ CASES = [
         "has": ["已提交: smoke commit"],
     },
     {
+        "name": "git change marks show in the gutter",
+        "events": [*open_by_palette("alpha", 0.2)],
+        "at": 3.0,
+        "git": True,
+        "has": ["2 change marks"],
+    },
+    {
+        "name": "source control discards a file after confirmation",
+        "events": [
+            click("side-tab-scm", 0.3),
+            click("git-discard-0", 1.0),
+            click("git-discard-confirm", 1.7),
+        ],
+        "at": 2.7,
+        "git": True,
+        "has": ["已放弃更改", "new.txt", "git-discard-all"],
+        "lacks": ["git-discard-confirm"],
+        "value_has": ["# Alpha"],
+        "value_lacks": ["changed"],
+    },
+    {
+        "name": "source control discard cancel keeps the change",
+        "events": [
+            click("side-tab-scm", 0.3),
+            click("git-discard-0", 1.0),
+            click("git-discard-cancel", 1.7),
+        ],
+        "at": 2.5,
+        "git": True,
+        "has": ["alpha.md", "new.txt", "git-file-1"],
+        "lacks": ["已放弃更改", "git-discard-confirm"],
+    },
+    {
+        "name": "move tab left reorders open tabs",
+        "events": [
+            *open_by_palette("alpha", 0.2),
+            *open_by_palette("beta", 1.1),
+            key("p", 2.0, cmd=True, shift=True),
+            typed("标签左移", 2.2),
+            key("Enter", 2.6),
+        ],
+        "at": 3.2,
+        "matches": [
+            r'"key": "tab-0",\s*"name": "beta\.rs"',
+            r'"key": "tab-1",\s*"name": "alpha\.md"',
+        ],
+    },
+    {
         # Settings writes config.toml and the next launch comes back in that look.
         "name": "settings persist theme to config and survive relaunch",
         "events": [click("settings-toggle", 0.2), click("set-theme-day", 0.55)],

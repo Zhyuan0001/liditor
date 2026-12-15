@@ -46,6 +46,8 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
         overlays::rename_prompt_view(s, &t)
     } else if s.encoding_prompt.is_some() {
         overlays::encoding_view(s, &t)
+    } else if s.git_discard.is_some() {
+        overlays::git_discard_view(s, &t)
     } else if s.git_prompt {
         overlays::git_commit_view(s, &t)
     } else if s.key_map_open {

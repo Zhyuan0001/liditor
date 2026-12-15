@@ -1313,6 +1313,65 @@ pub(crate) fn help_panel(s: &App, t: &tok::Theme) -> El {
         .child(col().key("help-scroll").w_full().grow(1.0).scroll(ScrollSpec { stick_bottom: false }).child(list))
 }
 
+// ---------------------------------------------------------------- git discard confirm
+
+pub(crate) fn git_discard_view(s: &App, t: &tok::Theme) -> El {
+    let Some(req) = &s.git_discard else { return el() };
+    let p = s.palette_colors();
+    let count = req.paths.len();
+    let mut list = col().w_full().gap(2.0);
+    for (path, untracked) in req.paths.iter().take(8) {
+        let line = if *untracked {
+            format!("{}  ({})", path.to_string_lossy(), s.t("git.untracked_tag"))
+        } else {
+            path.to_string_lossy().to_string()
+        };
+        list = list.child(text(line).font(type_::MONO_CAPTION).color(t.text));
+    }
+    if count > 8 {
+        list = list.child(text(format!("… +{}", count - 8)).font(type_::SECTION).color(t.text_secondary));
+    }
+    let body = col()
+        .w(460.0)
+        .gap(8.0)
+        .child(text(s.t("git.discard_title")).font(type_::SECTION).color(t.text_secondary))
+        .child(text(s.t("git.discard_body")).font(type_::LABEL).color(t.text))
+        .child(list)
+        .child(
+            row()
+                .w_full()
+                .justify_end()
+                .gap(8.0)
+                .child(
+                    el()
+                        .key("git-discard-cancel")
+                        .role("button")
+                        .label(s.t("common.cancel"))
+                        .h(26.0)
+                        .padding(9.0)
+                        .radius(5.0)
+                        .center()
+                        .fill(t.control_off)
+                        .child(text(s.t("common.cancel")).font(type_::SECTION).color(t.text_secondary))
+                        .on_press(|s: &mut App| s.git_discard = None),
+                )
+                .child(
+                    el()
+                        .key("git-discard-confirm")
+                        .role("button")
+                        .label(s.t("git.discard_confirm"))
+                        .h(26.0)
+                        .padding(9.0)
+                        .radius(5.0)
+                        .center()
+                        .fill(p.accent)
+                        .child(text(s.t("git.discard_confirm")).font(type_::SECTION).color(p.bg))
+                        .on_press(|s: &mut App| s.git_confirm_discard()),
+                ),
+        );
+    col().grow(1.0).h_full().fill(t.bg).padding(24.0).items_center().child(body)
+}
+
 // ---------------------------------------------------------------- keymap editor
 
 pub(crate) fn keymap_view(s: &App, t: &tok::Theme) -> El {

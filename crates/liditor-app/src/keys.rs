@@ -28,6 +28,8 @@ pub(crate) fn key_matches(e: &KeyEvent, combo: &str) -> bool {
         Key::Down => "down".into(),
         Key::Left => "left".into(),
         Key::Right => "right".into(),
+        Key::PageUp => "pageup".into(),
+        Key::PageDown => "pagedown".into(),
         Key::Function(n) => format!("f{n}"),
         _ => return false,
     };
@@ -76,6 +78,8 @@ pub(crate) fn combo_of(e: &KeyEvent) -> Option<String> {
         Key::Down => "Down".into(),
         Key::Left => "Left".into(),
         Key::Right => "Right".into(),
+        Key::PageUp => "PageUp".into(),
+        Key::PageDown => "PageDown".into(),
         Key::Function(n) => format!("F{n}"),
         _ => return None,
     };
@@ -160,6 +164,9 @@ pub(crate) fn on_key(s: &mut App, e: &KeyEvent, tx: &mut Tx) -> bool {
         if s.git_prompt {
             s.git_prompt = false;
             tx.focus("editor", false);
+            return true;
+        }
+        if s.git_discard.take().is_some() {
             return true;
         }
         if s.key_map_open {

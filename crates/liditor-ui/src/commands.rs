@@ -104,6 +104,8 @@ pub const COMMANDS: &[CommandDef] = &[
     cmd!("toggle preview", "view", "Ctrl+E"),
     cmd!("toggle sidebar", "view", "Ctrl+B"),
     cmd!("pin tab", "view"),
+    cmd!("move tab left", "view", "Ctrl+Shift+PageUp"),
+    cmd!("move tab right", "view", "Ctrl+Shift+PageDown"),
     cmd!("filter files", "view"),
     cmd!("toggle fold", "view"),
     cmd!("fold", "view"),
