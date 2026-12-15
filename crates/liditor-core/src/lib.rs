@@ -11,6 +11,7 @@ pub mod config;
 pub mod encoding;
 pub mod fold;
 pub mod glob;
+pub mod process;
 pub mod search;
 pub mod session;
 pub mod text;

@@ -820,7 +820,7 @@ impl App {
         let Some(doc) = self.docs.get(self.active) else { return Vec::new() };
         let Some(path) = doc.path.as_ref() else { return Vec::new() };
         let Some(client) = self.lsp_for(path) else { return Vec::new() };
-        let mut list = client.diagnostics.get(&protocol::path_to_uri(path)).cloned().unwrap_or_default();
+        let mut list = client.diagnostics_for(&protocol::path_to_uri(path)).cloned().unwrap_or_default();
         list.sort_by_key(|d| (d.line, d.col));
         list
     }
@@ -873,7 +873,7 @@ impl App {
     /// Diagnostics as editor underline marks.
     pub(crate) fn diag_marks(&self, path: &Path) -> Vec<liditor_editor::decorations::DiagMark> {
         self.lsp_for(path)
-            .and_then(|c| c.diagnostics.get(&protocol::path_to_uri(path)))
+            .and_then(|c| c.diagnostics_for(&protocol::path_to_uri(path)))
             .map(|ds| {
                 ds.iter()
                     .map(|d| liditor_editor::decorations::DiagMark {

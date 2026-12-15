@@ -155,9 +155,26 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 - 命令面板新增“保存全部”（`save all`）：遍历脏缓冲中已有路径的文件依次 `activate` + `save_path`（跳过未命名/只读/干净缓冲），提示“已保存全部修改: N”。新增冒烟 `save all persists dirty buffers`（编辑 alpha.md 后命令面板执行保存全部，状态提示与值断言通过）。
 - 测试：单测 92 条；冒烟 92 条（84 fast + 8 pyright 标记）。本轮所有改动已推送存档。
 
+### 第十五批：Windows 平台源码级整改（批次 A + 大部分批次 B）
+
+来源：外部《Liditor Windows 平台源码级拷打与整改清单》（2026-12-15）。逐条核实后修复：
+
+- **#1 Git 异步化**：新增 `git_worker.rs` 单后台线程 + mpsc；请求覆盖 Status/Blame/Marks/Stage/Unstage/StageAll/UnstageAll/Commit/Discard/Diff/DiffAll/CommitPatch；App 用 inflight 标志去重，`poll_git(t)` 只投递/收取事件；`poll()` 与全部 Git App 方法 UI 线程零 `Command`；非仓库状态刷新退避 10s。冒烟 SCM 7 条全过（含 commit/history/discard）。
+- **#2 CREATE_NO_WINDOW**：`liditor-core::process::hidden_command`（Windows `creation_flags(0x0800_0000)`），替换 git.rs（生产路径）、liditor-lsp/client.rs（cmd/prog 及 .cmd 垫片）、fallback.rs 外部格式化器与 app.rs xrdb；剩余 `Command::new` 仅在单测。
+- **#3 磨砂与降级**：`Config::default` 在 Windows 默认 `glass_effects=false`（可设置开启）；慢帧守卫改为 12 帧滑窗（≥5 帧 >60ms 降级，`LIDITOR_GLASS=on` 固定开启且不自动降级）；诊断日志记录降级事件。
+- **#4 自绘标题栏**：main.rs 改用 `App::new(spec).titlebar(Titlebar::new(TOP_H)).chrome(Chrome{ full_size_content: true, traffic_lights: Some((15,9)), drag_regions: true }).run()`；`TOP_H` 40→32；`views::view` 读取 `cx.chrome_insets()`，顶栏按 leading/trailing 留白并 `.window_drag()`；菜单定位同步 leading。Rune 在 Windows/macOS/Wayland 接管框架，X11 保留原生标题栏（Rune 设计）；图标由 SVG 重新导出透明圆角 PNG/ICO（`icon_rgba.rs` 更新）。
+- **#4b 图标**：`assets/icon.svg` 经 ImageMagick 转透明 512 再生成 16–256 PNG/ICO，四角 alpha=0。
+- **#5 Git 路径/二进制**：`resolve_git_binary`（Windows 优先 `Git\cmd|bin`，避开 msys64，缓存 `OnceLock`）+ `git_program()`；`clean_root` 剥离 `\\?\`；`rel_posix` 统一 `/` 比较未跟踪文件；单测 `prefers_git_for_windows_over_msys`。
+- **#6 LSP Windows**：`protocol::normalize_uri_key`（解码 `%XX`、`\?\`、盘符小写、去尾斜杠、重编码）+ `path_to_uri` 去 verbatim；client.rs 的 docs/diagnostics 全部走归一化键；`diagnostics_for` 供 lsp_ops 查询；lang::resolve 增加 `~/.cargo/bin`、`%APPDATA%/npm`、`%LOCALAPPDATA%/Programs`、Python `Scripts`；单测 `normalizes_windows_and_encoded_uris`。
+- **#7 字体**：`SANS_FONTS`/`system` 等宽栈按 Windows 用 Segoe UI / Microsoft YaHei UI / Cascadia Mono / Consolas。
+- **#8 CI**：`build.yml` 新增 `windows` job：检出 Rune + 应用补丁 + `cargo test --workspace`（Windows 路径/URI/Git 辅助单测）；overlays.rs 拆分与 ARCHITECTURE.md 列为后续批次 C。
+- **诊断黑匣子**：新增 `diag.rs`（`LIDITOR_DIAG=1`/`--diag`/`LIDITOR_DIAG_FILE`），记录启动信息（系统/样式/glass/ git 路径）、>16ms poll 阶段明细、慢帧与最大帧、磨砂降级；本地验证输出正常。
+- **测试**：单测 **94 条**（core 48、lsp 15、editor 14、ui 9、app 8）；冒烟 92 条（新增无；坐标测试随 TOP_H 32 调整 y 115→107；SCM 7 条、菜单 4 条、折叠/Alt+Click/列选择/保存全部均回归通过）。
+
 ### 下一步
 
-1. 个性化第二批：更多内置主题（Nord/Tokyo Night/Catppuccin 等）与自定义主题 TOML、字号/自定义字体族、图标风格选项。
+1. 批次 C：拆分 overlays.rs、补 ARCHITECTURE.md 复盘、Windows 真机 `--diag` 30 秒验证（等 CI windows job 与便携包实跑）。
+2. 个性化第二批：更多内置主题（Nord/Tokyo Night/Catppuccin 等）与自定义主题 TOML、字号/自定义字体族、图标风格选项。
 2. 设置内 LSP 服务器列表/可用性状态、真实 taplo/vscode-json 与 clangd 端到端测试（本机未装）。
 3. Git：hunk/行暂存、本地分支列表与切换；体验细节（菜单状态、反馈提示、空状态）。
 2. 余下 Git 打磨：按 hunk/行暂存、提交历史/分支切换。

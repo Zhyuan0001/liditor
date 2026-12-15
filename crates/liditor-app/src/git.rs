@@ -3,10 +3,11 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use crate::app::Doc;
 use liditor_core::encoding::TextEncoding;
+use liditor_core::process::hidden_command;
 use liditor_core::text::Eol;
 
 /// One changed path. `index` is the staged status letter, `work` the worktree status letter;
@@ -58,7 +59,7 @@ impl GitFile {
 /// Run `git status` in `root` and parse it. Never panics; a missing git or non-repository
 /// workspace yields `is_repo: false`.
 pub(crate) fn read_status(root: &Path) -> GitStatus {
-    let out = Command::new("git")
+    let out = hidden_command(git_program())
         .arg("-C")
         .arg(root)
         .args(["--no-optional-locks", "status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all"])
@@ -126,6 +127,70 @@ pub(crate) fn parse_porcelain_v2(raw: &[u8]) -> GitStatus {
     st
 }
 
+/// Score a `git.exe` candidate on Windows: prefer Git for Windows' cmd/bin entry points over
+/// an MSYS2 `usr\bin\git.exe`, whose POSIX path conversion can mangle Windows paths.
+fn pick_git_candidate(candidates: &[(String, std::path::PathBuf)]) -> Option<std::path::PathBuf> {
+    let mut best: Option<(u8, &std::path::PathBuf)> = None;
+    for (path, full) in candidates {
+        let lower = path.to_ascii_lowercase().replace('/', "\\");
+        let score = if lower.contains("\\git\\cmd\\") || lower.contains("\\git\\bin\\") {
+            3
+        } else if lower.contains("\\msys") {
+            0
+        } else {
+            1
+        };
+        if score == 0 {
+            continue;
+        }
+        if best.is_none_or(|(s, _)| score > s) {
+            best = Some((score, full));
+        }
+    }
+    best.map(|(_, p)| p.clone())
+}
+
+fn resolve_git_binary() -> std::path::PathBuf {
+    if !cfg!(windows) {
+        return std::path::PathBuf::from("git");
+    }
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let mut found = Vec::new();
+    for dir in std::env::split_paths(&path) {
+        let cand = dir.join("git.exe");
+        if cand.is_file() {
+            found.push((cand.to_string_lossy().to_string(), cand.clone()));
+        }
+    }
+    pick_git_candidate(&found).unwrap_or_else(|| std::path::PathBuf::from("git"))
+}
+
+pub(crate) fn resolved_git_binary() -> &'static std::path::Path {
+    git_program()
+}
+
+fn git_program() -> &'static std::path::Path {
+    static GIT: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    GIT.get_or_init(resolve_git_binary)
+}
+
+/// Strip a Windows `\\?\` verbatim prefix before handing a path to `git -C`.
+fn clean_root(root: &Path) -> std::path::PathBuf {
+    #[cfg(windows)]
+    {
+        let s = root.to_string_lossy();
+        if let Some(rest) = s.strip_prefix(r"\\?\") {
+            return std::path::PathBuf::from(rest);
+        }
+    }
+    root.to_path_buf()
+}
+
+/// Normalize a workspace-relative path to forward slashes (matching git's porcelain output).
+fn rel_posix(path: &Path) -> std::path::PathBuf {
+    std::path::PathBuf::from(path.to_string_lossy().replace('\\', "/"))
+}
+
 fn stderr_line(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes)
         .lines()
@@ -136,7 +201,7 @@ fn stderr_line(bytes: &[u8]) -> String {
 }
 
 fn run_git(root: &Path, args: &[&str]) -> Result<std::process::Output, String> {
-    Command::new("git").arg("-C").arg(root).args(args).output().map_err(|e| e.to_string())
+    hidden_command(git_program()).arg("-C").arg(clean_root(root)).args(args).output().map_err(|e| e.to_string())
 }
 
 fn rel_str(rel: &Path) -> String {
@@ -207,8 +272,8 @@ pub(crate) fn unstage_all(root: &Path) -> Result<(), String> {
 
 /// Commit the index with `message` (stdin), optionally amending the previous commit.
 pub(crate) fn commit(root: &Path, message: &str, amend: bool) -> Result<(), String> {
-    let mut cmd = Command::new("git");
-    cmd.arg("-C").arg(root).args(["commit", "-q", "-F", "-"]);
+    let mut cmd = hidden_command(git_program());
+    cmd.arg("-C").arg(clean_root(root)).args(["commit", "-q", "-F", "-"]);
     if amend {
         cmd.arg("--amend");
     }
@@ -222,7 +287,7 @@ pub(crate) fn commit(root: &Path, message: &str, amend: bool) -> Result<(), Stri
 }
 
 fn git_show(root: &Path, spec: &str) -> Option<String> {
-    let out = Command::new("git").arg("-C").arg(root).args(["show", spec]).output().ok()?;
+    let out = hidden_command(git_program()).arg("-C").arg(clean_root(root)).args(["show", spec]).output().ok()?;
     if out.status.success() { Some(String::from_utf8_lossy(&out.stdout).into_owned()) } else { None }
 }
 
@@ -280,7 +345,7 @@ pub(crate) fn parse_unified0_marks(diff: &str) -> Vec<(u32, u8)> {
 
 /// Change marks of `rel` against HEAD (`git diff --unified=0 HEAD -- rel`).
 pub(crate) fn diff_line_marks(root: &Path, rel: &Path) -> Vec<(u32, u8)> {
-    let Ok(out) = Command::new("git")
+    let Ok(out) = hidden_command(git_program())
         .arg("-C")
         .arg(root)
         .args(["diff", "--no-color", "--unified=0", "HEAD", "--", &rel_str(rel)])
@@ -309,7 +374,7 @@ pub(crate) fn parse_log(raw: &str) -> Vec<(String, String, String)> {
 
 /// Recent commits on HEAD, newest first.
 pub(crate) fn log_entries(root: &Path, limit: usize) -> Vec<(String, String, String)> {
-    let Ok(out) = Command::new("git")
+    let Ok(out) = hidden_command(git_program())
         .arg("-C")
         .arg(root)
         .args(["log", &format!("-n{limit}"), "--pretty=format:%h%x1f%an%x1f%s"])
@@ -325,7 +390,7 @@ pub(crate) fn log_entries(root: &Path, limit: usize) -> Vec<(String, String, Str
 
 /// Full `git show` text for a commit (header, stat and patch) for the read-only patch tab.
 pub(crate) fn commit_patch(root: &Path, hash: &str) -> String {
-    let Ok(out) = Command::new("git")
+    let Ok(out) = hidden_command(git_program())
         .arg("-C")
         .arg(root)
         .args([
@@ -350,7 +415,7 @@ pub(crate) fn commit_patch(root: &Path, hash: &str) -> String {
 /// tracked or git has no blame for that line.
 pub(crate) fn blame_line(root: &Path, rel: &Path, line0: u32) -> Option<String> {
     let range = format!("{},{}", line0 + 1, line0 + 1);
-    let out = Command::new("git")
+    let out = hidden_command(git_program())
         .arg("-C")
         .arg(root)
         .args(["blame", "--line-porcelain", "-L", &range, "--", &rel_str(rel)])
@@ -377,6 +442,7 @@ pub(crate) fn blame_line(root: &Path, rel: &Path, line0: u32) -> Option<String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
 
     #[test]
     fn parses_changed_staged_untracked_renamed_and_conflicted() {
@@ -493,20 +559,249 @@ u UU N... 100644 100644 100644 100644 aaa bbb ccc conflict.rs\0";
         assert!(!st.is_repo || st.files.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
+    #[test]
+    fn prefers_git_for_windows_over_msys() {
+        let cands = vec![
+            ("C:\\msys64\\usr\\bin\\git.exe".to_string(), PathBuf::from("msys")),
+            ("C:\\Program Files\\Git\\cmd\\git.exe".to_string(), PathBuf::from("gitcmd")),
+            ("D:\\tools\\git.exe".to_string(), PathBuf::from("other")),
+        ];
+        assert_eq!(pick_git_candidate(&cands), Some(PathBuf::from("gitcmd")));
+        assert_eq!(pick_git_candidate(&cands[..1]), None);
+        assert_eq!(rel_posix(Path::new("a\\b\\c.rs")), PathBuf::from("a/b/c.rs"));
+    }
+
 }
 
 use crate::app::App;
+use crate::git_worker::{GitEvent, GitRequest};
 
 impl App {
-    /// Ask the next poll to re-read git status and blame immediately.
+    fn queue_git(&self, req: GitRequest) -> bool {
+        self.git_worker.as_ref().is_some_and(|w| w.tx.send(req).is_ok())
+    }
+
+    /// Ask the next poll to re-read git status, blame and change marks immediately.
     pub(crate) fn force_git_refresh(&mut self) {
         self.git_at = -100.0;
         self.blame_key = None;
+        self.blame_at = -10.0;
+        self.git_marks_path = None;
+        self.git_marks_at = -10.0;
+    }
+
+    /// Poll the background git worker: drain finished events, schedule throttled status/blame/
+    /// marks requests, and return true when the view should repaint. No git commands run here.
+    pub(crate) fn poll_git(&mut self, t: f64) -> bool {
+        let mut changed = self.poll_git_events();
+        // Status/log refresh: 2s in a repo, backing off to 10s when the folder is not one.
+        let due = if self.git.is_repo {
+            2.0
+        } else if self.git_at > 0.0 {
+            10.0
+        } else {
+            0.0
+        };
+        if t - self.git_at >= due && !self.git_status_inflight {
+            self.git_at = t;
+            if self.queue_git(GitRequest::Status { root: self.root.clone(), with_log: true }) {
+                self.git_status_inflight = true;
+            }
+        }
+        self.refresh_blame(t);
+        changed |= self.refresh_git_marks(t);
+        changed
+    }
+
+    fn poll_git_events(&mut self) -> bool {
+        let mut events = Vec::new();
+        if let Some(w) = &self.git_worker {
+            while let Ok(ev) = w.rx.try_recv() {
+                events.push(ev);
+            }
+        }
+        let mut changed = false;
+        for ev in events {
+            changed |= self.apply_git_event(ev);
+        }
+        changed
+    }
+
+    fn apply_git_event(&mut self, ev: GitEvent) -> bool {
+        match ev {
+            GitEvent::Status { status, log } => {
+                self.git_status_inflight = false;
+                let was_repo = self.git.is_repo;
+                let mut changed = false;
+                if status != self.git {
+                    self.git = status;
+                    changed = true;
+                }
+                if log != self.git_log {
+                    self.git_log = log;
+                    changed = true;
+                }
+                if !was_repo && self.git.is_repo {
+                    // A fresh repository appeared: let blame/marks query right away.
+                    self.blame_key = None;
+                    self.blame_at = -10.0;
+                    self.git_marks_path = None;
+                    self.git_marks_at = -10.0;
+                }
+                changed
+            }
+            GitEvent::Blame { rel, line, text } => {
+                self.git_blame_inflight = false;
+                let full = self.root.join(&rel);
+                if self.blame_key.as_ref() == Some(&(full, line)) && self.blame != text {
+                    self.blame = text;
+                    return true;
+                }
+                false
+            }
+            GitEvent::Marks { rel, mut marks } => {
+                self.git_marks_inflight = false;
+                let full = self.root.join(&rel);
+                if self.git_marks_path.as_deref() == Some(full.as_path()) {
+                    if marks.is_empty() && self.git.files.iter().any(|f| f.untracked && rel_posix(&f.path) == rel_posix(&rel)) {
+                        let lines = self
+                            .docs
+                            .get(self.active)
+                            .filter(|d| d.path.as_deref() == Some(full.as_path()))
+                            .map(|d| d.edit.text.lines().count())
+                            .or_else(|| std::fs::read_to_string(&full).ok().map(|t| t.lines().count()))
+                            .unwrap_or(0);
+                        marks = (0..lines.min(5000) as u32).map(|l| (l, 1)).collect();
+                    }
+                    if marks != self.git_marks {
+                        self.git_marks = marks;
+                        return true;
+                    }
+                }
+                false
+            }
+            GitEvent::Stage { staged_section, result } => {
+                match result {
+                    Ok(()) => {
+                        self.note = self.t(if staged_section { "msg.unstaged_one" } else { "msg.staged_one" }).to_string();
+                        self.force_git_refresh();
+                    }
+                    Err(e) => self.note = e,
+                }
+                true
+            }
+            GitEvent::StageAll(result) => {
+                match result {
+                    Ok(()) => {
+                        self.note = self.t("msg.staged_one").to_string();
+                        self.force_git_refresh();
+                    }
+                    Err(e) => self.note = e,
+                }
+                true
+            }
+            GitEvent::UnstageAll(result) => {
+                match result {
+                    Ok(()) => {
+                        self.note = self.t("msg.unstaged_one").to_string();
+                        self.force_git_refresh();
+                    }
+                    Err(e) => self.note = e,
+                }
+                true
+            }
+            GitEvent::Commit { message, result } => {
+                match result {
+                    Ok(()) => {
+                        self.git_commit.set_selection(0, self.git_commit.text.len());
+                        self.git_commit.insert("");
+                        self.git_amend = false;
+                        let short: String = message.lines().next().unwrap_or("").chars().take(28).collect();
+                        self.note = format!("{}: {short}", self.t("msg.committed"));
+                        self.force_git_refresh();
+                    }
+                    Err(e) => self.note = format!("{}: {e}", self.t("msg.commit_failed")),
+                }
+                true
+            }
+            GitEvent::Discard { paths, result } => {
+                match result {
+                    Ok(_) => {
+                        for (rel, _) in &paths {
+                            let full = self.root.join(rel);
+                            if let Some(idx) = self.docs.iter().position(|d| d.path.as_deref() == Some(full.as_path())) {
+                                let text = std::fs::read_to_string(&full).unwrap_or_default();
+                                let d = &mut self.docs[idx];
+                                d.edit.set_selection(0, d.edit.text.len());
+                                d.edit.insert(&text);
+                                d.edit.set_selection(0, 0);
+                                d.dirty = false;
+                                d.preview = false;
+                            }
+                            let _ = std::fs::remove_file(liditor_core::session::backup_path(&self.session_path(), &full.to_string_lossy()));
+                        }
+                        self.note = self.t("msg.discarded").to_string();
+                        self.force_git_refresh();
+                    }
+                    Err(e) => self.note = e,
+                }
+                true
+            }
+            GitEvent::Diff { rel, staged, old, new } => {
+                if old == new {
+                    self.note = self.t("diff.no_change").to_string();
+                } else {
+                    let label = self.t(if staged { "git.staged_label" } else { "git.worktree_label" });
+                    self.diff_title = format!("{} — {} ({label})", self.t("git.diff_title"), rel.to_string_lossy());
+                    self.diff.set_files(vec![rune_kit::diff::FileDiff::from_texts(rel.to_string_lossy().to_string(), &old, &new)]);
+                    self.diff_open = true;
+                }
+                true
+            }
+            GitEvent::DiffAll(list) => {
+                if list.is_empty() {
+                    self.note = self.t("diff.no_change").to_string();
+                } else {
+                    let files: Vec<rune_kit::diff::FileDiff> = list
+                        .into_iter()
+                        .map(|(name, old, new)| rune_kit::diff::FileDiff::from_texts(name, &old, &new))
+                        .collect();
+                    self.diff_title = format!("{} ({})", self.t("git.diff_all_title"), files.len());
+                    self.diff.set_files(files);
+                    self.diff_open = true;
+                }
+                true
+            }
+            GitEvent::CommitPatch { hash, subject, patch } => {
+                if patch.is_empty() {
+                    self.note = self.t("msg.commit_read_failed").to_string();
+                    return true;
+                }
+                let name = format!("{hash}.patch");
+                if let Some(i) = self.docs.iter().position(|d| d.path.is_none() && d.name == name) {
+                    self.activate(i);
+                } else {
+                    let mut doc = Doc::new(None, name, patch, Some("diff"), Eol::Lf, false, TextEncoding::Utf8, true);
+                    doc.dirty = false;
+                    doc.saved = doc.edit.text.clone();
+                    self.docs.push(doc);
+                    self.active = self.docs.len() - 1;
+                    self.after_activate();
+                }
+                let short: String = subject.chars().take(28).collect();
+                self.note = format!("{} {hash} {short}", self.t("msg.commit_opened"));
+                true
+            }
+        }
     }
 
     /// Update the inline blame label when the caret line or active file moved (throttled).
     pub(crate) fn refresh_blame(&mut self, t: f64) {
         if !self.config.git_blame {
+            self.blame = None;
+            return;
+        }
+        if !self.git.is_repo {
             self.blame = None;
             return;
         }
@@ -523,54 +818,31 @@ impl App {
         if self.blame_key.as_ref() == Some(&key) {
             return;
         }
-        if t - self.blame_at < 0.3 {
+        if t - self.blame_at < 0.3 || self.git_blame_inflight {
             return;
         }
         self.blame_at = t;
         self.blame_key = Some(key);
-        if !self.git.is_repo {
+        let rel = rel_posix(&path.strip_prefix(&self.root).map(Path::to_path_buf).unwrap_or_else(|_| path.clone()));
+        if self.queue_git(GitRequest::Blame { root: self.root.clone(), rel, line }) {
+            self.git_blame_inflight = true;
+        } else {
             self.blame = None;
-            return;
         }
-        let rel = path.strip_prefix(&self.root).map(Path::to_path_buf).unwrap_or_else(|_| path.clone());
-        self.blame = blame_line(&self.root, &rel, line);
     }
 
-    /// Stage or unstage `index`'s path depending on which section the button belongs to.
+    /// Stage or unstage `index`'s path on the worker thread.
     pub(crate) fn git_stage_index(&mut self, index: usize, staged_section: bool) {
         let Some(f) = self.git.files.get(index).cloned() else { return };
-        let res = if staged_section {
-            unstage_paths(&self.root, std::slice::from_ref(&f.path))
-        } else {
-            stage_paths(&self.root, std::slice::from_ref(&f.path))
-        };
-        match res {
-            Ok(()) => {
-                self.note = self.t(if staged_section { "msg.unstaged_one" } else { "msg.staged_one" }).to_string();
-                self.force_git_refresh();
-            }
-            Err(e) => self.note = e,
-        }
+        self.queue_git(GitRequest::Stage { root: self.root.clone(), path: f.path, staged_section });
     }
 
     pub(crate) fn git_stage_everything(&mut self) {
-        match stage_all(&self.root) {
-            Ok(()) => {
-                self.note = self.t("msg.staged_one").to_string();
-                self.force_git_refresh();
-            }
-            Err(e) => self.note = e,
-        }
+        self.queue_git(GitRequest::StageAll { root: self.root.clone() });
     }
 
     pub(crate) fn git_unstage_everything(&mut self) {
-        match unstage_all(&self.root) {
-            Ok(()) => {
-                self.note = self.t("msg.unstaged_one").to_string();
-                self.force_git_refresh();
-            }
-            Err(e) => self.note = e,
-        }
+        self.queue_git(GitRequest::UnstageAll { root: self.root.clone() });
     }
 
     /// Refresh gutter change marks for the active buffer's git diff against HEAD (throttled).
@@ -590,6 +862,9 @@ impl App {
         if same && t - self.git_marks_at < 0.8 {
             return false;
         }
+        if self.git_marks_inflight {
+            return false;
+        }
         self.git_marks_at = t;
         self.git_marks_path = Some(path.clone());
         if !self.git.is_repo {
@@ -600,14 +875,10 @@ impl App {
             self.git_marks.clear();
             return !before.is_empty();
         };
-        let rel = rel.to_path_buf();
-        let mut marks = diff_line_marks(&self.root, &rel);
-        if marks.is_empty() && self.git.files.iter().any(|f| f.untracked && f.path == rel) {
-            let lines = self.docs.get(self.active).map(|d| d.edit.text.lines().count()).unwrap_or(0);
-            marks = (0..lines.min(5000) as u32).map(|l| (l, 1)).collect();
+        if self.queue_git(GitRequest::Marks { root: self.root.clone(), rel: rel_posix(rel) }) {
+            self.git_marks_inflight = true;
         }
-        self.git_marks = marks;
-        self.git_marks != before
+        false
     }
 
     /// Open every uncommitted change (untracked, worktree and staged-only entries) as one
@@ -616,48 +887,25 @@ impl App {
         if !self.git.is_repo {
             return;
         }
-        let mut files = Vec::new();
-        for f in self.git.files.clone() {
-            let (old, new) = if f.untracked {
-                (String::new(), worktree_text(&self.root, &f.path))
-            } else if f.unstaged() {
-                diff_versions(&self.root, &f.path, false)
-            } else {
-                diff_versions(&self.root, &f.path, true)
-            };
-            if old != new {
-                files.push(rune_kit::diff::FileDiff::from_texts(f.path.to_string_lossy().to_string(), &old, &new));
-            }
-        }
-        if files.is_empty() {
+        let entries: Vec<(PathBuf, bool, bool)> = self
+            .git
+            .files
+            .iter()
+            .map(|f| (f.path.clone(), f.untracked, !f.untracked && !f.unstaged() && f.staged()))
+            .collect();
+        if entries.is_empty() {
             self.note = self.t("diff.no_change").to_string();
             return;
         }
-        self.diff_title = format!("{} ({})", self.t("git.diff_all_title"), files.len());
-        self.diff.set_files(files);
-        self.diff_open = true;
+        self.queue_git(GitRequest::DiffAll { root: self.root.clone(), entries });
     }
 
     /// Open a commit's header/stat/patch in a read-only scratch tab (reused for the same hash).
     pub(crate) fn open_commit_patch(&mut self, hash: &str, subject: &str) {
-        let patch = commit_patch(&self.root, hash);
-        if patch.is_empty() {
-            self.note = self.t("msg.commit_read_failed").to_string();
-            return;
-        }
-        let name = format!("{hash}.patch");
-        if let Some(i) = self.docs.iter().position(|d| d.path.is_none() && d.name == name) {
-            self.activate(i);
-            return;
-        }
-        let mut doc = Doc::new(None, name, patch, Some("diff"), Eol::Lf, false, liditor_core::encoding::TextEncoding::Utf8, true);
-        doc.dirty = false;
-        doc.saved = doc.edit.text.clone();
-        self.docs.push(doc);
-        self.active = self.docs.len() - 1;
-        self.after_activate();
-        let short: String = subject.chars().take(28).collect();
-        self.note = format!("{} {hash} {short}", self.t("msg.commit_opened"));
+        let root = self.root.clone();
+        let hash = hash.to_string();
+        let subject = subject.to_string();
+        self.queue_git(GitRequest::CommitPatch { root, hash, subject });
     }
 
     /// Ask for confirmation before discarding worktree changes for one file.
@@ -678,30 +926,10 @@ impl App {
         self.git_discard = Some(crate::app::GitDiscard { paths });
     }
 
-    /// Confirmed discard: restore tracked files, delete untracked ones, drop backups and reload
-    /// any open buffer showing one of those files.
+    /// Confirmed discard: runs on the worker; the event reloads open buffers and drops backups.
     pub(crate) fn git_confirm_discard(&mut self) {
         let Some(req) = self.git_discard.take() else { return };
-        match discard_paths(&self.root, &req.paths) {
-            Ok(_) => {
-                for (rel, _) in &req.paths {
-                    let full = self.root.join(rel);
-                    if let Some(idx) = self.docs.iter().position(|d| d.path.as_deref() == Some(full.as_path())) {
-                        let text = std::fs::read_to_string(&full).unwrap_or_default();
-                        let d = &mut self.docs[idx];
-                        d.edit.set_selection(0, d.edit.text.len());
-                        d.edit.insert(&text);
-                        d.edit.set_selection(0, 0);
-                        d.dirty = false;
-                        d.preview = false;
-                    }
-                    let _ = std::fs::remove_file(liditor_core::session::backup_path(&self.session_path(), &full.to_string_lossy()));
-                }
-                self.note = self.t("msg.discarded").to_string();
-                self.force_git_refresh();
-            }
-            Err(e) => self.note = e,
-        }
+        self.queue_git(GitRequest::Discard { root: self.root.clone(), paths: req.paths });
     }
 
     /// Commit the staged changes with the message in `git_commit` (amend when toggled).
@@ -712,36 +940,15 @@ impl App {
             self.note = self.t("msg.commit_empty").to_string();
             return false;
         }
-        match commit(&self.root, &msg, self.git_amend) {
-            Ok(()) => {
-                self.git_commit.set_selection(0, self.git_commit.text.len());
-                self.git_commit.insert("");
-                self.git_amend = false;
-                let short: String = msg.lines().next().unwrap_or("").chars().take(28).collect();
-                self.note = format!("{}: {short}", self.t("msg.committed"));
-                self.force_git_refresh();
-                true
-            }
-            Err(e) => {
-                self.note = format!("{}: {e}", self.t("msg.commit_failed"));
-                false
-            }
-        }
+        let amend = self.git_amend;
+        self.queue_git(GitRequest::Commit { root: self.root.clone(), message: msg, amend })
     }
 
     /// Open the diff view for a SCM row: staged rows compare HEAD → index, unstaged rows compare
-    /// index → worktree.
+    /// index → worktree. The diff texts are produced on the worker thread.
     pub(crate) fn open_git_diff(&mut self, index: usize, staged_section: bool) {
         let Some(f) = self.git.files.get(index).cloned() else { return };
         let staged = staged_section && f.staged();
-        let (old, new) = diff_versions(&self.root, &f.path, staged);
-        if old == new {
-            self.note = self.t("diff.no_change").to_string();
-            return;
-        }
-        let label = self.t(if staged { "git.staged_label" } else { "git.worktree_label" });
-        self.diff_title = format!("{} — {} ({label})", self.t("git.diff_title"), f.path.to_string_lossy());
-        self.diff.set_files(vec![rune_kit::diff::FileDiff::from_texts(f.path.to_string_lossy().to_string(), &old, &new)]);
-        self.diff_open = true;
+        self.queue_git(GitRequest::Diff { root: self.root.clone(), rel: f.path, staged });
     }
 }
