@@ -5,7 +5,7 @@
 use rune::{Key, KeyEvent, Tx};
 
 use crate::app::App;
-use crate::files::{mono_family, open_save_as, pick_file, pick_folder, SANS_FONTS};
+use crate::files::{open_save_as, pick_file, pick_folder};
 use crate::search_ops::{Palette, Search};
 use crate::vim_ops::VimMode;
 
@@ -329,7 +329,7 @@ pub(crate) fn on_key(s: &mut App, e: &KeyEvent, tx: &mut Tx) -> bool {
         }
         if ctrl_char(e, 'f') && !e.mods.shift {
             s.mono = (s.mono + 1) % liditor_core::config::MONO_NAMES.len();
-            tx.set_font_families(SANS_FONTS, mono_family(s.mono));
+            s.apply_editor_fonts(tx);
             return true;
         }
         if ctrl_char(e, 'v') && !e.mods.shift {

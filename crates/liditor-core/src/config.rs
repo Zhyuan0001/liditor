@@ -232,6 +232,10 @@ pub struct Config {
     pub font_smoothing: Option<String>,
     /// Overall interface density (auto scales with window width).
     pub ui_density: UiDensity,
+    /// Custom editor font families (comma separated), Latin/mono primary first.
+    pub font_primary: Option<String>,
+    /// Custom CJK / fallback editor font families (comma separated).
+    pub font_fallback: Option<String>,
     pub font: usize,
     pub zoom: f32,
     pub wrap: bool,
@@ -266,6 +270,8 @@ impl Default for Config {
             file_icons: true,
             font_smoothing: None,
             ui_density: UiDensity::Auto,
+            font_primary: None,
+            font_fallback: None,
             font: 0,
             zoom: 1.0,
             wrap: false,
@@ -357,6 +363,14 @@ impl Config {
                 }
                 ("", "file_icons") => c.file_icons = parse_bool(val, true),
                 ("", "ui_density") => c.ui_density = UiDensity::parse(val),
+                ("", "font_primary") => {
+                    let v = val.trim();
+                    c.font_primary = (!v.is_empty() && !v.eq_ignore_ascii_case("default")).then(|| v.to_string());
+                }
+                ("", "font_fallback") => {
+                    let v = val.trim();
+                    c.font_fallback = (!v.is_empty() && !v.eq_ignore_ascii_case("default")).then(|| v.to_string());
+                }
                 ("", "font_smoothing") => {
                     let v = val.trim().to_ascii_lowercase();
                     c.font_smoothing = (!v.is_empty() && v != "auto").then_some(v);
@@ -752,6 +766,10 @@ lua = "off"
         assert_eq!(Config::parse("font_smoothing = auto\n").font_smoothing, None);
         assert_eq!(Config::parse("ui_density = \"large\"\n").ui_density, UiDensity::Large);
         assert_eq!(Config::default().ui_density, UiDensity::Auto);
+        let cfgf = Config::parse("font_primary = \"JetBrains Mono, Fira Code\"\nfont_fallback = \"Noto Sans CJK SC\"\n");
+        assert_eq!(cfgf.font_primary.as_deref(), Some("JetBrains Mono, Fira Code"));
+        assert_eq!(cfgf.font_fallback.as_deref(), Some("Noto Sans CJK SC"));
+        assert_eq!(Config::parse("font_primary = \"\"\n").font_primary, None);
         assert_eq!(StyleChoice::parse("square"), StyleChoice::Classic);
         assert_eq!(StyleChoice::parse("whatever"), StyleChoice::Modern);
         assert_eq!(MarkdownMode::parse("preview"), MarkdownMode::Preview);

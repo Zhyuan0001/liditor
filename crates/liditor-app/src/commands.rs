@@ -5,7 +5,7 @@ use liditor_ui::commands::command;
 use rune::Tx;
 
 use crate::app::{App, EncodingPrompt};
-use crate::files::{mono_family, open_save_as, pick_file, pick_folder, SANS_FONTS};
+use crate::files::{open_save_as, pick_file, pick_folder};
 use crate::search_ops::{Palette, Search};
 use crate::vim_ops::VimMode;
 
@@ -237,9 +237,9 @@ impl App {
                 self.persist("zoom", "1.00");
             }
             "cycle mono font" => {
-                self.mono = (self.mono + 1) % liditor_core::config::MONO_NAMES.len();
-                tx.set_font_families(SANS_FONTS, mono_family(self.mono));
-                let name = liditor_core::config::MONO_NAMES[self.mono];
+                let next = (self.mono + 1) % liditor_core::config::MONO_NAMES.len();
+                self.set_font_preset(next, tx);
+                let name = liditor_core::config::MONO_NAMES[next];
                 self.persist("font", name);
                 self.note = format!("font: {name}");
             }
