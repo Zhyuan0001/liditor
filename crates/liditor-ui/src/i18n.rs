@@ -450,7 +450,9 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
     ("settings.lsp_none", "未配置（使用内置候选）", "Not configured (built-in candidates)"),
     // Messages
     ("msg.saved", "已保存", "saved"),
+    ("save all", "保存全部", "Save All"),
     ("msg.save_failed", "保存失败", "save failed"),
+    ("msg.saved_all", "已保存全部修改", "Saved all changes"),
     ("msg.cannot_open", "无法打开", "cannot open"),
     ("msg.cannot_read", "无法读取", "cannot read"),
     ("msg.read_only_non_utf8", "非 UTF-8 文件，已只读打开", "not valid UTF-8; opened read-only"),

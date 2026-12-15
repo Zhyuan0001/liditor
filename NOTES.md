@@ -150,6 +150,11 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 - **文档**：README 说明软件 Vulkan 可运行但慢、自动降级磨砂、Windows WARP 回退与 Winc 不同路线；补充 >300KB 装饰降载说明。
 - **测试**：单测 92 条；冒烟 91 条（83 fast + 8 pyright 标记）。后续：v0.4.0 发布收口、更多主题/自定义主题、性能基准与 Windows 真机验证。
 
+### 第十四批：保存全部
+
+- 命令面板新增“保存全部”（`save all`）：遍历脏缓冲中已有路径的文件依次 `activate` + `save_path`（跳过未命名/只读/干净缓冲），提示“已保存全部修改: N”。新增冒烟 `save all persists dirty buffers`（编辑 alpha.md 后命令面板执行保存全部，状态提示与值断言通过）。
+- 测试：单测 92 条；冒烟 92 条（84 fast + 8 pyright 标记）。本轮所有改动已推送存档。
+
 ### 下一步
 
 1. 个性化第二批：更多内置主题（Nord/Tokyo Night/Catppuccin 等）与自定义主题 TOML、字号/自定义字体族、图标风格选项。

@@ -28,6 +28,7 @@ impl App {
             "open file" => pick_file(self, tx),
             "open folder" => pick_folder(self, tx),
             "save" => self.save(),
+            "save all" => self.save_all(),
             "save as" => open_save_as(self, tx),
             "reload from disk" => {
                 let i = self.active;

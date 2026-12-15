@@ -818,6 +818,27 @@ impl App {
         self.save_path(path);
     }
 
+    /// Save every dirty buffer that already has a path (untitled buffers are skipped).
+    pub(crate) fn save_all(&mut self) {
+        let n = self.docs.len();
+        let mut saved = 0usize;
+        for i in 0..n {
+            let (dirty, path, ro) = match self.docs.get(i) {
+                Some(d) => (d.dirty, d.path.clone(), d.read_only),
+                None => continue,
+            };
+            let (true, Some(path), false) = (dirty, path, ro) else { continue };
+            if self.active != i {
+                self.activate(i);
+            }
+            self.save_path(path);
+            if self.docs.get(i).is_some_and(|d| !d.dirty) {
+                saved += 1;
+            }
+        }
+        self.note = format!("{}: {saved}", self.t("msg.saved_all"));
+    }
+
     /// Write the active buffer to `path`, honouring its EOL, BOM and encoding, then adopt the
     /// path and name so Save As turns an untitled buffer into a real file.
     pub(crate) fn save_path(&mut self, path: PathBuf) {
