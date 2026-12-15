@@ -12,7 +12,7 @@ use crate::views::{STATUS_H, TAB_H, TOP_H};
 
 /// Brand width and the per-menu button widths (Chinese labels are all two characters; English
 /// menu labels differ in length), so six menus plus the right-side chips still fit a 600 pt window.
-const BRAND_W: f32 = 64.0;
+const BRAND_W: f32 = 96.0;
 const MENU_GAP: f32 = 3.0;
 
 fn menu_width(menu: Menu, lang: liditor_core::config::Language) -> f32 {
@@ -44,15 +44,22 @@ fn menu_x(menu: Menu, lang: liditor_core::config::Language) -> f32 {
 fn menu_button(s: &App, menu: Menu, t: &tok::Theme) -> El {
     let label = s.t(menu.label_key());
     let open = s.menu == Some(menu);
+    let sf = s.surface_style();
     el()
         .key(format!("menu-{}", menu.id()))
         .role("button")
         .label(label)
         .w(menu_width(menu, s.lang))
         .h(26.0)
-        .radius(5.0)
+        .radius(if sf.modern { sf.radius_sm } else { 5.0 })
         .center()
-        .fill(if open { t.control_off } else { t.card })
+        .fill(if open {
+            if sf.modern { t.text.alpha(0.10) } else { t.control_off }
+        } else if sf.modern {
+            t.text.alpha(0.0)
+        } else {
+            t.card
+        })
         .hover_fill(t.control_off)
         .child(text(label).font(type_::LABEL).color(if open { t.text } else { t.text_secondary }))
         .on_press(move |s: &mut App| {
@@ -69,25 +76,35 @@ fn menu_button(s: &App, menu: Menu, t: &tok::Theme) -> El {
 
 pub(crate) fn top_bar(s: &App, t: &tok::Theme) -> El {
     let p = s.palette_colors();
+    let sf = s.surface_style();
     let mut menu_row = row().items_center().gap(3.0);
-    menu_row = menu_row.child(text("Liditor").font(type_::TITLE).color(p.accent).w(BRAND_W).padding(6.0));
+    let brand = row()
+        .w(BRAND_W)
+        .items_center()
+        .gap(7.0)
+        .padding(4.0)
+        .child(el().key("brand-logo").role("image").label("Liditor").size(22.0, 22.0).pixels(&crate::brand::logo()))
+        .child(text("Liditor").font(type_::TITLE).color(p.accent));
+    menu_row = menu_row.child(brand);
     for m in Menu::ALL {
         menu_row = menu_row.child(menu_button(s, m, t));
     }
 
-    let preview_label = if s.preview {
+    let preview_on = s.md_mode.previews();
+    let preview_label = if preview_on {
         format!("{} ●", s.t("top.preview"))
     } else {
         s.t("top.preview").to_string()
     };
+    let chip_radius = if sf.modern { sf.radius_sm } else { 6.0 };
 
-    row()
-        .w_full()
-        .h(TOP_H)
-        .items_center()
-        .justify_between()
-        .padding(12.0)
-        .fill(t.card)
+    let mut bar = row().w_full().h(TOP_H).items_center().justify_between().padding(12.0);
+    bar = if sf.modern {
+        bar.fill(p.bg.alpha(0.60)).backdrop_blur(sf.blur).border_sides([0.0, 0.0, 1.0, 0.0], p.text.alpha(0.07))
+    } else {
+        bar.fill(t.card)
+    };
+    bar
         .child(menu_row)
         .child(
             row()
@@ -99,15 +116,12 @@ pub(crate) fn top_bar(s: &App, t: &tok::Theme) -> El {
                         .role("button")
                         .label(s.t("top.preview"))
                         .h(24.0)
-                        .padding(9.0)
-                        .radius(6.0)
-                        .fill(if s.preview { p.accent } else { t.control_off })
+                        .padding(10.0)
+                        .radius(chip_radius)
+                        .fill(if preview_on { p.accent } else { p.text.alpha(0.08) })
                         .center()
-                        .child(text(&preview_label).font(type_::SECTION).color(if s.preview { p.bg } else { t.text_secondary }))
-                        .on_press(|s: &mut App| {
-                            s.preview = !s.preview;
-                            s.preview_dirty = true;
-                        }),
+                        .child(text(&preview_label).font(type_::SECTION).color(if preview_on { p.bg } else { t.text_secondary }))
+                        .on_press(|s: &mut App| s.toggle_md_preview()),
                 )
                 .child(
                     el()
@@ -115,9 +129,9 @@ pub(crate) fn top_bar(s: &App, t: &tok::Theme) -> El {
                         .role("button")
                         .label(s.t("top.settings"))
                         .h(24.0)
-                        .padding(9.0)
-                        .radius(6.0)
-                        .fill(if s.settings_open { p.accent } else { t.control_off })
+                        .padding(10.0)
+                        .radius(chip_radius)
+                        .fill(if s.settings_open { p.accent } else { p.text.alpha(0.08) })
                         .center()
                         .child(text(s.t("top.settings")).font(type_::SECTION).color(if s.settings_open { p.bg } else { t.text_secondary }))
                         .on_press(|s: &mut App| {
@@ -150,19 +164,35 @@ fn tab(s: &App, i: usize, t: &tok::Theme) -> El {
     let preview_mark = if d.preview { "◌ " } else { "" };
     let pin_mark = if d.pinned { "◆ " } else { "" };
     let title = format!("{preview_mark}{pin_mark}{}", d.name);
-    col()
+    let sf = s.surface_style();
+    let mut tab_col = col()
         .key(format!("tab-{i}"))
         .role("tab")
         .label(&d.name)
-        .h(TAB_H)
-        .child(el().w_full().h(if on { 2.0 } else { 0.0 }).fill(p.accent))
+        .h(TAB_H);
+    if !sf.modern {
+        tab_col = tab_col.child(el().w_full().h(if on { 2.0 } else { 0.0 }).fill(p.accent));
+    }
+    let tab_fill = if sf.modern {
+        if on { p.surface.alpha(0.88) } else { p.text.alpha(0.0) }
+    } else if on {
+        t.bg
+    } else {
+        p.tab_bar
+    };
+    let mut inner = row()
+        .h(TAB_H - 2.0)
+        .items_center()
+        .gap(6.0)
+        .padding(8.0)
+        .radius(if sf.modern { sf.radius_sm } else { 0.0 })
+        .fill(tab_fill);
+    if sf.modern && on {
+        inner = inner.border(1.0, p.accent.alpha(0.45));
+    }
+    tab_col
         .child(
-            row()
-                .h(TAB_H - 2.0)
-                .items_center()
-                .gap(6.0)
-                .padding(8.0)
-                .fill(if on { t.bg } else { p.tab_bar })
+            inner
                 .child(dot)
                 .child(text(&title).font(if on { type_::BODY } else { type_::LABEL }).color(if on { t.text } else { t.text_secondary }))
                 .child(close),
@@ -215,7 +245,14 @@ fn tab(s: &App, i: usize, t: &tok::Theme) -> El {
 
 pub(crate) fn tab_bar(s: &App, t: &tok::Theme) -> El {
     let p = s.palette_colors();
-    let mut tabs = row().w_full().h(TAB_H).items_center().gap(2.0).padding(6.0).fill(p.tab_bar);
+    let sf = s.surface_style();
+    let mut bar = row().w_full().h(TAB_H).items_center().gap(2.0).padding(6.0);
+    bar = if sf.modern {
+        bar.fill(p.bg.alpha(0.35)).backdrop_blur(sf.blur * 0.7).border_sides([0.0, 0.0, 1.0, 0.0], p.text.alpha(0.05))
+    } else {
+        bar.fill(p.tab_bar)
+    };
+    let mut tabs = bar;
     for i in 0..s.docs.len() {
         tabs = tabs.child(tab(s, i, t));
     }
@@ -294,6 +331,7 @@ fn status_chip(key: &str, label: &str, t: &tok::Theme, f: fn(&mut App)) -> El {
 }
 
 pub(crate) fn status_bar(s: &App, t: &tok::Theme, line: usize, column: usize, selected: usize) -> El {
+    let sf = s.surface_style();
     let Some(d) = s.docs.get(s.active) else {
         return row().w_full().h(STATUS_H).fill(t.card);
     };
@@ -344,15 +382,13 @@ pub(crate) fn status_bar(s: &App, t: &tok::Theme, line: usize, column: usize, se
     );
 
     let _ = oklcha(0.0, 0.0, 0.0, 0.0);
-    row()
-        .w_full()
-        .h(STATUS_H)
-        .items_center()
-        .justify_between()
-        .padding(8.0)
-        .fill(t.card)
-        .child(left)
-        .child(right)
+    let mut bar = row().w_full().h(STATUS_H).items_center().justify_between().padding(8.0);
+    bar = if sf.modern {
+        bar.fill(p.bg.alpha(0.60)).backdrop_blur(sf.blur).border_sides([1.0, 0.0, 0.0, 0.0], p.text.alpha(0.06))
+    } else {
+        bar.fill(t.card)
+    };
+    bar.child(left).child(right)
 }
 
 // ---------------------------------------------------------------- menus
@@ -382,14 +418,19 @@ pub(crate) fn menu_scrim(s: &App) -> El {
 
 fn menu_panel(s: &App, t: &tok::Theme) -> El {
     let Some(menu) = s.menu else { return el().w(0.0).h(0.0) };
+    let sf = s.surface_style();
+    let p = s.palette_colors();
     let mut panel = col()
         .key("menu-panel")
         .w(252.0)
-        .padding(5.0)
-        .radius(8.0)
-        .fill(t.card)
-        .border(1.0, t.card_border)
+        .padding(if sf.modern { 7.0 } else { 5.0 })
+        .radius(if sf.modern { sf.radius } else { 8.0 })
+        .fill(if sf.modern { p.surface.alpha(0.86) } else { t.card })
+        .border(1.0, if sf.modern { p.text.alpha(0.10) } else { t.card_border })
         .shadow(12.0, 28.0, oklcha(0.0, 0.0, 0.0, 0.45));
+    if sf.modern {
+        panel = panel.backdrop_blur(sf.blur).continuous_corners();
+    }
     for row_item in menu::rows(menu) {
         match row_item {
             Row::Sep => {

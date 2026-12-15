@@ -438,6 +438,10 @@ impl App {
 
     /// Update the inline blame label when the caret line or active file moved (throttled).
     pub(crate) fn refresh_blame(&mut self, t: f64) {
+        if !self.config.git_blame {
+            self.blame = None;
+            return;
+        }
         let Some(d) = self.docs.get(self.active) else {
             self.blame = None;
             return;
@@ -505,6 +509,10 @@ impl App {
     /// Returns true when the set of marks changed so the view repaints.
     pub(crate) fn refresh_git_marks(&mut self, t: f64) -> bool {
         let before = self.git_marks.clone();
+        if !self.config.git_gutter_marks {
+            self.git_marks.clear();
+            return !before.is_empty();
+        }
         let Some(path) = self.docs.get(self.active).and_then(|d| d.path.clone()) else {
             self.git_marks.clear();
             self.git_marks_path = None;

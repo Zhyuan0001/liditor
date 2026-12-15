@@ -6,8 +6,8 @@ Markdown 实时预览、完整能力的 LSP 客户端（诊断/悬停/补全/签
 内置 Git 工作流（暂存/提交/差异/blame）以及常用 Vim 子集。界面完全由 [Rune](https://github.com/anomalyco/rune) 绘制，没有 Electron、
 没有 WebView、没有 Web 打包产物，单二进制、本地优先、零遥测。
 
-**当前状态：0.3.0-alpha** —— Cargo workspace 重构后的首个便携 alpha 版，界面默认简体中文，
-新增 4 套新主题与「折角书页 L」图标，远程仓库更名为
+**当前状态：0.4.0-dev** —— 面向 12/29 v0.4 里程碑：在 0.3.0-alpha 基础上加入圆角现代/方正简洁两套界面风格
+（磨砂玻璃、氛围渐变、柔影）、左上角品牌图标、分类设置中心与 Markdown 四种视图模式；远程仓库为
 [Zhyuan0001/liditor](https://github.com/Zhyuan0001/liditor)，便携包见 Releases。
 
 ## 定位与边界
@@ -42,6 +42,9 @@ docs/               公开文档（Windows 手工验证清单等）
   Ctrl+Alt+↑/↓ 增删上下光标、Ctrl+U 撤销上一个光标、Alt+Click 追加光标、Shift+Alt+拖动列选择）、
   Vim 子集（Normal/Insert/Visual、操作符/文本对象/计数/重复/`:s`、`:e`、`:bn`、`:bp`）。
 - **渲染辅助** — 缩进参考线、配对括号彩虹着色、光标所在括号匹配高亮、跳到匹配括号命令。
+- **界面风格** — `style = "modern"`（圆角现代：圆角卡片、磨砂玻璃面板、氛围渐变背景、柔影、连续曲率）与
+  `style = "classic"`（方正简洁：直角、扁平、高对比、紧凑）；顶栏左上角为折角书页图标 + 菜单（文件/编辑/选择/视图/转到/帮助），
+  右侧为预览/设置胶囊按钮；可在设置或命令面板（“切换界面风格”）即时切换并保存。
 - **折叠** — 缩进、Markdown 标题、`#region`/`#endregion` 与 LSP `foldingRange` 合并；
   折叠/展开/切换/全部折叠/全部展开命令、行内 `…` 省略提示，以及 gutter 处的 ▾/▸ 折叠箭头可直接点击折叠/展开。
 - **查找与搜索** — 文件内查找替换（`Aa` 大小写、`ab` 全词、`.*` 正则、`$1` 捕获替换、全部替换单步撤销）、
@@ -61,9 +64,13 @@ docs/               公开文档（Windows 手工验证清单等）
   差异按钮复用内置差异视图查看暂存区/工作区改动（`Git 差异 — 文件 (暂存区/工作区)`）；“放弃/全部放弃”带确认浮层，
   可恢复已跟踪文件并删除未跟踪文件（同步刷新已打开缓冲与备份）；编辑器 gutter 左缘显示新增/修改/删除的彩色变更条；
   状态栏在当前行显示内联 blame（作者 · 提交摘要）。
-- **设置持久化与键位编辑** — 主题、语言、字体、缩放、换行、Vim、自动保存、修剪空白、缩进参考线、空白显示、制表符宽度
-  在界面中修改即写回 `config.toml`（保留注释与其他键）；键位编辑器列出全部命令与当前快捷键，点击“录制”按下新组合键即写入 `[keys]`，
-  可重置；组合键与其他命令重复时标记“冲突”。
+- **设置中心** — 右侧可搜索设置抽屉，带分类标签（全部 / 外观 / 编辑器 / Markdown / Git 与 LSP / 键位）与卡片分组；
+  主题色卡（带色点）、界面风格双卡（附说明）、语言、字体、缩放、平滑；换行/Vim/自动保存/修剪/参考线/空白/制表符宽度；
+  Markdown 四模式卡片；Git blame、gutter 变更条、LSP 自动启动开关与运行中服务器数量；键位编辑器与快捷键帮助入口。
+  所有改动即时写回 `config.toml`（保留注释与其他键）。键位编辑器支持录制下一组合键写入 `[keys]`、冲突标记与单条重置。
+- **Markdown 四种视图** — 设置或命令面板切换：`预览`（只读渲染）、`源代码`、`预览编辑`（单栏上下：上方源编辑、下方实时渲染）、
+  `左右双栏`（编辑与预览并排，可拖分隔条）；`Ctrl+E` 在源代码与上次预览布局间切换。Rune 原生渲染 GFM 标题/粗斜体/删除线/
+  行内与围栏代码/引用/任务列表/表格/链接、Mermaid 图表与 LaTeX 公式（行内 `$…$` 与块级 `$$…$$`）。
 - **标签** — 预览标签单击复用、可固定（`◆` 标记，关闭其他/已保存时跳过固定标签）、分屏（`Ctrl+\`）、
   指针拖拽重排与“标签左移/右移”命令（`Ctrl+Shift+PageUp/PageDown`）、关闭/重开/关闭其他/关闭已保存/关闭右侧。
 - **界面** — 默认简体中文、英文实时切换；可搜索的设置面板；四主题：极夜 Night（默认）、白昼 Day、幻境 Mirage、暖棕 Gruvbox；
@@ -93,7 +100,12 @@ docs/               公开文档（Windows 手工验证清单等）
 
 ```toml
 theme = "night"          # night | day | mirage | gruvbox（兼容旧名 nocturne/daylight/sepia/ink）
+style = "modern"         # modern（圆角现代/玻璃）| classic（方正简洁）
 lang = "zh"              # zh | en（默认 zh）
+markdown_mode = "source" # source | preview | live（上下预览编辑）| split（左右双栏）
+git_blame = true         # 状态栏内联 blame
+git_gutter_marks = true  # gutter Git 新增/修改/删除变更条
+lsp_enabled = true       # 自动启动语言服务器
 font = "system"          # system | dejavu | liberation | noto | lmmono
 zoom = 1.0
 wrap = false
@@ -128,7 +140,8 @@ lua = "off"
 
 - 折叠后的原行号映射、gutter 折叠箭头与点击、`Alt+Click`/`Shift+Alt+拖动` 列选择、gutter Git 变更条由 `patches/rune/` 的 0001/0002/0003 补丁提供（`scripts/setup-rune.sh` 会自动应用；未打补丁时退化为旧行为）。
 - Git：按文件/全部暂存或取消暂存、提交/amend、差异视图、放弃更改确认与 gutter 变更条；未实现按 hunk/行暂存、提交历史/分支切换；提交/amend/blame 依赖本机 `git` 与已配置的作者身份。
-- 多于两栏的分屏、文件树键盘导航与右键菜单、代码片段、Minimap/Sticky Scroll、跨文件替换 diff 预览在后续阶段。
+- Markdown 的“预览编辑”为单栏上下实时预览（非 Typora 式逐块所见即所得编辑）；嵌入 HTML 暂不渲染。
+- 多于两栏的分屏、文件树键盘导航与右键菜单、代码片段、Minimap/Sticky Scroll、跨文件替换 diff 预览，以及 Git/LSP/Vim 的进一步细化在后续阶段。
 - Linux 无硬件 GPU 时使用软件 Vulkan（lavapipe）；`scripts/setup-env.sh` 帮助准备环境。
 - IME 与 HiDPI 仅在 Linux/X11 上验证；Windows 由 CI 构建，真机检查清单见 `docs/windows-verification.md`。
 

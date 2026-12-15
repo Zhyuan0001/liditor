@@ -267,9 +267,17 @@ impl App {
                 self.note = self.t(if self.vim { "msg.vim_on" } else { "msg.vim_off" }).to_string();
             }
             "toggle split" => self.toggle_split(),
-            "toggle preview" => {
-                self.preview = !self.preview;
-                self.preview_dirty = true;
+            "toggle preview" => self.toggle_md_preview(),
+            "markdown source" => self.set_md_mode(liditor_core::config::MarkdownMode::Source),
+            "markdown preview" => self.set_md_mode(liditor_core::config::MarkdownMode::Preview),
+            "markdown live edit" => self.set_md_mode(liditor_core::config::MarkdownMode::Live),
+            "markdown split" => self.set_md_mode(liditor_core::config::MarkdownMode::Split),
+            "toggle surface style" => {
+                let next = match self.style {
+                    liditor_core::config::StyleChoice::Modern => liditor_core::config::StyleChoice::Classic,
+                    liditor_core::config::StyleChoice::Classic => liditor_core::config::StyleChoice::Modern,
+                };
+                self.set_surface_style(next);
             }
             "toggle sidebar" => self.sidebar_open = !self.sidebar_open,
             "toggle fold" => {

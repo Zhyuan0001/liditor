@@ -185,11 +185,13 @@ pub(crate) struct App {
     // UI overlays and chrome
     pub menu: Option<Menu>,
     pub settings_open: bool,
+    pub settings_cat: SettingsCat,
     pub settings_search: TextEdit,
     pub help_open: bool,
     pub key_map_open: bool,
     pub key_record: Option<usize>,
-    pub preview: bool,
+    pub md_mode: liditor_core::config::MarkdownMode,
+    pub md_last_preview: liditor_core::config::MarkdownMode,
     pub preview_text: String,
     pub preview_blocks: Vec<String>,
     pub preview_doc: usize,
@@ -214,6 +216,7 @@ pub(crate) struct App {
     // Settings/state mirrored from config and session
     pub config: Config,
     pub theme: ThemeChoice,
+    pub style: liditor_core::config::StyleChoice,
     pub lang: Language,
     pub zoom: f32,
     pub mono: usize,
@@ -289,6 +292,50 @@ pub(crate) struct App {
     pub pending_command: Option<String>,
 }
 
+/// Category filter for the settings panel.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum SettingsCat {
+    All,
+    Appearance,
+    Editor,
+    Markdown,
+    Git,
+    Keys,
+}
+
+impl SettingsCat {
+    pub(crate) const ALL: [SettingsCat; 6] = [
+        SettingsCat::All,
+        SettingsCat::Appearance,
+        SettingsCat::Editor,
+        SettingsCat::Markdown,
+        SettingsCat::Git,
+        SettingsCat::Keys,
+    ];
+
+    pub(crate) fn id(self) -> &'static str {
+        match self {
+            SettingsCat::All => "all",
+            SettingsCat::Appearance => "appearance",
+            SettingsCat::Editor => "editor",
+            SettingsCat::Markdown => "markdown",
+            SettingsCat::Git => "git",
+            SettingsCat::Keys => "keys",
+        }
+    }
+
+    pub(crate) fn label_key(self) -> &'static str {
+        match self {
+            SettingsCat::All => "settings.cat_all",
+            SettingsCat::Appearance => "settings.cat_appearance",
+            SettingsCat::Editor => "settings.cat_editor",
+            SettingsCat::Markdown => "settings.cat_markdown",
+            SettingsCat::Git => "settings.cat_git",
+            SettingsCat::Keys => "settings.cat_keys",
+        }
+    }
+}
+
 /// A pending "discard changes" confirmation: `(path, untracked)` pairs.
 #[derive(Clone, Debug)]
 pub(crate) struct GitDiscard {
@@ -332,6 +379,38 @@ impl App {
         self.recent_workspaces.retain(|p| p != &dir);
         self.recent_workspaces.insert(0, dir);
         self.recent_workspaces.truncate(10);
+    }
+
+    pub(crate) fn surface_style(&self) -> theme::Surface {
+        theme::surface(self.style)
+    }
+
+    /// Set the Markdown layout mode, remember it as the last preview layout and persist it.
+    pub(crate) fn set_md_mode(&mut self, mode: liditor_core::config::MarkdownMode) {
+        self.md_mode = mode;
+        self.config.markdown_mode = mode;
+        if mode.previews() {
+            self.md_last_preview = mode;
+        }
+        self.preview_dirty = true;
+        self.persist("markdown_mode", mode.name());
+    }
+
+    /// Ctrl+E / top chip: toggle between Markdown source and the last preview layout.
+    pub(crate) fn toggle_md_preview(&mut self) {
+        if self.md_mode.previews() {
+            self.set_md_mode(liditor_core::config::MarkdownMode::Source);
+        } else {
+            let mode = self.md_last_preview;
+            self.set_md_mode(mode);
+        }
+    }
+
+    /// Switch between the modern rounded/frosted chrome and the classic square chrome.
+    pub(crate) fn set_surface_style(&mut self, style: liditor_core::config::StyleChoice) {
+        self.style = style;
+        self.config.style = style;
+        self.persist("style", style.name());
     }
 
     pub(crate) fn palette_colors(&self) -> theme::Palette {
@@ -435,6 +514,7 @@ pub(crate) fn init() -> App {
         },
         menu: None,
         settings_open: false,
+        settings_cat: SettingsCat::All,
         settings_search: {
             let mut e = TextEdit::new(String::new());
             e.set_single_line(true);
@@ -443,7 +523,8 @@ pub(crate) fn init() -> App {
         help_open: false,
         key_map_open: false,
         key_record: None,
-        preview: false,
+        md_mode: config.markdown_mode,
+        md_last_preview: if config.markdown_mode.previews() { config.markdown_mode } else { liditor_core::config::MarkdownMode::Split },
         preview_text: String::new(),
         preview_blocks: Vec::new(),
         preview_doc: usize::MAX,
@@ -465,6 +546,7 @@ pub(crate) fn init() -> App {
         closed_tabs: Vec::new(),
         note: String::new(),
         theme: config.theme,
+        style: config.style,
         lang: config.lang,
         zoom: config.zoom,
         mono: config.font,
@@ -1048,7 +1130,7 @@ pub(crate) fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     if s.preview_doc != s.active {
         s.sync_preview();
         changed = true;
-    } else if s.preview && t - s.preview_at > 0.18 {
+    } else if s.md_mode.previews() && t - s.preview_at > 0.18 {
         s.preview_at = t;
         let stale = s.docs.get(s.active).map(|d| d.edit.text != s.preview_text).unwrap_or(false);
         if stale || s.preview_dirty {
@@ -1059,7 +1141,7 @@ pub(crate) fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
             changed = true;
         }
     }
-    if s.preview {
+    if s.md_mode.previews() {
         if let Some(d) = s.docs.get(s.active) {
             let sec = section_at(&d.edit.text, d.edit.focus);
             if sec != s.preview_section {

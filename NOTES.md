@@ -87,9 +87,20 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 - **标签重排**：`App::move_tab(from,to)` 同时修正 `active`/`split`/`preview_doc`；命令“标签左移/标签右移”（`Ctrl+Shift+PageUp/PageDown`，`key_matches`/`combo_of` 支持 PageUp/PageDown）；标签 `.on_drag` 指针拖拽重排（88pt 步进累积 `d.dx`，取消时还原原位置）。
 - **注意**：SCM 行按钮较多，行中心可能落在“差异”按钮上（真实点击名称区域可打开文件）；冒烟用例改用命令面板打开文件验证变更条。冒烟新增 4 条（放弃确认、放弃取消、标签左移、Git 变更条）。
 
+### 后续批次（第六批：界面风格、设置中心、Markdown 四种视图，0.4.0-dev）
+
+- **配置**：`Config` 新增 `style`（`StyleChoice::{Modern,Classic}`，默认 Modern）、`markdown_mode`（`MarkdownMode::{Source,Split,Preview,Live}`，默认 Source）、`git_blame`、`git_gutter_marks`、`lsp_enabled`；`refresh_blame`/`refresh_git_marks`/`ensure_lsp` 按开关键控。
+- **主题/风格 token**：`liditor_ui::theme` 新增 `Surface { modern, radius, radius_sm, radius_xs, glass, blur, shadow }`、`surface(style)`、`style_label`、`md_mode_label`；现代模式使用 Rune `backdrop_blur`、`continuous_corners`、`shadow`、`radial_gradient`、`border_sides`。
+- **顶栏与框架**：`BRAND_W=96`，左上角嵌入 32×32 RGBA 像素图标（`icon_rgba.rs`/`brand.rs` 线程本地缓存 `Pixels`）+ 蓝色 Liditor 字标；现代模式顶栏/标签栏/侧栏/状态栏/菜单/预览面板均为半透明磨砂填充 + 环境极光径向渐变层（`ambient-a`/`ambient-b`，经典模式不渲染）。
+- **设置中心**：面板宽 344，分类 `SettingsCat::{All,Appearance,Editor,Markdown,Git,Keys}` 胶囊（搜索时全局搜索）；外观卡分块过滤（语言优先、主题单行 4 色卡、双风格说明卡、字体/缩放/平滑）；编辑器、Markdown 四模式、Git/LSP 开关、键位入口。踩坑：搜索输入框在 col 中不能用 `.grow(1.0)`（会吃掉垂直空间），改 `.w_full()`；600×420 下滚动视口仅约 230px，卡片去掉副标题并压缩内边距后 `set-lang-en`/`set-theme-*`/`set-style-classic` 均在首屏可点。
+- **Markdown 四模式**：`views/mod.rs` 按 `s.md_mode` 渲染 Preview（整栏预览）、Live（上编辑器下预览）、Split（左右+可拖分隔条）、Source（原有/分屏文档）；`toggle_md_preview` 记住上次预览布局；`sync_preview`/轮询滚动同步用 `md_mode.previews()`。
+- **验证**：单元测试 86 条全过（core 新增 style/markdown_mode 往返测试）；冒烟 78 条（新增 4 条：富文本预览含 Mermaid/LaTeX/任务/表格、Live 编辑同屏、Markdown 源设置卡切换并持久化、圆角/方正风格卡切换并持久化）。富文本预览在测试中确认 `diagram`/`math`/`preview-scroll` 节点与中文内容、任务勾选、表格单元格均渲染。
+- **已知限制**：`预览编辑` 为上下实时预览而非 Typora 式块级 WYSIWYG；Markdown 预览较大文档在软件 Vulkan 下较慢；经典模式仅样式差异（非独立布局）；Git/LSP/Vim 深化仍待下一批。
+
 ### 下一步
 
-1. 余下 Git 打磨：按 hunk/行暂存、提交历史/分支切换。
+1. Git/LSP/Vim 参照成熟编辑器细化（hunk 暂存、提交历史、诊断/代码动作体验、Vim visual/marks 等）。
+2. 余下 Git 打磨：按 hunk/行暂存、提交历史/分支切换。
 2. 多于两栏分屏、文件树键盘导航与右键菜单、SCM 行操作按钮布局优化。
 3. 大文件性能：发布版/真实窗口测量与 Rune 文本布局可视区虚拟化；12/29 v0.4 里程碑文档与测试补齐。
 5. Git 集成（变更列表、diff、gutter、inline blame、暂存/提交）。

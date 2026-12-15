@@ -18,10 +18,12 @@
 //! - `views` — the root layout, shell, sidebar, overlays and editor surfaces
 
 mod app;
+mod brand;
 mod commands;
 mod editor_ops;
 mod files;
 mod git;
+mod icon_rgba;
 mod keys;
 mod lsp_ops;
 mod menu;

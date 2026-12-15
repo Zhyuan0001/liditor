@@ -36,6 +36,9 @@ impl App {
     /// `LIDITOR_LSP`/`EDITOR_LSP` override, the `[lsp]` config entry (`off` disables), then the
     /// built-in candidates. A language with no installed server is remembered as tried.
     pub(crate) fn ensure_lsp(&mut self) {
+        if !self.config.lsp_enabled {
+            return;
+        }
         let Some(doc) = self.docs.get(self.active) else { return };
         let Some(path) = doc.path.clone() else { return };
         let Some(lang_name) = lang::lang_of_path(&path) else { return };

@@ -38,6 +38,7 @@ impl SidebarTab {
 fn tab_button(s: &App, tab: SidebarTab, t: &tok::Theme) -> El {
     let active = s.sidebar_tab == tab;
     let p = s.palette_colors();
+    let sf = s.surface_style();
     let label = s.t(tab.label_key());
     el()
         .key(format!("side-tab-{}", tab.id()))
@@ -45,9 +46,15 @@ fn tab_button(s: &App, tab: SidebarTab, t: &tok::Theme) -> El {
         .label(label)
         .h(24.0)
         .grow(1.0)
-        .radius(5.0)
+        .radius(if sf.modern { sf.radius_xs } else { 5.0 })
         .center()
-        .fill(if active { p.accent } else { t.bg })
+        .fill(if active {
+            p.accent
+        } else if sf.modern {
+            p.text.alpha(0.05)
+        } else {
+            t.bg
+        })
         .child(text(label).font(type_::SECTION).color(if active { p.bg } else { t.text_secondary }))
         .on_press(move |s: &mut App| {
             if s.sidebar_tab == tab && s.sidebar_open {
@@ -89,13 +96,18 @@ pub(crate) fn sidebar(s: &App, t: &tok::Theme) -> El {
         SidebarTab::SourceControl => source_control(s, t),
     };
 
-    col()
-        .key("sidebar")
-        .w(crate::views::SIDEBAR_W)
-        .h_full()
-        .fill(t.card)
-        .child(tabs)
-        .child(content)
+    let sf = s.surface_style();
+    let p = s.palette_colors();
+    let mut panel = col().key("sidebar").w(crate::views::SIDEBAR_W).h_full();
+    panel = if sf.modern {
+        panel
+            .fill(p.surface.alpha(0.62))
+            .backdrop_blur(sf.blur)
+            .border_sides([0.0, 0.0, 0.0, 1.0], p.text.alpha(0.07))
+    } else {
+        panel.fill(t.card)
+    };
+    panel.child(tabs).child(content)
 }
 
 fn explorer(s: &App, t: &tok::Theme) -> El {

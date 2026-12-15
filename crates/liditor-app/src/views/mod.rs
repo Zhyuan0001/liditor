@@ -5,7 +5,7 @@ pub(crate) mod overlays;
 pub(crate) mod shell;
 pub(crate) mod sidebar;
 
-use rune::{Cx, El, col, row};
+use rune::{Cx, El, col, el, row};
 
 use crate::app::App;
 
@@ -14,7 +14,7 @@ pub(crate) const TOP_H: f32 = 40.0;
 pub(crate) const TAB_H: f32 = 34.0;
 pub(crate) const STATUS_H: f32 = 24.0;
 pub(crate) const SIDEBAR_W: f32 = 226.0;
-pub(crate) const SETTINGS_W: f32 = 252.0;
+pub(crate) const SETTINGS_W: f32 = 344.0;
 pub(crate) const PROBLEMS_H: f32 = 200.0;
 
 /// The Rune view callback: chrome, the active body view, status bar and floating layers.
@@ -77,25 +77,47 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
         let chrome = TOP_H + TAB_H + STATUS_H + find_h + problems_h + crumbs_h;
         let pane_h = (view_h - chrome - 6.0).max(180.0);
 
-        let main = if s.preview {
-            let frac = s.preview_frac.clamp(0.2, 0.75);
-            row()
+        use liditor_core::config::MarkdownMode;
+        let sf = s.surface_style();
+        let p = s.palette_colors();
+        let main = match s.md_mode {
+            MarkdownMode::Preview => row()
                 .w_full()
                 .grow(1.0)
-                .child(col().grow(1.0 - frac).shrink().h_full().child(editor::editor_doc(s, s.active, &k, &t, pane_h, None)))
-                .child(editor::preview_divider(&t, view_w))
-                .child(editor::preview_pane(s, &k, &t, pane_h, frac))
-        } else if let Some(second) = s.split.filter(|i| *i < s.docs.len() && *i != s.active) {
-            row()
-                .w_full()
-                .grow(1.0)
-                .gap(1.0)
-                .child(col().grow(1.0).shrink().h_full().child(editor::editor_doc(s, s.active, &k, &t, pane_h, None)))
-                .child(col().grow(1.0).shrink().h_full().child(editor::editor_doc(s, second, &k, &t, pane_h, None)))
-        } else if s.welcome_blank() {
-            row().w_full().grow(1.0).child(editor::welcome(s, &t, pane_h))
-        } else {
-            row().w_full().grow(1.0).child(editor::editor_doc(s, s.active, &k, &t, pane_h, None))
+                .child(editor::preview_pane(s, &k, &t, pane_h, 1.0)),
+            MarkdownMode::Live => {
+                let top_h = ((pane_h - 2.0) * 0.5).max(120.0);
+                let bot_h = (pane_h - top_h - 2.0).max(120.0);
+                col()
+                    .w_full()
+                    .grow(1.0)
+                    .gap(1.0)
+                    .child(col().w_full().h(top_h).shrink().child(editor::editor_doc(s, s.active, &k, &t, top_h, None)))
+                    .child(editor::preview_pane(s, &k, &t, bot_h, 1.0))
+            }
+            MarkdownMode::Split => {
+                let frac = s.preview_frac.clamp(0.2, 0.75);
+                row()
+                    .w_full()
+                    .grow(1.0)
+                    .child(col().grow(1.0 - frac).shrink().h_full().child(editor::editor_doc(s, s.active, &k, &t, pane_h, None)))
+                    .child(editor::preview_divider(&t, view_w))
+                    .child(editor::preview_pane(s, &k, &t, pane_h, frac))
+            }
+            MarkdownMode::Source => {
+                if let Some(second) = s.split.filter(|i| *i < s.docs.len() && *i != s.active) {
+                    row()
+                        .w_full()
+                        .grow(1.0)
+                        .gap(1.0)
+                        .child(col().grow(1.0).shrink().h_full().child(editor::editor_doc(s, s.active, &k, &t, pane_h, None)))
+                        .child(col().grow(1.0).shrink().h_full().child(editor::editor_doc(s, second, &k, &t, pane_h, None)))
+                } else if s.welcome_blank() {
+                    row().w_full().grow(1.0).child(editor::welcome(s, &t, pane_h))
+                } else {
+                    row().w_full().grow(1.0).child(editor::editor_doc(s, s.active, &k, &t, pane_h, None))
+                }
+            }
         };
 
         let editor_col = col()
@@ -103,7 +125,7 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
             .shrink()
             .min_w(0.0)
             .h_full()
-            .fill(t.bg)
+            .fill(if sf.modern { p.bg.alpha(0.68) } else { t.bg })
             .child(if s.docs.get(s.active).is_some_and(|d| d.path.is_some()) { editor::breadcrumbs(s, &t) } else { col().w_full().h(0.0) })
             .child(overlays::find_bar(s, &t))
             .child(main)
@@ -121,10 +143,35 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
         body_row
     };
 
-    col()
-        .w_full()
-        .h_full()
-        .fill(t.bg)
+    let sf = s.surface_style();
+    let p = s.palette_colors();
+    let mut root = col().w_full().h_full().fill(t.bg);
+    if sf.modern {
+        // Ambient aurora layers under the frosted panels: blurred panels pick these colours up.
+        root = root
+            .child(
+                el()
+                    .key("ambient-a")
+                    .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    .fill(p.bg)
+                    .radial_gradient(
+                        [0.08, -0.08],
+                        [680.0, 520.0],
+                        [(0.0, p.accent.alpha(if p.dark { 0.24 } else { 0.18 })), (0.5, p.accent.alpha(0.05)), (1.0, p.accent.alpha(0.0))],
+                    ),
+            )
+            .child(
+                el()
+                    .key("ambient-b")
+                    .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    .radial_gradient(
+                        [0.96, 1.04],
+                        [620.0, 500.0],
+                        [(0.0, p.control.alpha(if p.dark { 0.15 } else { 0.10 })), (0.55, p.type_.alpha(0.04)), (1.0, p.type_.alpha(0.0))],
+                    ),
+            );
+    }
+    root
         .child(top)
         .child(tabs)
         .child(body)
@@ -134,13 +181,19 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
 }
 
 /// A reusable centered modal card used by the overlay views.
-pub(crate) fn modal_card(width: f32, t: &rune::tok::Theme) -> El {
-    col()
+pub(crate) fn modal_card(width: f32, t: &rune::tok::Theme, s: &App) -> El {
+    let sf = s.surface_style();
+    let p = s.palette_colors();
+    let mut card = col()
         .w(width)
         .gap(8.0)
         .padding(14.0)
-        .radius(10.0)
-        .fill(t.card)
-        .border(1.0, t.card_border)
-        .shadow(16.0, 36.0, rune::oklcha(0.0, 0.0, 0.0, 0.45))
+        .radius(if sf.modern { sf.radius } else { 10.0 })
+        .fill(if sf.modern { p.surface.alpha(0.88) } else { t.card })
+        .border(1.0, if sf.modern { p.text.alpha(0.10) } else { t.card_border })
+        .shadow(16.0, 36.0, rune::oklcha(0.0, 0.0, 0.0, 0.45));
+    if sf.modern {
+        card = card.backdrop_blur(sf.blur).continuous_corners();
+    }
+    card
 }
