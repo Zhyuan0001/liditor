@@ -106,9 +106,16 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 - 视图门控：顶栏、标签栏、侧栏、状态栏、菜单、模态卡、设置面板、预览面板与根极光背景在 `glass_on()` 为假时改用不透明填充、跳过 `backdrop_blur` 与 ambient 层；圆角/阴影/卡片仍保留；编辑列与预览在无玻璃时用不透明背景保证可读性。
 - 测试：新增冒烟 `glass effects toggle filters settings and persists off`（搜索“磨砂”→ 点击 `set-glass` → 配置写入 `glass_effects = "false"`，标签显示“关”）；本地在 lavapipe 环境变量下自动降级生效，`surface style chips` 用例从 41.3s 降到 21.9s。单测 86 条、冒烟 79 条（71 条 fast + 8 条 pyright 标记）。
 
+### 第八批：Vim 常用命令补齐、SCM 行交互修复与虚拟机磁盘清理
+
+- **Vim 细化**：`vim_ops.rs` 增加 `^`（首个非空字符）、`e`（词尾，新增 `vim_word_end`）、带计数的 `G`/`gg`、`J`（合并下一行，智能补空格）、`~`（切换大小写并前进）、`X`/`D`/`C`/`s`/`S`（删除/修改到行尾/整行）、`r<char>`（待定字符替换，支持计数）、`f`/`t`/`F`/`T`（行内字符查找，待定键与 `ri_ops` 共用 `vim_pending` 但只拦截 r/f/t/F/T 以免破坏 `gg` 与操作符文本对象）、`*`/`#`（按当前词搜索）、`>>`/`<<`（按 `tab_width` 缩进/反缩进）。
+- **SCM 行交互修复**：`git_row` 不再让整行 `on_press` 与按钮重叠；徽标+文件名包成独立 `git-open-{i}` 按钮，`git-file-{i}` 改为 group 容器；点击“差异/暂存/放弃”不会再顺带打开文件，自动化按元素中心点击与真实点击一致。
+- **测试**：新增冒烟 `vim join toggle indent delete and replace commands`（`~J>>GDk0fArZ` 验证切换大小写、合并行、缩进、删除到行尾、查找字符并替换）；既有 4 条 Vim 用例与 SCM 差异/放弃用例回归通过。单测 86 条（config 测试追加）、冒烟 80 条（72 fast + 8 pyright 标记）。
+- **开发机磁盘**：`/` 63G 用满 100%（可用 424M）。定位：`~/.config/com.qodercn.app.stable/remote-control.sqlite` 12G（Qoder 自身数据，未动）；`rune-target` 16G（debug 13G + release 3G）。已清理 `rune-target/release`（3G）、`rune-target/debug/incremental`（6.1G）与 /tmp 临时目录/截图，释放约 9.1G（可用约 9.5G，85%）；后续构建用 `CARGO_INCREMENTAL=0` 防止 incremental 再膨胀；发布构建只在 CI 做。
+
 ### 下一步
 
-1. Git/LSP/Vim 参照成熟编辑器细化（hunk 暂存、提交历史、诊断/代码动作体验、Vim visual/marks 等）。
+1. Git/LSP 细化（hunk 暂存、提交历史/分支切换、LSP 体验细节）。
 2. 余下 Git 打磨：按 hunk/行暂存、提交历史/分支切换。
 2. 多于两栏分屏、文件树键盘导航与右键菜单、SCM 行操作按钮布局优化。
 3. 大文件性能：发布版/真实窗口测量与 Rune 文本布局可视区虚拟化；12/29 v0.4 里程碑文档与测试补齐。

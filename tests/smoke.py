@@ -343,6 +343,19 @@ CASES = [
         "value_lacks": ["let rune"],
     },
     {
+        "name": "vim join toggle indent delete and replace commands",
+        "events": [
+            *open_by_palette("vim", 0.2),
+            typed("~J>>", 0.95),
+            typed("GDk0fArZ", 1.45),
+        ],
+        "at": 2.1,
+        "cfg": "vim = true\n",
+        "extra": {"vim.rs": "alpha\nbeta\ngamma\n"},
+        "value_has": ["    Zlpha beta\n"],
+        "value_lacks": ["gamma", "alpha\nbeta"],
+    },
+    {
         "name": "vim :%s replaces every occurrence in the file",
         "events": [*open_by_palette("notes"), typed(":%s/rune/RUNE/g", 0.9), key("Enter", 1.7)],
         "at": 2.1,
