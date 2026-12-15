@@ -64,6 +64,7 @@ docs/               公开文档（Windows 手工验证清单等）
   补全（详情/文档/resolve/snippet）、签名帮助、转到定义/声明/类型定义/实现、查找引用、内联 Peek 定义、
   文件符号 Outline、工作区符号、重命名符号、格式化文档/选区、代码操作、导航后退/前进（Alt+←/→）。
   按语言按需启动服务器，`[lsp]` 配置命令行或 `off`。
+- **无 LSP 回退** — 没有语言服务器时：`F12` 跳转定义使用轻量 token 匹配（跨文件识别 `fn/def/class/struct/let/#define` 与 C 风格声明/调用），`Shift+F12` 查找用法列出工作区中整个词的引用列表；`Shift+Alt+F` 格式化回退到外部工具（Rust→rustfmt，Python→ruff/black，Go→gofmt，JS/TS/JSON→prettier，C/C++→clang-format，缺失时提示工具名）。
 - **文件安全** — 编码（UTF-8/UTF-16 LE/BE/GBK/Shift-JIS/Latin-1；状态栏可“以编码重新打开/保存”）、
   LF/CRLF、BOM 切换、外部修改检测（干净缓冲自动重载，脏缓冲冲突提示：重载/覆盖）、
   非 UTF-8 无指定编码时只读保护、保存时可选清除行尾空白、自动保存（off / afterDelay / onFocusChange）。

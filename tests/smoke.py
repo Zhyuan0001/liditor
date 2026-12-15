@@ -770,6 +770,43 @@ CASES = [
         "value_has": ["Author: Smoke", "init"],
     },
     {
+        "name": "lightweight definition jumps across files without LSP",
+        "events": [
+            *open_by_palette("main", 0.2),
+            key("g", 1.0, cmd=True), typed("2:5", 1.2), key("Enter", 1.5),
+            key("F12", 1.9),
+        ],
+        "at": 2.7,
+        "extra": {
+            "main.rs": "fn main() {\n    helper();\n}\n",
+            "lib.rs": "pub fn helper() -> i32 { 1 }\n",
+        },
+        "has": ['"name": "lib.rs"', "lib.rs"],
+        "value_has": ["fn helper() -> i32"],
+    },
+    {
+        "name": "lightweight references lists usages without LSP",
+        "events": [
+            *open_by_palette("main", 0.2),
+            key("g", 1.0, cmd=True), typed("2:5", 1.2), key("Enter", 1.5),
+            key("F12", 1.9, shift=True),
+        ],
+        "at": 2.8,
+        "extra": {
+            "main.rs": "fn main() {\n    helper();\n}\n",
+            "lib.rs": "pub fn helper() -> i32 { 1 }\n",
+        },
+        "has": ['"key": "locations-panel"', '"key": "loc-0"', "lib.rs", "main.rs"],
+    },
+    {
+        "name": "external rustfmt formats when no language server is running",
+        "events": [*open_by_palette("be", 0.2), key("f", 1.0, shift=True, alt=True)],
+        "at": 2.2,
+        "value_has": ["fn main() {\n    let rune = 1;"],
+        "value_lacks": ["fn main() { let rune = 1; }"],
+        "has": ["已用外部格式化器整理"],
+    },
+    {
         "name": "C++ headers reuse the running C++ language server",
         "events": [
             *open_by_palette("main", 0.2),
