@@ -189,14 +189,17 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 - 启动/重载：`pending_font` 初始为 `Some(config.font)`，首次 poll 应用自定义字体栈；`reload_config_from_disk` 同步更新两个输入框。修复了此前启动时仅设置 `mono` 预设但未应用字体族的问题。
 - 测试：单测 **96 条**（app 9 含 `mono_stack_composes_primary_fallback_and_preset`、core 48、lsp 15、editor 14、ui 10）；冒烟 **94 条**（新增 `font settings show custom primary fallback and local fonts` 通过）。
 
+### 批次 C：overlays 拆分 + 架构复盘（纯重构）
+
+- `views/overlays.rs`（2247 行）拆为 `views/overlays/{mod,find,palette,search,modals,settings}.rs`，`mod.rs` 以 `pub(crate) use` 重导出，外部 `overlays::*` 调用点不变。各文件：`find.rs` 202（查找替换条）、`palette.rs` 213（命令面板/快速打开）、`search.rs` 273（项目搜索）、`modals.rs` 863（居中提示/列表/问题/帮助/键位/Git 确认）、`settings.rs` 732（设置抽屉）。
+- 新增公开文档 `docs/ARCHITECTURE.md`：crate 分层与职责、单线程事件循环与后台任务（Git worker、LSP pump、搜索线程）、视图模块地图、跨平台复盘（Linux 绿 ≠ Windows 绿的根因与修复策略、`--diag` 黑匣子）、测试门与扩展指引、已知债务。`.gitignore` 增补 `!/docs/ARCHITECTURE.md`。
+- 验证：`cargo check -p liditor-app` 无新增警告；`cargo test --workspace` 全部通过（单测 96 条）；冒烟 `default Chinese interface switches to English in settings` PASS（19.7s）。纯重构无行为变化。
+
 ### 下一步
 
-1. 批次 C：拆分 overlays.rs、补 ARCHITECTURE.md 复盘、Windows 真机 `--diag` 30 秒验证（等 CI windows job 与便携包实跑）。
-2. 个性化第二批：更多内置主题（Nord/Tokyo Night/Catppuccin 等）与自定义主题 TOML、字号/自定义字体族、图标风格选项。
-2. 设置内 LSP 服务器列表/可用性状态、真实 taplo/vscode-json 与 clangd 端到端测试（本机未装）。
-3. Git：hunk/行暂存、本地分支列表与切换；体验细节（菜单状态、反馈提示、空状态）。
-2. 余下 Git 打磨：按 hunk/行暂存、提交历史/分支切换。
-2. 多于两栏分屏、文件树键盘导航与右键菜单、SCM 行操作按钮布局优化。
-3. 大文件性能：发布版/真实窗口测量与 Rune 文本布局可视区虚拟化；12/29 v0.4 里程碑文档与测试补齐。
-5. Git 集成（变更列表、diff、gutter、inline blame、暂存/提交）。
-6. 文档：README/NOTES 随实现同步更新。
+1. 第十八批外观 P0：编辑区右上角 Markdown 四视图图标组；主题缩略预览卡 + 扩展至 8–10 套浅深主题；快速打开/命令面板命中数与右对齐路径；数字步进器。
+2. 自定义主题文件（TOML）+ 新建/导入 VS Code 主题；设置“模块”总览页；状态栏字数；首次启动设置页。
+3. Git：按 hunk 暂存、本地分支列表/切换、提交历史图线/分页/搜索。
+4. 性能：基准脚本（启动首帧/RSS/大文件）、启动异步扫描、大文件视口评估；Windows 真机 `--diag` 30 秒验证。
+5. CLI `file:line:col` / `-` / `--wait`、项目 `.liditor/config.toml`、便携 `data/` 目录。
+6. P2 预览（CSV 表格/图片 SVG）、Vim 余项；v0.4.0 发布与文档收口。

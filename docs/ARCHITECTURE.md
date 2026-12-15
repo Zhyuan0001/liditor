@@ -1,0 +1,124 @@
+# Liditor 架构与平台复盘
+
+> 面向后续维护者：模块边界、运行时模型、跨平台踩坑记录与扩展指引。与 `README.md` 的功能说明互补，
+> 重点回答“代码为什么这样分层”和“改一个功能应该落在哪里”。
+
+## 1. Crate 分层
+
+```text
+liditor-core ── 纯逻辑，无 Rune / 无窗口系统依赖
+liditor-lsp  ── LSP 协议与进程客户端，无 Rune 依赖（依赖 liditor-core）
+liditor-ui   ── 主题 token、i18n 文案、命令表、可复用控件（依赖 core + Rune）
+liditor-editor ── CodeEditor/TextEdit 之上的编辑操作、折叠显示与 Span 装饰
+liditor-app  ── 二进制 `liditor`：状态、服务编排、视图、按键分发（依赖以上全部）
+```
+
+依赖方向严格单向：`core`/`lsp` 的单元测试不启动图形环境，`cargo test --workspace` 在 Linux 与
+Windows 上都只需秒级；所有与渲染相关的验证走无头冒烟（`tests/smoke.py`）。
+
+### 各 crate 职责
+
+| Crate | 关键模块 | 说明 |
+| --- | --- | --- |
+| `liditor-core` | `text` `encoding` `search` `fold` `glob` `config` `session` `comment` `process` | 文本/UTF-16/编码、查找与折叠算法、配置读写（保留注释的 TOML 编辑）、会话与备份、跨平台 `hidden_command` |
+| `liditor-lsp` | `lang` `protocol` `client` | 14 语言默认服务器表与 `resolve()` 可执行文件探测、URI 归一化、JSON-RPC 帧与异步客户端（`pump` 由 UI poll 驱动） |
+| `liditor-editor` | `ops` `folding` `decorations` | 行操作、缩进/注释、多光标辅助、折叠模型、装饰 span 计算 |
+| `liditor-ui` | `theme` `i18n` `commands` `widgets` | `StyleChoice`/`Surface` 设计 token、`density_scale` 密度、主题/强调色配色、中英文案表、命令定义、chip/toggle 等控件 |
+| `liditor-app` | `app` `commands` `editor_ops` `files` `search_ops` `lsp_ops` `git` `git_worker` `session_ops` `vim_ops` `keys` `menu` `fallback` `diag` `views/*` | 应用状态机、事件循环、后台任务、全部界面 |
+
+## 2. 应用运行时
+
+`liditor-app` 是单线程事件循环（Rune 驱动）：
+
+1. **启动**（`app.rs::init`）：解析 CLI 参数、加载 `config.toml`/会话/最近列表、扫描工作区（有上限）、
+   恢复 Hot Exit 备份，构造 `App` 状态；`main.rs` 创建带自绘 `Titlebar` 的 Rune 窗口。
+2. **每帧轮询**（`App::poll`，由 Rune 每帧调用）：处理文件监听事件 → 磁盘变更检查 → 提交界面帧 →
+   Markdown 预览同步 → LSP `pump` → Git 事件回收 → 其余维护；`diag` 会对超过 16ms 的阶段记录耗时。
+3. **视图**（`views::view`）：纯函数式地从 `&App` 生成 `El` 树；`cx.zoom(zoom * density)` 统一处理缩放，
+   布局使用逻辑坐标（600pt 作为密度 1.0 基准）。
+
+### 后台任务模型
+
+- **Git**：全部 `git` 命令经 `git_worker` 单线程 worker 执行（请求/事件两个 `mpsc` 通道）。UI 线程只
+  `queue_git(...)` 与在 poll 中 `poll_git_events()`，并使用 inflight 标志去重；非仓库 10s 退避。
+- **LSP**：每个服务器一个客户端进程，读写线程 + 通道；UI poll 中非阻塞 `pump` 消化通知与响应。
+- **项目搜索**：后台线程扫描、可取消，结果通过通道回传。
+- **外部格式化回退**：按需启动短命子进程（`fallback.rs`），带工具探测与失败提示。
+
+### 视图模块地图（`crates/liditor-app/src/views/`）
+
+| 文件 | 内容 |
+| --- | --- |
+| `mod.rs` | 根布局：顶栏/标签/主体/状态栏/浮层；`modal_card`；逻辑视口与密度缩放 |
+| `shell.rs` | 顶栏品牌与菜单、菜单浮层与遮罩、标签栏、状态栏 |
+| `sidebar.rs` | 资源管理器/大纲/Git 三页签、文件树过滤、SCM 行与提交历史 |
+| `editor.rs` | 编辑区容器、面包屑、Markdown 预览面板与分割条、欢迎页、LSP 浮层、大文档装饰降载守卫 |
+| `overlays/mod.rs` | 浮层模块声明与 `pub(crate)` 重导出（调用方仍写 `overlays::xxx`） |
+| `overlays/find.rs` | 编辑器内查找/替换条 |
+| `overlays/palette.rs` | 命令面板 / 快速打开 / 行跳转 / 符号搜索 / 帮助模式 |
+| `overlays/search.rs` | 项目搜索与跨文件替换面板 |
+| `overlays/modals.rs` | 居中模态与列表：转到行、Ex 命令、另存为、文件系统提示、编码选择、LSP 位置/Peek/代码操作、diff、历史、问题面板、帮助、Git 放弃/提交确认、键位编辑器 |
+| `overlays/settings.rs` | 设置抽屉：分类胶囊、分块搜索过滤、外观/编辑器/Markdown/Git 与 LSP/键位各卡片 |
+
+浮层拆分的依据是“功能内聚 + 调用关系”：`modals.rs` 内的 `centered_panel` 只服务同一文件的提示框，
+`palette.rs` 的 `palette_row`/`no_match_row` 只服务命令面板；跨模块仅通过 `mod.rs` 暴露的入口函数交互。
+
+## 3. 主题、风格与可调体感
+
+- `StyleChoice::{Modern,Classic}` 决定 `theme::surface(style)` 的圆角/模糊/阴影 token；视图读取
+  `s.surface_style()` / `s.glass_on()` / `s.palette_colors()` 而不直接判断主题枚举。
+- 磨砂默认按平台开启（Windows 默认关闭）；`LIDITOR_GLASS=on/off` 可强制覆盖；12 帧滑窗中
+  ≥5 帧超过 60ms 会自动降级并记录诊断日志，强制开启时不降级。
+- 可调体感均写入 `config.toml`：`theme` `accent` `file_icons` `font_smoothing` `ui_density`
+  `style` `glass_effects` `font` `font_primary` `font_fallback` `zoom` 等。
+- 字体：`mono_stack(preset, primary, fallback)` 组合主字体/回退字体的逗号列表；本机字体通过
+  `fc-list`（Unix）或注册表（Windows）发现；`pending_font` 保证启动首帧后应用自定义字体栈。
+
+## 4. 跨平台复盘（Linux 绿 ≠ Windows 绿）
+
+Linux CI 一直通过后，Windows 作业首次运行仍暴露了四类问题；记录在此避免重复踩坑：
+
+| 现象 | 根因 | 修复策略 |
+| --- | --- | --- |
+| 每帧弹出控制台窗口 | Windows 子系统下 `Command::new` 会创建控制台 | `liditor-core::process::hidden_command` 统一加 `CREATE_NO_WINDOW`（保持 `forbid(unsafe_code)`） |
+| Git 状态卡住 UI | 同步 `Command::output()` 在慢盘/大仓库阻塞事件循环 | `git_worker` 后台线程 + inflight 去重 + 非仓库退避 |
+| 真实仓库单测失败 | Git for Windows 默认 `core.autocrlf=true` 改写行尾 | 测试夹具显式 `core.autocrlf=false`；路径比较用归一化后的 POSIX 相对路径 |
+| URI 往返测试失败 | 回退分支把路径中的字面 `%20` 当成转义解码 | 抽出 `encode_uri_path`，回退只编码不解码；`normalize_uri_key` 统一盘符/`%3A`/`\\?\` |
+| 配置/状态写到启动目录 | Windows 不设 `HOME` | 路径解析回退 `USERPROFILE`；便携策略后续以可执行文件旁 `data/` 为准 |
+| 平台相关单测结论不同 | 默认值本身按平台区分（磨砂、字体栈） | 测试断言与平台策略一致（`!cfg!(windows)`），或仅断言不变量 |
+
+经验：
+
+1. **把可测逻辑推进无 Rune crate**：路径、URI、CRLF、配置解析在 `core`/`lsp` 中单测，问题能在秒级暴露。
+2. **CI 矩阵要真的运行目标平台**：Windows job 至少 `cargo test --workspace`；界面冒烟在 Linux 无头跑。
+3. **黑匣子诊断**：`--diag` / `LIDITOR_DIAG=1` / `LIDITOR_DIAG_FILE` 记录启动环境、慢 poll 阶段、
+   慢帧与降级事件；真机问题先看日志而非猜测。
+
+## 5. 测试与质量门
+
+| 层 | 位置 | 说明 |
+| --- | --- | --- |
+| 单元 | 各 crate `#[cfg(test)]` | `liditor-core`/`lsp` 纯逻辑；`theme`/`config`/`git` 解析与临时仓库用例 |
+| 无头冒烟 | `tests/smoke.py` | 真实二进制 + lavapipe 软件 Vulkan；每个用例清空独立工作区；`--fast` 跳过 pyright 用例 |
+| 替身 LSP | `tests/fake_lsp.py` | 记录 `didOpen` 的语言与 URI，验证 LSP 生命周期与路由 |
+| 核心基准 | `crates/liditor-core/examples/bench.rs` | 10 万行文本/折叠/查找与 1 万文件遍历/搜索的墙钟耗时 |
+
+修改界面文案时 `liditor-ui` 的 i18n 测试会校验 key 唯一与非空；新增设置需同时覆盖解析往返与冒烟点击。
+
+## 6. 扩展指引
+
+- **新增命令**：`liditor-ui/src/commands.rs` 加定义与快捷键 → `liditor-app/src/commands.rs` 分发 →
+  `liditor-ui/src/i18n.rs` 中英文案 → 视需要加菜单项/键位默认值。
+- **新增设置项**：`liditor-core/src/config.rs` 字段 + 解析/写回 + 单测 → `App` 应用逻辑与写回 →
+  `overlays/settings.rs` 卡片与搜索关键词 → 冒烟。
+- **新增浮层**：若为独立面板，在 `overlays/` 下新建模块并在 `mod.rs` 重导出；`views/mod.rs` 的优先级链
+  增加分支；共享的居中卡片用 `modal_card` / `centered_panel`。
+- **新增语言 LSP**：`liditor-lsp/src/lang.rs` 的 `LANGS`/默认服务器表 + 探测路径 → `lsp_ops.rs` 共享服务器逻辑
+  （如 C/C++ 头文件复用）→ 单测与 fake LSP 冒烟。
+
+## 7. 已知债务
+
+- `app.rs`（约 1500 行）仍是最大状态文件，后续可按“编辑会话 / 设置 / Git 展示”继续拆分。
+- `overlays/modals.rs` 约 860 行，若继续增长可再拆为 prompts 与 lists。
+- 10 万行文件的编辑打开性能受 Rune 文本布局成本限制，当前仅做了装饰降载（>300KB）与核心层 O(n) 优化，
+  视口级虚拟化待评估。

@@ -1,0 +1,732 @@
+//! Settings drawer: appearance, editor, Markdown, Git/LSP and keybindings.
+
+use liditor_core::config::{Language, ThemeChoice};
+use liditor_ui::i18n::tr;
+use liditor_ui::theme;
+use liditor_ui::widgets;
+use rune::tok::{self, type_};
+use rune::{El, ScrollSpec, Tx, col, el, row, text, text_input};
+
+use crate::app::App;
+use crate::views::SETTINGS_W;
+
+pub(crate) fn settings_panel(s: &App, t: &tok::Theme) -> El {
+    use liditor_core::config::{MarkdownMode, StyleChoice};
+    use crate::app::SettingsCat;
+
+    let p = s.palette_colors();
+    let sf = s.surface_style();
+    let q = s.settings_search.text.trim().to_lowercase();
+    let searching = !q.is_empty();
+    let hit = |cat: SettingsCat, keys: &[&'static str]| -> bool {
+        if searching {
+            keys.iter().any(|k| tr(s.lang, k).to_lowercase().contains(&q) || k.to_lowercase().contains(&q))
+        } else {
+            s.settings_cat == SettingsCat::All || s.settings_cat == cat
+        }
+    };
+
+    let toggle = |key: &str, label: String, on: bool, p: &theme::Palette, sf: &theme::Surface, f: &'static dyn Fn(&mut App)| -> El {
+        let mut e = el()
+            .key(key)
+            .role("button")
+            .label(&label)
+            .h(26.0)
+            .grow(1.0)
+            .radius(if sf.modern { sf.radius_xs } else { 5.0 })
+            .center()
+            .fill(if on { p.accent } else if sf.modern { p.text.alpha(0.07) } else { p.text.alpha(0.10) })
+            .border(1.0, if on { p.accent } else if sf.modern { p.text.alpha(0.06) } else { p.accent.alpha(0.0) })
+            .child(text(&label).font(type_::SECTION).color(if on { p.bg } else { p.muted }))
+            .on_press(move |s: &mut App| f(s));
+        if sf.modern {
+            e = e.continuous_corners();
+        }
+        e
+    };
+    let card = |title: &str, desc: &str, children: Vec<El>| -> El {
+        let mut c = col()
+            .w_full()
+            .gap(5.0)
+            .padding(9.0)
+            .radius(if sf.modern { sf.radius_sm } else { 4.0 })
+            .fill(if sf.modern { p.surface.alpha(0.42) } else { t.bg })
+            .border(1.0, if sf.modern { p.text.alpha(0.07) } else { t.card_border });
+        if sf.modern {
+            c = c.continuous_corners();
+        }
+        let mut body = col().w_full().gap(6.0);
+        for child in children {
+            body = body.child(child);
+        }
+        let mut c = c.child(text(title).font(type_::SECTION).color(p.accent));
+        if !desc.is_empty() {
+            c = c.child(text(desc).font(type_::SECTION).color(t.text_secondary.alpha(0.82)));
+        }
+        c.child(body)
+    };
+    let choice = |key: String, title: String, desc: String, active: bool, on_press: Box<dyn Fn(&mut App)>| -> El {
+        let mut c = col()
+            .key(key)
+            .role("button")
+            .label(&title)
+            .grow(1.0)
+            .gap(3.0)
+            .padding(9.0)
+            .radius(if sf.modern { sf.radius_sm } else { 3.0 })
+            .fill(if active {
+                p.accent.alpha(if p.dark { 0.24 } else { 0.15 })
+            } else if sf.modern {
+                p.text.alpha(0.05)
+            } else {
+                t.control_off
+            })
+            .border(1.0, if active { p.accent } else if sf.modern { p.text.alpha(0.08) } else { t.card_border })
+            .hover_fill(if sf.modern { p.text.alpha(0.09) } else { t.hover })
+            .child(text(title).font(type_::SECTION).color(if active { p.accent } else { t.text }))
+            .child(text(desc).font(type_::SECTION).color(t.text_secondary))
+            .on_press(move |s: &mut App| on_press(s));
+        if sf.modern {
+            c = c.continuous_corners();
+        }
+        c
+    };
+    let mut body = col().w_full().gap(8.0).padding(2.0);
+    let mut shown_any = false;
+
+    // ------------------------------------------------------------ appearance
+    let show_theme = hit(SettingsCat::Appearance, &["settings.theme", "theme", "主题", "极夜", "白昼", "幻境", "暖棕", "night", "day", "mirage", "gruvbox"]);
+    let show_style = hit(SettingsCat::Appearance, &["settings.style", "style", "风格", "圆角", "现代", "方正", "classic", "modern", "rounded"]);
+    let show_glass = hit(SettingsCat::Appearance, &["settings.glass", "glass", "磨砂", "玻璃", "特效", "性能", "模糊", "blur", "performance"]);
+    let show_accent = hit(SettingsCat::Appearance, &["settings.accent", "accent", "强调色", "配色", "颜色", "color"]);
+    let show_file_icons = hit(SettingsCat::Appearance, &["settings.file_icons", "图标", "icon", "icons", "文件图标"]);
+    let show_lang = hit(SettingsCat::Appearance, &["settings.language", "language", "语言", "中文", "english"]);
+    let show_font = hit(SettingsCat::Appearance, &["settings.font", "font", "字体", "system", "dejavu", "liberation", "noto", "lmmono", "font_primary", "font_fallback", "本机字体", "字体列表", "mono"]);
+    let show_zoom = hit(SettingsCat::Appearance, &["settings.zoom", "zoom", "缩放", "settings.ui_density", "density", "密度", "尺寸", "大小", "scale"]);
+    let show_aa = hit(SettingsCat::Appearance, &["settings.font_smoothing", "smoothing", "平滑", "抗锯齿", "antialias", "aa"]);
+    if show_theme || show_style || show_glass || show_accent || show_file_icons || show_lang || show_font || show_zoom || show_aa {
+        shown_any = true;
+        let mut parts: Vec<El> = Vec::new();
+
+        if show_lang {
+        // Language
+        parts.push(text(s.t("settings.language")).font(type_::SECTION).color(t.text).padding(2.0));
+        parts.push(
+            row()
+                .w_full()
+                .gap(4.0)
+                .child(widgets::segment::<App>("set-lang-en", "English", s.lang == Language::En, &p, |s: &mut App| s.set_language(Language::En)))
+                .child(widgets::segment::<App>("set-lang-zh", "中文", s.lang == Language::Zh, &p, |s: &mut App| s.set_language(Language::Zh))),
+        );
+
+        }
+        if show_theme {
+        // Theme colour cards
+        parts.push(text(s.t("settings.theme")).font(type_::SECTION).color(t.text).padding(2.0));
+        for chunk in ThemeChoice::ALL.chunks(4) {
+            let mut r = row().w_full().gap(3.0);
+            for &th in chunk {
+                let active = s.theme == th;
+                let thp = theme::palette(th);
+                let label = theme::theme_label(s.lang, th).to_string();
+                let chip = row()
+                    .key(format!("set-theme-{}", th.name()))
+                    .role("button")
+                    .label(&label)
+                    .h(28.0)
+                    .grow(1.0)
+                    .items_center()
+                    .justify_between()
+                    .padding(6.0)
+                    .radius(if sf.modern { sf.radius_xs } else { 4.0 })
+                    .fill(if active { p.accent.alpha(if p.dark { 0.24 } else { 0.15 }) } else if sf.modern { p.text.alpha(0.05) } else { t.control_off })
+                    .border(1.0, if active { p.accent } else { p.text.alpha(0.07) })
+                    .child(text(&label).font(type_::SECTION).color(if active { p.accent } else { t.text }))
+                    .child(
+                        el()
+                            .size(12.0, 12.0)
+                            .radius(if sf.modern { 6.0 } else { 2.0 })
+                            .fill(thp.accent)
+                            .border(1.0, p.bg.alpha(0.6)),
+                    )
+                    .on_press(move |s: &mut App| {
+                        s.theme = th;
+                        s.persist("theme", th.name());
+                    });
+                r = r.child(chip);
+            }
+            parts.push(r);
+        }
+
+        }
+        if show_style {
+        // Surface style cards
+        parts.push(text(s.t("settings.style")).font(type_::SECTION).color(t.text).padding(2.0));
+        let mut style_row = row().w_full().gap(4.0);
+        for style in StyleChoice::ALL {
+            let active = s.style == style;
+            let title = theme::style_label(s.lang, style).to_string();
+            let desc = tr(s.lang, match style {
+                StyleChoice::Modern => "style.modern_desc",
+                StyleChoice::Classic => "style.classic_desc",
+            }).to_string();
+            style_row = style_row.child(choice(
+                format!("set-style-{}", style.name()),
+                title,
+                desc,
+                active,
+                Box::new(move |s: &mut App| s.set_surface_style(style)),
+            ));
+        }
+        parts.push(style_row);
+
+        }
+        if show_glass {
+            let on = s.config.glass_effects;
+            let degraded = s.glass_degraded && on && s.style == StyleChoice::Modern;
+            let label = if degraded {
+                format!("{}: {} ({})", s.t("settings.glass"), s.t("settings.on"), s.t("settings.glass_auto"))
+            } else {
+                format!("{}: {}", s.t("settings.glass"), s.t(if on { "settings.on" } else { "settings.off" }))
+            };
+            parts.push(toggle("set-glass", label, on, &p, &sf, &|s: &mut App| s.toggle_glass_effects()));
+            if s.glass_degraded {
+                parts.push(text(s.t("settings.glass_degraded")).font(type_::SECTION).color(p.warning));
+            }
+        }
+        if show_accent {
+            parts.push(text(s.t("settings.accent")).font(type_::SECTION).color(t.text).padding(2.0));
+            let mut acc = row().w_full().gap(4.0).items_center();
+            let active_default = s.config.accent.is_none();
+            acc = acc.child(
+                el()
+                    .key("set-accent-default")
+                    .role("button")
+                    .label(s.t("accent.default"))
+                    .h(22.0)
+                    .padding(6.0)
+                    .radius(if sf.modern { sf.radius_xs } else { 3.0 })
+                    .center()
+                    .fill(if active_default { p.accent } else if sf.modern { p.text.alpha(0.07) } else { t.control_off })
+                    .child(text(s.t("accent.default")).font(type_::SECTION).color(if active_default { p.bg } else { t.text_secondary }))
+                    .on_press(|s: &mut App| s.set_accent(None)),
+            );
+            for (name, hexv) in theme::ACCENTS {
+                let active = s.config.accent.as_deref().is_some_and(|a| a.eq_ignore_ascii_case(hexv));
+                let color = rune::color::hex(hexv).unwrap_or(p.accent);
+                let label = s.t(match name {
+                    "blue" => "accent.blue",
+                    "purple" => "accent.purple",
+                    "pink" => "accent.pink",
+                    "orange" => "accent.orange",
+                    "green" => "accent.green",
+                    "teal" => "accent.teal",
+                    _ => "accent.graphite",
+                });
+                acc = acc.child(
+                    el()
+                        .key(format!("set-accent-{name}"))
+                        .role("button")
+                        .label(label)
+                        .size(22.0, 22.0)
+                        .radius(if sf.modern { 11.0 } else { 3.0 })
+                        .fill(color)
+                        .border(if active { 2.0 } else { 1.0 }, if active { t.text } else { p.bg.alpha(0.55) })
+                        .on_press(move |s: &mut App| s.set_accent(Some(hexv))),
+                );
+            }
+            parts.push(acc);
+        }
+        if show_file_icons {
+            let label = format!("{}: {}", s.t("settings.file_icons"), s.t(if s.config.file_icons { "settings.on" } else { "settings.off" }));
+            parts.push(toggle("set-file-icons", label, s.config.file_icons, &p, &sf, &|s: &mut App| {
+                s.config.file_icons = !s.config.file_icons;
+                s.persist("file_icons", if s.config.file_icons { "true" } else { "false" });
+            }));
+        }
+        if show_font {
+        // Font
+        parts.push(text(s.t("settings.font")).font(type_::SECTION).color(t.text).padding(2.0));
+        let names: Vec<usize> = (0..liditor_core::config::MONO_NAMES.len()).collect();
+        for chunk in names.chunks(3) {
+            let mut row_fonts = row().w_full().gap(4.0);
+            for &i in chunk {
+                let label = liditor_core::config::MONO_NAMES[i];
+                let active = s.mono == i;
+                row_fonts = row_fonts.child(
+                    el()
+                        .key(format!("set-font-{label}"))
+                        .role("button")
+                        .label(label)
+                        .h(24.0)
+                        .grow(1.0)
+                        .radius(if sf.modern { sf.radius_xs } else { 5.0 })
+                        .center()
+                        .fill(if active { p.accent } else if sf.modern { p.text.alpha(0.07) } else { t.control_off })
+                        .border(1.0, if active { p.accent } else { p.accent.alpha(0.0) })
+                        .child(text(label).font(type_::SECTION).color(if active { p.bg } else { t.text_secondary }))
+                        .on_press_tx(move |s: &mut App, tx: &mut Tx| {
+                            s.set_font_preset(i, tx);
+                            s.persist("font", label);
+                        }),
+                );
+            }
+            parts.push(row_fonts);
+        }
+        // Custom font list: primary (Latin/monospace first) + CJK fallback, VS Code style.
+        parts.push(text(s.t("settings.font_primary")).font(type_::SECTION).color(t.text).padding(2.0));
+        parts.push(
+            text_input(&s.font_primary_input, type_::MONO_CAPTION)
+                .key("font-primary-input")
+                .single_line()
+                .w_full()
+                .h(26.0)
+                .color(t.text)
+                .placeholder(s.t("settings.font_primary_ph"), t.text_secondary)
+                .on_edit(|s: &mut App| &mut s.font_primary_input)
+                .on_input_change(|s: &mut App, tx: &mut Tx| {
+                    let v = s.font_primary_input.text.trim().to_string();
+                    s.config.font_primary = (!v.is_empty()).then(|| v.clone());
+                    s.persist("font_primary", &v);
+                    s.apply_editor_fonts(tx);
+                }),
+        );
+        parts.push(text(s.t("settings.font_fallback")).font(type_::SECTION).color(t.text).padding(2.0));
+        parts.push(
+            text_input(&s.font_fallback_input, type_::MONO_CAPTION)
+                .key("font-fallback-input")
+                .single_line()
+                .w_full()
+                .h(26.0)
+                .color(t.text)
+                .placeholder(s.t("settings.font_fallback_ph"), t.text_secondary)
+                .on_edit(|s: &mut App| &mut s.font_fallback_input)
+                .on_input_change(|s: &mut App, tx: &mut Tx| {
+                    let v = s.font_fallback_input.text.trim().to_string();
+                    s.config.font_fallback = (!v.is_empty()).then(|| v.clone());
+                    s.persist("font_fallback", &v);
+                    s.apply_editor_fonts(tx);
+                }),
+        );
+        if !s.local_fonts.is_empty() {
+            parts.push(text(format!("{} ({})", s.t("settings.local_fonts"), s.local_fonts.len())).font(type_::SECTION).color(t.text).padding(2.0));
+            let mut fonts_list = col().w_full().gap(2.0);
+            for (fi, font) in s.local_fonts.iter().take(120).enumerate() {
+                let name = font.clone();
+                let name_b = font.clone();
+                fonts_list = fonts_list.child(
+                    row()
+                        .key(format!("font-local-{fi}"))
+                        .w_full()
+                        .h(22.0)
+                        .items_center()
+                        .gap(4.0)
+                        .child(text(font).font(type_::SECTION).color(t.text).grow(1.0))
+                        .child(
+                            el()
+                                .key(format!("font-local-primary-{fi}"))
+                                .role("button")
+                                .label(s.t("settings.font_use_primary"))
+                                .h(18.0)
+                                .padding(5.0)
+                                .radius(3.0)
+                                .center()
+                                .fill(t.control_off)
+                                .child(text(s.t("settings.font_use_primary")).font(type_::SECTION).color(t.text_secondary))
+                                .on_press_tx(move |s: &mut App, tx: &mut Tx| s.set_font_primary(&name, tx)),
+                        )
+                        .child(
+                            el()
+                                .key(format!("font-local-fallback-{fi}"))
+                                .role("button")
+                                .label(s.t("settings.font_use_fallback"))
+                                .h(18.0)
+                                .padding(5.0)
+                                .radius(3.0)
+                                .center()
+                                .fill(t.control_off)
+                                .child(text(s.t("settings.font_use_fallback")).font(type_::SECTION).color(t.text_secondary))
+                                .on_press_tx(move |s: &mut App, tx: &mut Tx| s.set_font_fallback(&name_b, tx)),
+                        ),
+                );
+            }
+            parts.push(col().w_full().h(112.0).scroll(ScrollSpec { stick_bottom: false }).child(fonts_list));
+            parts.push(
+                el()
+                    .key("font-clear-custom")
+                    .role("button")
+                    .label(s.t("settings.font_clear"))
+                    .w_full()
+                    .h(24.0)
+                    .radius(if sf.modern { sf.radius_xs } else { 4.0 })
+                    .center()
+                    .fill(if sf.modern { p.text.alpha(0.07) } else { t.control_off })
+                    .child(text(s.t("settings.font_clear")).font(type_::SECTION).color(t.text_secondary))
+                    .on_press_tx(|s: &mut App, tx: &mut Tx| s.set_font_preset(s.mono, tx)),
+            );
+        }
+
+        }
+        if show_zoom {
+        // Zoom
+        parts.push(text(s.t("settings.zoom")).font(type_::SECTION).color(t.text).padding(2.0));
+        parts.push(
+            row()
+                .w_full()
+                .gap(4.0)
+                .items_center()
+                .child(
+                    el()
+                        .key("set-zoom-out")
+                        .role("button")
+                        .label("-")
+                        .size(30.0, 24.0)
+                        .radius(if sf.modern { sf.radius_xs } else { 5.0 })
+                        .center()
+                        .fill(if sf.modern { p.text.alpha(0.07) } else { t.control_off })
+                        .child(text("−").color(t.text))
+                        .on_press(|s: &mut App| {
+                            s.zoom = (s.zoom - 0.1).clamp(0.7, 2.0);
+                            s.persist("zoom", &format!("{:.2}", s.zoom));
+                        }),
+                )
+                .child(text(format!("{:.0}%", s.zoom * 100.0)).font(type_::SECTION).color(t.text).grow(1.0).center())
+                .child(
+                    el()
+                        .key("set-zoom-in")
+                        .role("button")
+                        .label("+")
+                        .size(30.0, 24.0)
+                        .radius(if sf.modern { sf.radius_xs } else { 5.0 })
+                        .center()
+                        .fill(if sf.modern { p.text.alpha(0.07) } else { t.control_off })
+                        .child(text("+").color(t.text))
+                        .on_press(|s: &mut App| {
+                            s.zoom = (s.zoom + 0.1).clamp(0.7, 2.0);
+                            s.persist("zoom", &format!("{:.2}", s.zoom));
+                        }),
+                )
+                .child(
+                    el()
+                        .key("set-zoom-reset")
+                        .role("button")
+                        .label(s.t("common.reset"))
+                        .h(24.0)
+                        .padding(8.0)
+                        .radius(if sf.modern { sf.radius_xs } else { 5.0 })
+                        .center()
+                        .fill(if sf.modern { p.text.alpha(0.07) } else { t.control_off })
+                        .child(text(s.t("common.reset")).font(type_::SECTION).color(t.text_secondary))
+                        .on_press(|s: &mut App| {
+                            s.zoom = 1.0;
+                            s.persist("zoom", "1.00");
+                        }),
+                ),
+        );
+
+        // Interface density (auto follows window width / system scale)
+        parts.push(text(s.t("settings.ui_density")).font(type_::SECTION).color(t.text).padding(2.0));
+        let mut dens = row().w_full().gap(3.0);
+        for d in liditor_core::config::UiDensity::ALL {
+            let active = s.config.ui_density == d;
+            let label = theme::density_label(s.lang, d);
+            dens = dens.child(
+                el()
+                    .key(format!("set-density-{}", d.name()))
+                    .role("button")
+                    .label(label)
+                    .h(24.0)
+                    .grow(1.0)
+                    .radius(if sf.modern { sf.radius_xs } else { 5.0 })
+                    .center()
+                    .fill(if active { p.accent } else if sf.modern { p.text.alpha(0.07) } else { t.control_off })
+                    .child(text(label).font(type_::SECTION).color(if active { p.bg } else { t.text_secondary }))
+                    .on_press(move |s: &mut App| s.set_ui_density(d)),
+            );
+        }
+        parts.push(dens);
+        parts.push(text(s.t("settings.density_hint")).font(type_::SECTION).color(t.text_secondary));
+        }
+        if show_aa {
+        // Font smoothing
+        parts.push(text(s.t("settings.font_smoothing")).font(type_::SECTION).color(t.text).padding(2.0));
+        parts.push(
+            el()
+                .key("set-aa")
+                .role("button")
+                .label(s.current_smoothing().1)
+                .w_full()
+                .h(26.0)
+                .radius(if sf.modern { sf.radius_xs } else { 5.0 })
+                .center()
+                .fill(if sf.modern { p.text.alpha(0.07) } else { t.control_off })
+                .child(text(s.current_smoothing().1).font(type_::SECTION).color(t.text))
+                .on_press(|s: &mut App| s.cycle_aa()),
+        );
+        }
+        parts.push(text(s.t("settings.appearance_desc")).font(type_::SECTION).color(t.text_secondary.alpha(0.75)));
+        body = body.child(card(s.t("settings.appearance"), "", parts));
+    }
+
+    // ------------------------------------------------------------ editor
+    if hit(
+        SettingsCat::Editor,
+        &[
+            "settings.editor", "settings.behavior", "behavior", "行为", "settings.autosave", "autosave", "自动保存",
+            "settings.trim_on_save", "trim", "修剪", "settings.indent_guides", "guides", "参考线", "settings.show_whitespace",
+            "whitespace", "空白", "vim", "wrap", "换行", "settings.tab_width", "tab", "制表符", "editor",
+        ],
+    ) {
+        shown_any = true;
+        let wrap_label = format!("{}: {}", s.t("settings.behavior"), s.t(if s.wrap { "settings.on" } else { "settings.off" }));
+        let vim_label = format!("Vim: {}", s.t(if s.vim { "settings.on" } else { "settings.off" }));
+        let autosave_label = format!(
+            "{}: {}",
+            s.t("settings.autosave"),
+            s.t(match s.config.auto_save {
+                liditor_core::config::AutoSaveMode::Off => "settings.autosave.off",
+                liditor_core::config::AutoSaveMode::AfterDelay => "settings.autosave.afterDelay",
+                liditor_core::config::AutoSaveMode::OnFocusChange => "settings.autosave.onFocusChange",
+            })
+        );
+        let trim_label = format!("{}: {}", s.t("settings.trim_on_save"), s.t(if s.config.trim_on_save { "settings.on" } else { "settings.off" }));
+        let guides_label = format!("{}: {}", s.t("settings.indent_guides"), s.t(if s.config.indent_guides { "settings.on" } else { "settings.off" }));
+        let ws_label = format!("{}: {}", s.t("settings.show_whitespace"), s.t(if s.config.show_whitespace { "settings.on" } else { "settings.off" }));
+        let mut tab_row = row().w_full().gap(4.0);
+        for w in [2usize, 4, 8] {
+            let active = s.config.tab_width == w;
+            tab_row = tab_row.child(
+                el()
+                    .key(format!("set-tab-{w}"))
+                    .role("button")
+                    .label(&format!("{w}"))
+                    .h(24.0)
+                    .grow(1.0)
+                    .radius(if sf.modern { sf.radius_xs } else { 5.0 })
+                    .center()
+                    .fill(if active { p.accent } else if sf.modern { p.text.alpha(0.07) } else { t.control_off })
+                    .child(text(format!("{w}")).font(type_::SECTION).color(if active { p.bg } else { t.text_secondary }))
+                    .on_press(move |s: &mut App| {
+                        s.config.tab_width = w;
+                        s.persist("tab_width", &w.to_string());
+                    }),
+            );
+        }
+        let parts = vec![
+            row()
+                .w_full()
+                .gap(4.0)
+                .child(toggle("set-wrap", wrap_label, s.wrap, &p, &sf, &|s: &mut App| {
+                    s.wrap = !s.wrap;
+                    s.persist("wrap", if s.wrap { "true" } else { "false" });
+                }))
+                .child(toggle("set-vim", vim_label, s.vim, &p, &sf, &|s: &mut App| {
+                    s.vim = !s.vim;
+                    s.vim_mode = if s.vim { crate::vim_ops::VimMode::Normal } else { crate::vim_ops::VimMode::Insert };
+                    s.persist("vim", if s.vim { "true" } else { "false" });
+                })),
+            toggle("set-autosave", autosave_label, s.config.auto_save != liditor_core::config::AutoSaveMode::Off, &p, &sf, &|s: &mut App| {
+                s.config.auto_save = match s.config.auto_save {
+                    liditor_core::config::AutoSaveMode::Off => liditor_core::config::AutoSaveMode::AfterDelay,
+                    liditor_core::config::AutoSaveMode::AfterDelay => liditor_core::config::AutoSaveMode::OnFocusChange,
+                    liditor_core::config::AutoSaveMode::OnFocusChange => liditor_core::config::AutoSaveMode::Off,
+                };
+                s.persist("auto_save", s.config.auto_save.name());
+            }),
+            toggle("set-trim", trim_label, s.config.trim_on_save, &p, &sf, &|s: &mut App| {
+                s.config.trim_on_save = !s.config.trim_on_save;
+                s.persist("trim_on_save", if s.config.trim_on_save { "true" } else { "false" });
+            }),
+            row()
+                .w_full()
+                .gap(4.0)
+                .child(toggle("set-guides", guides_label, s.config.indent_guides, &p, &sf, &|s: &mut App| {
+                    s.config.indent_guides = !s.config.indent_guides;
+                    s.persist("indent_guides", if s.config.indent_guides { "true" } else { "false" });
+                }))
+                .child(toggle("set-whitespace", ws_label, s.config.show_whitespace, &p, &sf, &|s: &mut App| {
+                    s.config.show_whitespace = !s.config.show_whitespace;
+                    s.persist("show_whitespace", if s.config.show_whitespace { "true" } else { "false" });
+                })),
+            text(s.t("settings.tab_width")).font(type_::SECTION).color(t.text).padding(2.0),
+            tab_row,
+        ];
+        body = body.child(card(s.t("settings.editor"), s.t("settings.editor_desc"), parts));
+    }
+
+    // ------------------------------------------------------------ markdown
+    if hit(
+        SettingsCat::Markdown,
+        &["settings.markdown", "markdown", "md", "预览", "preview", "双栏", "split", "live", "预览编辑", "mermaid", "latex", "公式", "图表"],
+    ) {
+        shown_any = true;
+        let mut parts: Vec<El> = Vec::new();
+        let modes = MarkdownMode::ALL;
+        for chunk in modes.chunks(2) {
+            let mut r = row().w_full().gap(4.0);
+            for &mode in chunk {
+                let title = theme::md_mode_label(s.lang, mode).to_string();
+                let desc = tr(s.lang, match mode {
+                    MarkdownMode::Preview => "md.mode_preview_desc",
+                    MarkdownMode::Source => "md.mode_source_desc",
+                    MarkdownMode::Live => "md.mode_live_desc",
+                    MarkdownMode::Split => "md.mode_split_desc",
+                })
+                .to_string();
+                r = r.child(choice(
+                    format!("set-md-{}", mode.name()),
+                    title,
+                    desc,
+                    s.md_mode == mode,
+                    Box::new(move |s: &mut App| s.set_md_mode(mode)),
+                ));
+            }
+            parts.push(r);
+        }
+        body = body.child(card(s.t("settings.markdown"), s.t("settings.md_hint"), parts));
+    }
+
+    // ------------------------------------------------------------ git & lsp
+    if hit(
+        SettingsCat::Git,
+        &[
+            "settings.git_lsp", "git", "blame", "gutter", "变更条", "lsp", "语言服务器", "服务器", "settings.git_blame",
+            "settings.git_marks", "settings.lsp_enabled",
+        ],
+    ) {
+        shown_any = true;
+        let blame_label = format!("{}: {}", s.t("settings.git_blame"), s.t(if s.config.git_blame { "settings.on" } else { "settings.off" }));
+        let marks_label = format!("{}: {}", s.t("settings.git_marks"), s.t(if s.config.git_gutter_marks { "settings.on" } else { "settings.off" }));
+        let lsp_label = format!("{}: {}", s.t("settings.lsp_enabled"), s.t(if s.config.lsp_enabled { "settings.on" } else { "settings.off" }));
+        let running = format!("{}: {}", s.t("settings.lsp_running"), s.lsp.len());
+        let parts = vec![
+            toggle("set-git-blame", blame_label, s.config.git_blame, &p, &sf, &|s: &mut App| {
+                s.config.git_blame = !s.config.git_blame;
+                s.persist("git_blame", if s.config.git_blame { "true" } else { "false" });
+                s.blame_key = None;
+            }),
+            toggle("set-git-marks", marks_label, s.config.git_gutter_marks, &p, &sf, &|s: &mut App| {
+                s.config.git_gutter_marks = !s.config.git_gutter_marks;
+                s.persist("git_gutter_marks", if s.config.git_gutter_marks { "true" } else { "false" });
+            }),
+            toggle("set-lsp", lsp_label, s.config.lsp_enabled, &p, &sf, &|s: &mut App| {
+                s.config.lsp_enabled = !s.config.lsp_enabled;
+                s.persist("lsp_enabled", if s.config.lsp_enabled { "true" } else { "false" });
+                if s.config.lsp_enabled {
+                    s.lsp_tried.clear();
+                }
+            }),
+            text(running).font(type_::SECTION).color(t.text_secondary),
+        ];
+        body = body.child(card(s.t("settings.git_lsp"), s.t("settings.git_desc"), parts));
+    }
+
+    // ------------------------------------------------------------ keys
+    if hit(SettingsCat::Keys, &["settings.keys", "key", "键位", "快捷键", "keybinding", "help", "帮助", "settings.keyboard", "settings.keymap"]) {
+        shown_any = true;
+        let parts = vec![
+            el()
+                .key("set-keymap")
+                .role("button")
+                .label(s.t("settings.keymap"))
+                .w_full()
+                .h(26.0)
+                .radius(if sf.modern { sf.radius_xs } else { 5.0 })
+                .center()
+                .fill(if sf.modern { p.text.alpha(0.07) } else { t.control_off })
+                .child(text(s.t("settings.keymap")).font(type_::SECTION).color(t.text))
+                .on_press(|s: &mut App| s.key_map_open = true),
+            el()
+                .key("set-help")
+                .role("button")
+                .label(s.t("settings.keyboard"))
+                .w_full()
+                .h(26.0)
+                .radius(if sf.modern { sf.radius_xs } else { 5.0 })
+                .center()
+                .fill(if sf.modern { p.text.alpha(0.07) } else { t.control_off })
+                .child(text(s.t("settings.keyboard")).font(type_::SECTION).color(t.text))
+                .on_press(|s: &mut App| s.help_open = true),
+        ];
+        body = body.child(card(s.t("settings.keys"), s.t("settings.keymap_desc"), parts));
+    }
+
+    if !q.is_empty() && !shown_any {
+        body = body.child(text(s.t("settings.no_match")).font(type_::SECTION).color(t.text_secondary).padding(8.0));
+    }
+
+    // Category chips
+    let mut cats = row().w_full().gap(4.0);
+    for cat in SettingsCat::ALL {
+        let active = s.settings_cat == cat;
+        let label = s.t(cat.label_key());
+        cats = cats.child(
+            el()
+                .key(format!("set-cat-{}", cat.id()))
+                .role("button")
+                .label(label)
+                .h(22.0)
+                .padding(7.0)
+                .radius(if sf.modern { 11.0 } else { 3.0 })
+                .center()
+                .fill(if active { p.accent } else if sf.modern { p.text.alpha(0.07) } else { t.control_off })
+                .child(text(label).font(type_::SECTION).color(if active { p.bg } else { t.text_secondary }))
+                .on_press(move |s: &mut App| {
+                    s.settings_cat = cat;
+                    if !s.settings_search.text.is_empty() {
+                        s.settings_search.set_selection(0, s.settings_search.text.len());
+                        s.settings_search.insert("");
+                    }
+                }),
+        );
+    }
+
+    let search = text_input(&s.settings_search, type_::MONO_CAPTION)
+        .key("settings-search")
+        .single_line()
+        .w_full()
+        .h(26.0)
+        .color(t.text)
+        .placeholder(s.t("settings.search_placeholder"), t.text_secondary)
+        .on_edit(|s: &mut App| &mut s.settings_search);
+
+    let mut panel = col().key("settings").w(SETTINGS_W).h_full().gap(7.0).padding(12.0);
+    panel = if sf.modern {
+        panel
+            .fill(p.surface.alpha(0.72))
+            .backdrop_blur(sf.blur)
+            .border_sides([0.0, 0.0, 0.0, 1.0], p.text.alpha(0.08))
+    } else {
+        panel.fill(t.card)
+    };
+    panel
+        .child(
+            row()
+                .w_full()
+                .justify_between()
+                .items_center()
+                .child(text(s.t("settings.title")).font(type_::TITLE).color(t.text))
+                .child(text(s.t("settings.persist_hint")).font(type_::SECTION).color(t.text_secondary.alpha(0.75)).grow(1.0).padding(7.0))
+                .child(
+                    el()
+                        .key("settings-close")
+                        .role("button")
+                        .label(s.t("common.close"))
+                        .size(24.0, 24.0)
+                        .radius(if sf.modern { 12.0 } else { 5.0 })
+                        .center()
+                        .fill(if sf.modern { p.text.alpha(0.07) } else { t.control_off })
+                        .child(text("×").font(type_::LABEL).color(t.text_secondary))
+                        .on_press(|s: &mut App| s.settings_open = false),
+                ),
+        )
+        .child(search)
+        .child(
+            col()
+                .key("settings-scroll")
+                .w_full()
+                .grow(1.0)
+                .scroll(ScrollSpec { stick_bottom: false })
+                .child(col().w_full().gap(8.0).child(cats).child(body)),
+        )
+}
