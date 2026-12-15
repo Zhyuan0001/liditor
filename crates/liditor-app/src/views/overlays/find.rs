@@ -1,0 +1,202 @@
+//! Inline find/replace bar above the editor.
+
+use liditor_ui::widgets;
+use rune::tok::{self, type_};
+use rune::{El, Key, KeyEvent, Tx, col, el, row, text, text_input};
+
+use crate::app::App;
+
+// ---------------------------------------------------------------- find bar
+
+pub(crate) fn find_bar(s: &App, t: &tok::Theme) -> El {
+    let Some(f) = &s.find else { return el().w_full().h(0.0) };
+    let p = s.palette_colors();
+    let note = s.find_note();
+    let has_replace = f.replace.is_some();
+
+    let find_input = text_input(&f.input, type_::MONO_CAPTION)
+        .key("find-input")
+        .single_line()
+        .grow(1.0)
+        .h(26.0)
+        .color(t.text)
+        .placeholder(s.t("find.placeholder"), t.text_secondary)
+        .on_edit(|s: &mut App| &mut s.find.as_mut().unwrap().input)
+        .on_input_change(|s: &mut App, _tx: &mut Tx| {
+            s.recompute_find();
+            s.jump_to_match();
+        })
+        .on_input_key(|s: &mut App, ev: &KeyEvent, tx: &mut Tx| match ev.key {
+            Key::Tab if s.find.as_ref().is_some_and(|f| f.replace.is_some()) => {
+                tx.focus("replace-input", false);
+                true
+            }
+            Key::Enter if s.find.as_ref().is_some_and(|f| f.replace.is_some()) && ev.mods.shift => {
+                tx.focus("replace-input", false);
+                true
+            }
+            Key::Enter => {
+                s.remember_find_query();
+                let delta = if ev.mods.shift { -1 } else { 1 };
+                s.step_find(delta);
+                true
+            }
+            Key::Up => {
+                s.find_history_step(1);
+                true
+            }
+            Key::Down => {
+                s.find_history_step(-1);
+                true
+            }
+            Key::Escape => {
+                s.remember_find_query();
+                if s.vim {
+                    if let Some(q) = s.find.as_ref().map(|f| f.input.text.clone()) {
+                        if !q.is_empty() {
+                            s.vim_search = Some(q);
+                        }
+                    }
+                }
+                s.find = None;
+                tx.focus("editor", false);
+                true
+            }
+            _ => false,
+        });
+
+    let row1 = row()
+        .key("find-bar")
+        .w_full()
+        .h(38.0)
+        .items_center()
+        .gap(10.0)
+        .padding(10.0)
+        .fill(t.card)
+        .child(text(s.t("find.title")).font(type_::SECTION).color(t.text_secondary))
+        .child(find_input)
+        .child(text(&note).font(type_::SECTION).color(t.text_secondary))
+        .child(widgets::chip::<App>("find-case", "Aa", f.case, &p, |s: &mut App| {
+            if let Some(f) = &mut s.find {
+                f.case = !f.case;
+            }
+            s.recompute_find();
+            s.jump_to_match();
+        }))
+        .child(widgets::chip::<App>("find-word", "ab", f.word, &p, |s: &mut App| {
+            if let Some(f) = &mut s.find {
+                f.word = !f.word;
+            }
+            s.recompute_find();
+            s.jump_to_match();
+        }))
+        .child(widgets::chip::<App>("find-regex", ".*", f.regex, &p, |s: &mut App| {
+            if let Some(f) = &mut s.find {
+                f.regex = !f.regex;
+            }
+            s.recompute_find();
+            s.jump_to_match();
+        }))
+        .child(widgets::chip::<App>("find-selection", s.t("find.selection_chip"), f.selection.is_some(), &p, |s: &mut App| {
+            let range = s.docs.get(s.active).map(|d| d.edit.range()).unwrap_or((0, 0));
+            if let Some(f) = &mut s.find {
+                if f.selection.is_some() {
+                    f.selection = None;
+                } else if range.0 != range.1 {
+                    f.selection = Some(range);
+                }
+            }
+            s.recompute_find();
+            s.jump_to_match();
+        }))
+        .child(
+            el()
+                .key("find-prev")
+                .role("button")
+                .label("↑")
+                .size(24.0, 20.0)
+                .radius(4.0)
+                .center()
+                .child(text("↑").color(t.text_secondary))
+                .on_press(|s: &mut App| s.step_find(-1)),
+        )
+        .child(
+            el()
+                .key("find-next")
+                .role("button")
+                .label("↓")
+                .size(24.0, 20.0)
+                .radius(4.0)
+                .center()
+                .child(text("↓").color(t.text_secondary))
+                .on_press(|s: &mut App| s.step_find(1)),
+        )
+        .child(text("esc").font(type_::SECTION).color(t.text_secondary));
+
+    if !has_replace {
+        return col().w_full().child(row1);
+    }
+    let repl = f.replace.as_ref().unwrap();
+    let row2 = row()
+        .w_full()
+        .h(38.0)
+        .items_center()
+        .gap(10.0)
+        .padding(10.0)
+        .fill(t.card)
+        .child(text("↳").font(type_::SECTION).color(t.text_secondary))
+        .child(
+            text_input(repl, type_::MONO_CAPTION)
+                .key("replace-input")
+                .single_line()
+                .grow(1.0)
+                .h(26.0)
+                .color(t.text)
+                .placeholder(s.t("find.replace_placeholder"), t.text_secondary)
+                .on_edit(|s: &mut App| s.find.as_mut().unwrap().replace.as_mut().unwrap())
+                .on_input_key(|s: &mut App, ev: &KeyEvent, tx: &mut Tx| match ev.key {
+                    Key::Enter if ev.mods.shift => {
+                        s.replace_all();
+                        true
+                    }
+                    Key::Enter => {
+                        s.replace_one();
+                        true
+                    }
+                    Key::Escape => {
+                        s.find = None;
+                        tx.focus("editor", false);
+                        true
+                    }
+                    _ => false,
+                }),
+        )
+        .child(
+            el()
+                .key("replace-one")
+                .role("button")
+                .label(s.t("find.replace"))
+                .h(22.0)
+                .padding(8.0)
+                .radius(4.0)
+                .center()
+                .fill(t.control_off)
+                .child(text(s.t("find.replace")).font(type_::SECTION).color(t.text))
+                .on_press(|s: &mut App| s.replace_one()),
+        )
+        .child(
+            el()
+                .key("replace-all")
+                .role("button")
+                .label(s.t("find.replace_all"))
+                .h(22.0)
+                .padding(8.0)
+                .radius(4.0)
+                .center()
+                .fill(t.control_off)
+                .child(text(s.t("find.replace_all")).font(type_::SECTION).color(t.text))
+                .on_press(|s: &mut App| s.replace_all()),
+        )
+        .child(text(s.t("find.hint_all")).font(type_::SECTION).color(t.text_secondary));
+    col().w_full().child(row1).child(row2)
+}

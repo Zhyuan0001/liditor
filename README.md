@@ -26,11 +26,11 @@ crates/
   liditor-lsp/      LSP 协议层与客户端：JSON-RPC 帧、能力探测、全部常用请求与 WorkspaceEdit 解析（无 Rune 依赖）
   liditor-editor/   Rune CodeEditor 之上的编辑操作、折叠显示与 Span 装饰
   liditor-ui/       i18n 中英文案表、命令表、4 套主题 token、可复用组件
-  liditor-app/      二进制入口 `liditor`：应用状态、服务编排、视图与按键分发
+  liditor-app/      二进制入口 `liditor`：应用状态、服务编排、视图（shell/sidebar/editor/overlays/*）与按键分发
 assets/             图标源 SVG、多尺寸 PNG/ICO、图标概念稿
 tests/              tests/smoke.py 无头回归 + tests/fake_lsp.py 替身语言服务器
 scripts/            打包（portable/deb）与无 GPU 环境脚本
-docs/               公开文档（Windows 手工验证清单等）
+docs/               公开文档（Windows 手工验证清单、架构与平台复盘 ARCHITECTURE.md）
 ```
 
 ## 功能（0.3.0）

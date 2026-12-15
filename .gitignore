@@ -10,5 +10,6 @@ __pycache__/
 /docs/images/
 /docs/*.md
 !/docs/windows-verification.md
+!/docs/ARCHITECTURE.md
 /docs/*.docx
 /docs/*.pdf
