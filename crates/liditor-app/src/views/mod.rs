@@ -19,13 +19,15 @@ pub(crate) const PROBLEMS_H: f32 = 200.0;
 
 /// The Rune view callback: chrome, the active body view, status bar and floating layers.
 pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
-    cx.zoom(s.zoom);
+    let window = cx.window_size();
+    let density = liditor_ui::theme::density_scale(s.config.ui_density, window.0);
+    let scale = (s.zoom * density).clamp(0.5, 3.0);
+    cx.zoom(scale);
     let t = s.tokens();
     let k = s.kit();
     let insets = cx.chrome_insets();
-    let window = cx.window_size();
-    let view_h = window.1 / s.zoom;
-    let view_w = window.0 / s.zoom;
+    let view_h = window.1 / scale;
+    let view_w = window.0 / scale;
     let (line, column) = s.caret();
     let selected = s.docs.get(s.active).map(|d| d.edit.selected().chars().count()).unwrap_or(0);
 

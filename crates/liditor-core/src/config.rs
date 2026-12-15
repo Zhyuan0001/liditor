@@ -170,6 +170,38 @@ impl MarkdownMode {
     }
 }
 
+/// Overall interface density. `Auto` scales chrome, fonts and editor with the window width;
+/// the explicit choices multiply the user zoom by a fixed factor (for very large/small screens).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum UiDensity {
+    Auto,
+    Compact,
+    Comfortable,
+    Large,
+}
+
+impl UiDensity {
+    pub const ALL: [UiDensity; 4] = [UiDensity::Auto, UiDensity::Compact, UiDensity::Comfortable, UiDensity::Large];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            UiDensity::Auto => "auto",
+            UiDensity::Compact => "compact",
+            UiDensity::Comfortable => "comfortable",
+            UiDensity::Large => "large",
+        }
+    }
+
+    pub fn parse(s: &str) -> UiDensity {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "compact" | "small" | "dense" => UiDensity::Compact,
+            "comfortable" | "medium" | "cozy" => UiDensity::Comfortable,
+            "large" | "big" | "relaxed" => UiDensity::Large,
+            _ => UiDensity::Auto,
+        }
+    }
+}
+
 /// One `[lsp]` entry: the language or extension key and the command line to run.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LspEntry {
@@ -198,6 +230,8 @@ pub struct Config {
     pub file_icons: bool,
     /// Font antialiasing choice: `None`/`auto`, `gray`, `dilated`, `rgb`, `off`, `slug`.
     pub font_smoothing: Option<String>,
+    /// Overall interface density (auto scales with window width).
+    pub ui_density: UiDensity,
     pub font: usize,
     pub zoom: f32,
     pub wrap: bool,
@@ -231,6 +265,7 @@ impl Default for Config {
             accent: None,
             file_icons: true,
             font_smoothing: None,
+            ui_density: UiDensity::Auto,
             font: 0,
             zoom: 1.0,
             wrap: false,
@@ -321,6 +356,7 @@ impl Config {
                     c.accent = (!val.is_empty() && !val.eq_ignore_ascii_case("default")).then(|| val.to_string());
                 }
                 ("", "file_icons") => c.file_icons = parse_bool(val, true),
+                ("", "ui_density") => c.ui_density = UiDensity::parse(val),
                 ("", "font_smoothing") => {
                     let v = val.trim().to_ascii_lowercase();
                     c.font_smoothing = (!v.is_empty() && v != "auto").then_some(v);
@@ -714,6 +750,8 @@ lua = "off"
         assert_eq!(Config::parse("accent = default\n").accent, None);
         assert_eq!(Config::parse("font_smoothing = \"rgb\"\n").font_smoothing.as_deref(), Some("rgb"));
         assert_eq!(Config::parse("font_smoothing = auto\n").font_smoothing, None);
+        assert_eq!(Config::parse("ui_density = \"large\"\n").ui_density, UiDensity::Large);
+        assert_eq!(Config::default().ui_density, UiDensity::Auto);
         assert_eq!(StyleChoice::parse("square"), StyleChoice::Classic);
         assert_eq!(StyleChoice::parse("whatever"), StyleChoice::Modern);
         assert_eq!(MarkdownMode::parse("preview"), MarkdownMode::Preview);

@@ -4,7 +4,7 @@
 //! Zed One Dark / Ayu Mirage / Gruvbox accents). One [`Palette`] feeds both our own rows
 //! and the `Kit` / `SyntaxTheme` handed to Rune components, so chrome and code never drift apart.
 
-use liditor_core::config::{Language, MarkdownMode, StyleChoice, ThemeChoice};
+use liditor_core::config::{Language, MarkdownMode, StyleChoice, ThemeChoice, UiDensity};
 use rune::color::hex;
 use rune::{Color, tok};
 use rune_kit::syntax::{Syntax, SyntaxTheme};
@@ -291,6 +291,40 @@ pub fn palette_with_accent(choice: ThemeChoice, accent: Option<&str>) -> Palette
     p
 }
 
+/// Overall scale factor for interface density. `Auto` grows with the window width so a 1180pt+
+/// window gets ~16% larger fonts, rows and controls than the 600pt compact baseline.
+pub fn density_scale(density: UiDensity, window_w: f32) -> f32 {
+    match density {
+        UiDensity::Compact => 1.0,
+        UiDensity::Comfortable => 1.16,
+        UiDensity::Large => 1.32,
+        UiDensity::Auto => {
+            if !window_w.is_finite() || window_w < 760.0 {
+                1.0
+            } else if window_w < 1100.0 {
+                1.08
+            } else if window_w < 1500.0 {
+                1.16
+            } else if window_w < 1900.0 {
+                1.24
+            } else {
+                1.32
+            }
+        }
+    }
+}
+
+/// Localized density name.
+pub fn density_label(lang: Language, density: UiDensity) -> &'static str {
+    let key = match density {
+        UiDensity::Auto => "density.auto",
+        UiDensity::Compact => "density.compact",
+        UiDensity::Comfortable => "density.comfortable",
+        UiDensity::Large => "density.large",
+    };
+    tr(lang, key)
+}
+
 /// Localized surface style name.
 pub fn style_label(lang: Language, style: StyleChoice) -> &'static str {
     let key = match style {
@@ -371,5 +405,14 @@ mod tests {
         assert_ne!(base.accent.hex(), custom.accent.hex());
         assert_eq!(palette_with_accent(ThemeChoice::Night, None).accent.hex(), base.accent.hex());
         assert_eq!(palette_with_accent(ThemeChoice::Night, Some("not-a-colour")).accent.hex(), base.accent.hex());
+    }
+
+    #[test]
+    fn density_grows_with_window_and_presets() {
+        assert_eq!(density_scale(UiDensity::Auto, 600.0), 1.0);
+        assert!(density_scale(UiDensity::Auto, 1200.0) > 1.1);
+        assert!(density_scale(UiDensity::Auto, 2000.0) >= 1.3);
+        assert_eq!(density_scale(UiDensity::Compact, 2000.0), 1.0);
+        assert_eq!(density_scale(UiDensity::Large, 600.0), 1.32);
     }
 }

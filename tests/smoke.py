@@ -1060,6 +1060,19 @@ CASES = [
         "has": ["字体抗锯齿与平滑"],
     },
     {
+        "name": "ui density chips apply and persist",
+        "events": [
+            key("p", 0.2, cmd=True, shift=True),
+            typed("搜索设置", 0.45),
+            key("Enter", 0.85),
+            typed("界面尺寸", 1.15),
+            click("set-density-large", 1.6),
+        ],
+        "at": 2.3,
+        "config_written": ['ui_density = "large"'],
+        "has": ["界面尺寸", "自动", "舒适"],
+    },
+    {
         "name": "accent colour swatch applies and persists",
         "events": [
             key("p", 0.2, cmd=True, shift=True),
