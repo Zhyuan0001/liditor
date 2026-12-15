@@ -53,25 +53,39 @@ fn indent_of(line: &str, tab_width: usize) -> usize {
 /// through the last non-blank one. Blank lines between children are part of the fold; trailing
 /// blank lines are not. This covers every indentation-based language without a parser.
 pub fn indent_folds(text: &str, tab_width: usize) -> Vec<FoldRange> {
-    let lines: Vec<&str> = text.split('\n').collect();
-    let indents: Vec<Option<usize>> = lines.iter().map(|l| if l.trim().is_empty() { None } else { Some(indent_of(l, tab_width)) }).collect();
+    // Single pass with a stack of open headers: each non-blank line closes every open header
+    // whose indent is >= its own, using the previous non-blank line as that fold's end.
     let mut out = Vec::new();
-    for (i, base) in indents.iter().enumerate() {
-        let Some(base) = *base else { continue };
-        let mut last_child = None;
-        for (j, child) in indents.iter().enumerate().skip(i + 1) {
-            match child {
-                None => continue,
-                Some(ind) if *ind > base => last_child = Some(j),
-                Some(_) => break,
+    let mut stack: Vec<(usize, usize)> = Vec::new();
+    let mut prev_nonblank: Option<usize> = None;
+    for (i, line) in text.split('\n').enumerate() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let ind = indent_of(line, tab_width);
+        while let Some(&(base, start)) = stack.last() {
+            if ind <= base {
+                stack.pop();
+                if let Some(end) = prev_nonblank {
+                    if let Some(r) = FoldRange::new(start, end, FoldKind::Indent) {
+                        out.push(r);
+                    }
+                }
+            } else {
+                break;
             }
         }
-        if let Some(end) = last_child {
-            if let Some(r) = FoldRange::new(i, end, FoldKind::Indent) {
+        stack.push((ind, i));
+        prev_nonblank = Some(i);
+    }
+    while let Some((_, start)) = stack.pop() {
+        if let Some(end) = prev_nonblank {
+            if let Some(r) = FoldRange::new(start, end, FoldKind::Indent) {
                 out.push(r);
             }
         }
     }
+    out.sort_by_key(|r| (r.start_line, r.end_line));
     out
 }
 
@@ -397,5 +411,30 @@ mod tests {
         let md = compute_folds("# A\nx\n", true, &[], 4);
         assert_eq!(md.len(), 1);
         assert_eq!(md[0].kind, FoldKind::Markdown);
+    }
+
+    #[test]
+    fn nested_and_sibling_runs_fold_in_linear_time() {
+        // 50k deeply nested lines would be quadratic for a naive forward scan.
+        let mut deep = String::new();
+        for i in 0..50_000 {
+            deep.push_str(&" ".repeat(i % 400));
+            deep.push_str("x\n");
+        }
+        let folds = indent_folds(&deep, 4);
+        assert!(!folds.is_empty());
+        // Sibling runs never fold; [0,4,4,2] folds only line 0 through line 3.
+        let text = "a\n    b\n    c\nd\n";
+        let f = indent_folds(text, 4);
+        assert_eq!(f, vec![FoldRange { start_line: 0, end_line: 2, kind: FoldKind::Indent }]);
+        let text = "a\n    b\n    c\nd\n    e\n    f\n";
+        let f = indent_folds(text, 4);
+        assert_eq!(
+            f,
+            vec![
+                FoldRange { start_line: 0, end_line: 2, kind: FoldKind::Indent },
+                FoldRange { start_line: 3, end_line: 5, kind: FoldKind::Indent },
+            ]
+        );
     }
 }

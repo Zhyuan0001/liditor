@@ -44,7 +44,7 @@ jobs:
       - name: Build
         run: cargo build
       - name: Unit tests (core, lsp, editor, ui)
-        run: cargo test -p liditor-core -p liditor-lsp -p liditor-editor -p liditor-ui
+        run: cargo test -p liditor-core -p liditor-lsp -p liditor-editor -p liditor-ui -p liditor-app
       # The full suite takes close to an hour on a 2-core runner because each pyright case
       # costs minutes. CI runs everything that needs no pyright (including the fake-server
       # cases for multi-language routing), then one live pyright case as a smoke check.
