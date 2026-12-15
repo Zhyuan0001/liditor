@@ -174,6 +174,11 @@ impl App {
     /// Recompute folds and apply the collapsed display for the active buffer when stale.
     pub(crate) fn refresh_folds(&mut self) -> bool {
         let i = self.active;
+        self.refresh_folds_at(i)
+    }
+
+    /// Recompute folds and apply the collapsed display for buffer `i` when stale.
+    pub(crate) fn refresh_folds_at(&mut self, i: usize) -> bool {
         let tab_width = self.config.tab_width.max(1);
         let Some(d) = self.docs.get_mut(i) else { return false };
         if !d.folds_dirty {
@@ -187,6 +192,45 @@ impl App {
         d.fold_state.retain_valid(&folds);
         d.folds = folds;
         folding::apply_fold_display(&mut d.edit, &d.fold_state, &d.folds);
+        true
+    }
+
+    /// Toggle the fold whose header is `line` in buffer `idx` (called by a gutter fold arrow).
+    pub(crate) fn toggle_fold_line(&mut self, idx: usize, line: u32) {
+        if idx >= self.docs.len() {
+            return;
+        }
+        if idx != self.active {
+            self.activate(idx);
+        }
+        let i = self.active;
+        let Some(d) = self.docs.get_mut(i) else { return };
+        if d.folds_dirty {
+            let lsp = d.lsp_folds.clone();
+            d.folds = compute_folds(&d.edit.text, d.is_markdown(), &lsp, self.config.tab_width.max(1));
+            d.folds_dirty = false;
+        }
+        if !d.folds.iter().any(|r| r.start_line == line) {
+            return;
+        }
+        d.fold_state.toggle(line);
+        d.folds_dirty = true;
+        if let Some(&at) = liditor_core::text::line_starts(&d.edit.text).get(line as usize + 1) {
+            let hdr_end = at.saturating_sub(1);
+            if d.edit.focus >= hdr_end {
+                d.edit.set_caret(hdr_end.min(d.edit.text.len()));
+            }
+        }
+        self.refresh_folds_at(i);
+        let collapsed = self.docs[i].fold_state.is_collapsed(line);
+        self.note = self.t(if collapsed { "msg.folded" } else { "msg.unfolded" }).to_string();
+    }
+
+    /// Move the caret onto the bracket matching the one under (or just before) the caret.
+    pub(crate) fn jump_to_matching_bracket(&mut self) -> bool {
+        let Some(d) = self.docs.get_mut(self.active) else { return false };
+        let Some(at) = liditor_editor::decorations::matching_bracket(&d.edit.text, d.edit.focus) else { return false };
+        d.edit.set_caret(at);
         true
     }
 

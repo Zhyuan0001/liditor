@@ -1108,7 +1108,7 @@ pub(crate) fn diff_view(s: &App, k: &rune_kit::Kit, t: &tok::Theme) -> El {
                 .w_full()
                 .justify_between()
                 .items_center()
-                .child(text(s.t("diff.title")).font(type_::TITLE).color(t.text))
+                .child(text(if s.diff_title.is_empty() { s.t("diff.title") } else { s.diff_title.as_str() }).font(type_::TITLE).color(t.text))
                 .child(
                     el()
                         .key("diff-close")
@@ -1313,7 +1313,158 @@ pub(crate) fn help_panel(s: &App, t: &tok::Theme) -> El {
         .child(col().key("help-scroll").w_full().grow(1.0).scroll(ScrollSpec { stick_bottom: false }).child(list))
 }
 
+// ---------------------------------------------------------------- keymap editor
+
+pub(crate) fn keymap_view(s: &App, t: &tok::Theme) -> El {
+    let p = s.palette_colors();
+    let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut effective: Vec<Vec<String>> = Vec::with_capacity(COMMANDS.len());
+    for cmd in COMMANDS.iter() {
+        let over: Vec<String> = s.config.keys.iter().filter(|(_, a)| a == cmd.id).map(|(c, _)| c.clone()).collect();
+        let keys: Vec<String> = if over.is_empty() { cmd.keys.iter().map(|k| k.to_string()).collect() } else { over };
+        for k in &keys {
+            *counts.entry(k.to_lowercase()).or_insert(0) += 1;
+        }
+        effective.push(keys);
+    }
+    let mut list = col().w_full().gap(2.0);
+    for (i, cmd) in COMMANDS.iter().enumerate() {
+        let keys = &effective[i];
+        let conflict = keys.iter().any(|k| counts.get(&k.to_lowercase()).copied().unwrap_or(0) > 1);
+        let recording = s.key_record == Some(i);
+        let combo_text = if keys.is_empty() { s.t("keymap.none").to_string() } else { keys.join(" / ") };
+        let has_override = s.config.keys.iter().any(|(_, a)| a == cmd.id);
+        let record_label = if recording { s.t("keymap.recording") } else { s.t("keymap.record") };
+        let mut r = row()
+            .key(format!("keymap-row-{i}"))
+            .role("listitem")
+            .label(cmd.id)
+            .w_full()
+            .h(26.0)
+            .items_center()
+            .gap(6.0)
+            .padding(4.0)
+            .radius(4.0)
+            .child(text(s.t(cmd.id)).font(type_::SECTION).color(t.text).w(220.0))
+            .child(text(combo_text).font(type_::MONO_CAPTION).color(if keys.is_empty() { t.text_secondary } else { t.text }).grow(1.0))
+            .child(if conflict { text(s.t("keymap.conflict")).font(type_::SECTION).color(p.accent).w(40.0) } else { text("").font(type_::SECTION).w(40.0) })
+            .child(
+                el()
+                    .key(format!("keymap-record-{i}"))
+                    .role("button")
+                    .label(record_label)
+                    .h(22.0)
+                    .padding(8.0)
+                    .radius(4.0)
+                    .center()
+                    .fill(if recording { p.accent } else { t.control_off })
+                    .child(text(record_label).font(type_::SECTION).color(if recording { p.bg } else { t.text }))
+                    .on_press(move |s: &mut App| {
+                        s.key_record = Some(i);
+                    }),
+            );
+        if has_override {
+            r = r.child(
+                el()
+                    .key(format!("keymap-reset-{i}"))
+                    .role("button")
+                    .label(s.t("keymap.reset"))
+                    .h(22.0)
+                    .padding(8.0)
+                    .radius(4.0)
+                    .center()
+                    .fill(t.control_off)
+                    .child(text(s.t("keymap.reset")).font(type_::SECTION).color(t.text_secondary))
+                    .on_press(move |s: &mut App| {
+                        s.persist_key_override(cmd.id, None);
+                    }),
+            );
+        }
+        if recording {
+            r = r.fill(t.control_off);
+        }
+        list = list.child(r);
+    }
+    let hint = if s.key_record.is_some() { s.t("keymap.recording").to_string() } else { s.t("keymap.hint").to_string() };
+    let hint_color = if s.key_record.is_some() { p.accent } else { t.text_secondary };
+    col()
+        .key("keymap")
+        .w_full()
+        .grow(1.0)
+        .h_full()
+        .padding(28.0)
+        .gap(8.0)
+        .fill(t.bg)
+        .child(
+            row()
+                .w_full()
+                .justify_between()
+                .items_center()
+                .child(text(s.t("keymap.title")).font(type_::TITLE).color(t.text))
+                .child(
+                    el()
+                        .key("keymap-close")
+                        .role("button")
+                        .label(s.t("keymap.close"))
+                        .size(24.0, 24.0)
+                        .radius(5.0)
+                        .center()
+                        .child(text("×").font(type_::LABEL).color(t.text_secondary))
+                        .on_press(|s: &mut App| {
+                            s.key_map_open = false;
+                            s.key_record = None;
+                        }),
+                ),
+        )
+        .child(text(hint).font(type_::SECTION).color(hint_color))
+        .child(col().key("keymap-scroll").w_full().grow(1.0).scroll(ScrollSpec { stick_bottom: false }).child(list))
+}
+
 // ---------------------------------------------------------------- settings
+
+pub(crate) fn git_commit_view(s: &App, t: &tok::Theme) -> El {
+    let p = s.palette_colors();
+    centered_panel(
+        s,
+        t,
+        480.0,
+        col()
+            .w_full()
+            .gap(8.0)
+            .child(text(s.t("git.commit_title")).font(type_::SECTION).color(t.text_secondary))
+            .child(
+                text_input(&s.git_commit, type_::MONO_CAPTION)
+                    .key("git-commit-input")
+                    .single_line()
+                    .grow(1.0)
+                    .h(28.0)
+                    .color(t.text)
+                    .placeholder(s.t("git.commit_placeholder"), t.text_secondary)
+                    .on_edit(|s: &mut App| &mut s.git_commit)
+                    .on_input_key(|s: &mut App, ev: &KeyEvent, tx: &mut Tx| match ev.key {
+                        Key::Enter => {
+                            s.git_commit_now();
+                            tx.focus("editor", false);
+                            true
+                        }
+                        Key::Escape => {
+                            s.git_prompt = false;
+                            tx.focus("editor", false);
+                            true
+                        }
+                        _ => false,
+                    }),
+            )
+            .child(
+                row()
+                    .w_full()
+                    .items_center()
+                    .gap(8.0)
+                    .child(widgets::chip::<App>("git-amend-toggle", s.t("git.amend"), s.git_amend, &p, |s: &mut App| s.git_amend = !s.git_amend))
+                    .child(text(s.t("save_as.hint")).font(type_::SECTION).color(t.text_secondary)),
+            ),
+    )
+}
 
 pub(crate) fn settings_panel(s: &App, t: &tok::Theme) -> El {
     let p = s.palette_colors();
@@ -1344,7 +1495,10 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme) -> El {
         for th in ThemeChoice::ALL {
             let active = s.theme == th;
             let label = theme::theme_label(s.lang, th);
-            chips = chips.child(widgets::segment::<App>(&format!("set-theme-{}", th.name()), label, active, &p, move |s: &mut App| s.theme = th));
+            chips = chips.child(widgets::segment::<App>(&format!("set-theme-{}", th.name()), label, active, &p, move |s: &mut App| {
+                s.theme = th;
+                s.persist("theme", th.name());
+            }));
         }
         body = body.child(widgets::caption(s.t("settings.theme"), &p)).child(chips);
     }
@@ -1371,6 +1525,7 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme) -> El {
                         .on_press_tx(move |s: &mut App, tx: &mut Tx| {
                             s.mono = i;
                             tx.set_font_families(crate::files::SANS_FONTS, crate::files::mono_family(i));
+                            s.persist("font", label);
                         }),
                 );
             }
@@ -1396,7 +1551,10 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme) -> El {
                         .center()
                         .fill(t.control_off)
                         .child(text("−").color(t.text))
-                        .on_press(|s: &mut App| s.zoom = (s.zoom - 0.1).clamp(0.7, 2.0)),
+                        .on_press(|s: &mut App| {
+                            s.zoom = (s.zoom - 0.1).clamp(0.7, 2.0);
+                            s.persist("zoom", &format!("{:.2}", s.zoom));
+                        }),
                 )
                 .child(text(format!("{:.0}%", s.zoom * 100.0)).font(type_::SECTION).color(t.text).grow(1.0).center())
                 .child(
@@ -1409,7 +1567,10 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme) -> El {
                         .center()
                         .fill(t.control_off)
                         .child(text("+").color(t.text))
-                        .on_press(|s: &mut App| s.zoom = (s.zoom + 0.1).clamp(0.7, 2.0)),
+                        .on_press(|s: &mut App| {
+                            s.zoom = (s.zoom + 0.1).clamp(0.7, 2.0);
+                            s.persist("zoom", &format!("{:.2}", s.zoom));
+                        }),
                 )
                 .child(
                     el()
@@ -1422,12 +1583,15 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme) -> El {
                         .center()
                         .fill(t.control_off)
                         .child(text(s.t("common.reset")).font(type_::SECTION).color(t.text_secondary))
-                        .on_press(|s: &mut App| s.zoom = 1.0),
+                        .on_press(|s: &mut App| {
+                            s.zoom = 1.0;
+                            s.persist("zoom", "1.00");
+                        }),
                 ),
         );
     }
 
-    let toggle = |key: &str, label: String, on: bool, p: &theme::Palette, f: fn(&mut App)| {
+    let toggle = |key: &str, label: String, on: bool, p: &theme::Palette, f: &'static dyn Fn(&mut App)| {
         el()
             .key(key)
             .role("button")
@@ -1473,26 +1637,40 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme) -> El {
                 row()
                     .w_full()
                     .gap(3.0)
-                    .child(toggle("set-wrap", wrap_label, s.wrap, &p, |s: &mut App| s.wrap = !s.wrap))
-                    .child(toggle("set-vim", vim_label, s.vim, &p, |s: &mut App| {
+                    .child(toggle("set-wrap", wrap_label, s.wrap, &p, &|s: &mut App| {
+                        s.wrap = !s.wrap;
+                        s.persist("wrap", if s.wrap { "true" } else { "false" });
+                    }))
+                    .child(toggle("set-vim", vim_label, s.vim, &p, &|s: &mut App| {
                         s.vim = !s.vim;
                         s.vim_mode = if s.vim { crate::vim_ops::VimMode::Normal } else { crate::vim_ops::VimMode::Insert };
+                        s.persist("vim", if s.vim { "true" } else { "false" });
                     })),
             )
-            .child(toggle("set-autosave", autosave_label, s.config.auto_save != liditor_core::config::AutoSaveMode::Off, &p, |s: &mut App| {
+            .child(toggle("set-autosave", autosave_label, s.config.auto_save != liditor_core::config::AutoSaveMode::Off, &p, &|s: &mut App| {
                 s.config.auto_save = match s.config.auto_save {
                     liditor_core::config::AutoSaveMode::Off => liditor_core::config::AutoSaveMode::AfterDelay,
                     liditor_core::config::AutoSaveMode::AfterDelay => liditor_core::config::AutoSaveMode::OnFocusChange,
                     liditor_core::config::AutoSaveMode::OnFocusChange => liditor_core::config::AutoSaveMode::Off,
                 };
+                s.persist("auto_save", s.config.auto_save.name());
             }))
-            .child(toggle("set-trim", trim_label, s.config.trim_on_save, &p, |s: &mut App| s.config.trim_on_save = !s.config.trim_on_save))
+            .child(toggle("set-trim", trim_label, s.config.trim_on_save, &p, &|s: &mut App| {
+                s.config.trim_on_save = !s.config.trim_on_save;
+                s.persist("trim_on_save", if s.config.trim_on_save { "true" } else { "false" });
+            }))
             .child(
                 row()
                     .w_full()
                     .gap(3.0)
-                    .child(toggle("set-guides", guides_label, s.config.indent_guides, &p, |s: &mut App| s.config.indent_guides = !s.config.indent_guides))
-                    .child(toggle("set-whitespace", ws_label, s.config.show_whitespace, &p, |s: &mut App| s.config.show_whitespace = !s.config.show_whitespace)),
+                    .child(toggle("set-guides", guides_label, s.config.indent_guides, &p, &|s: &mut App| {
+                        s.config.indent_guides = !s.config.indent_guides;
+                        s.persist("indent_guides", if s.config.indent_guides { "true" } else { "false" });
+                    }))
+                    .child(toggle("set-whitespace", ws_label, s.config.show_whitespace, &p, &|s: &mut App| {
+                        s.config.show_whitespace = !s.config.show_whitespace;
+                        s.persist("show_whitespace", if s.config.show_whitespace { "true" } else { "false" });
+                    })),
             );
     }
 
@@ -1513,7 +1691,10 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme) -> El {
                         .center()
                         .fill(if s.config.tab_width == w { p.accent } else { t.control_off })
                         .child(text(format!("{w}")).font(type_::SECTION).color(if s.config.tab_width == w { p.bg } else { t.text_secondary }))
-                        .on_press(move |s: &mut App| s.config.tab_width = w)
+                        .on_press(move |s: &mut App| {
+                            s.config.tab_width = w;
+                            s.persist("tab_width", &w.to_string());
+                        })
                 })),
         );
     }
@@ -1532,6 +1713,23 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme) -> El {
                 .fill(t.control_off)
                 .child(text(s.current_smoothing().1).font(type_::SECTION).color(t.text))
                 .on_press(|s: &mut App| s.cycle_aa()),
+        );
+    }
+
+    if matches(&["settings.keymap", "keybindings"]) {
+        shown_any = true;
+        body = body.child(
+            el()
+                .key("set-keymap")
+                .role("button")
+                .label(s.t("settings.keymap"))
+                .w_full()
+                .h(26.0)
+                .radius(5.0)
+                .center()
+                .fill(t.control_off)
+                .child(text(s.t("settings.keymap")).font(type_::SECTION).color(t.text))
+                .on_press(|s: &mut App| s.key_map_open = true),
         );
     }
 

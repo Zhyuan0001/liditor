@@ -335,6 +335,7 @@ impl App {
             return;
         }
         let diff = rune_kit::diff::FileDiff::from_texts(format!("{name} · {} → 当前", view.entries[i].0), &snapshot, &current);
+        self.diff_title = format!("{} — {name}", self.t("diff.title"));
         self.diff.set_files(vec![diff]);
         self.diff_open = true;
         self.history = None;

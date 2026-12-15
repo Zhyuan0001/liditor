@@ -1,0 +1,424 @@
+--- a/crates/rune-kit/src/code_editor/mod.rs
++++ b/crates/rune-kit/src/code_editor/mod.rs
+@@ -35,7 +35,7 @@
+ };
+ 
+ use self::bind::{
+-    Bind, CopyFn, FieldMenuBuildFn, FieldMenuPickFn, FocusFn, KeyFn, LensFn, PasteFn,
++    Bind, CopyFn, FieldMenuBuildFn, FieldMenuPickFn, FocusFn, FoldFn, KeyFn, LensFn, PasteFn,
+     SecondaryFn, TxFn, erase_lens, state, typed,
+ };
+ use self::highlight::HighlightSource;
+@@ -59,6 +59,16 @@
+     Styled(ScrollBarStyle),
+ }
+ 
++/// A fold marker drawn in the gutter: the model line that starts a fold and whether it is
++/// currently collapsed. Lines whose number is not visible (hidden inside another fold) simply
++/// get no arrow.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct FoldMarker {
++    /// 0-based line of the fold header in the model text.
++    pub line: u32,
++    pub collapsed: bool,
++}
++
+ /// A multi-line code editor built on [`TextEdit`] and Rune's monospace text input.
+ ///
+ /// Defaults:
+@@ -103,6 +113,8 @@
+     pub(super) state: State,
+     pub(super) extra_spans: Vec<Span>,
+     pub(super) line_fills: Vec<LineFill>,
++    pub(super) folds: Vec<FoldMarker>,
++    fold_fn: Option<FoldFn>,
+     pub(super) caret_color: Option<Color>,
+     pub(super) caret_blink: Option<bool>,
+     pub(super) selection_color: Option<Color>,
+@@ -159,6 +171,8 @@
+             state: State::Rest,
+             extra_spans: Vec::new(),
+             line_fills: Vec::new(),
++            folds: Vec::new(),
++            fold_fn: None,
+             caret_color: None,
+             caret_blink: None,
+             selection_color: None,
+@@ -438,6 +452,20 @@
+         self
+     }
+ 
++    /// Fold markers for the gutter: model lines that start a fold and whether each is
++    /// collapsed. Each visible header gets a clickable arrow (▾ expanded, ▸ collapsed).
++    pub fn folds(mut self, folds: impl IntoIterator<Item = FoldMarker>) -> Self {
++        self.folds = folds.into_iter().collect();
++        self
++    }
++
++    /// Called when a gutter fold arrow is pressed, with the 0-based model line of the header.
++    pub fn on_fold_toggle<S: 'static>(mut self, f: impl Fn(&mut S, u32) + 'static) -> Self {
++        self.bind.get_or_insert_with(typed::<S>);
++        self.fold_fn = Some(Rc::new(move |s, line| f(state::<S>(s), line)));
++        self
++    }
++
+     /// Connects the editor to the app-owned [`TextEdit`].
+     pub fn on_edit<S: 'static>(
+         mut self,
+--- a/crates/rune-kit/src/code_editor/bind.rs
++++ b/crates/rune-kit/src/code_editor/bind.rs
+@@ -11,6 +11,7 @@
+ pub(super) type PasteFn = Rc<dyn Fn(&mut Erased, &ClipboardContent, &mut Tx) -> bool>;
+ pub(super) type CopyFn = Rc<dyn Fn(&mut Erased, bool, &mut Tx) -> Option<ClipboardContent>>;
+ pub(super) type SecondaryFn = SetFn<PointerPress>;
++pub(super) type FoldFn = Rc<dyn Fn(&mut Erased, u32)>;
+ pub(super) type FieldMenuBuildFn = Rc<dyn Fn(&mut Erased, &FieldMenuContext, PopupMenu) -> PopupMenu>;
+ pub(super) type FieldMenuPickFn = Rc<dyn Fn(&mut Erased, &str, &FieldMenuContext, &mut Tx)>;
+ 
+@@ -36,6 +37,7 @@
+     fn field_menu(&self, e: El, build: FieldMenuBuildFn, pick: FieldMenuPickFn) -> El;
+     fn focus_lost(&self, e: El, f: TxFn) -> El;
+     fn focus_change(&self, e: El, f: FocusFn) -> El;
++    fn fold_press(&self, e: El, line: u32, f: FoldFn) -> El;
+ }
+ 
+ pub(super) fn typed<S: 'static>() -> Rc<dyn Bind> {
+@@ -67,4 +69,7 @@
+     }
+     fn focus_lost(&self, e: El, f: TxFn) -> El { self.bind_focus_lost(e, f) }
+     fn focus_change(&self, e: El, f: FocusFn) -> El { self.bind_focus_change(e, f) }
++    fn fold_press(&self, e: El, line: u32, f: FoldFn) -> El {
++        e.on_press(move |s: &mut S| f(s, line))
++    }
+ }
+--- a/crates/rune-kit/src/code_editor/view.rs
++++ b/crates/rune-kit/src/code_editor/view.rs
+@@ -62,6 +62,7 @@
+         ));
+         let runtime_id = rune::current_runtime_id();
+         let show_active_line = self.highlight_active_line && !disabled;
++        let has_folds = !self.folds.is_empty();
+         let plan = if self.line_numbers || show_active_line {
+             let (display_text, display_caret) = display_text_and_caret(&edit);
+             let bytes = display_text.as_bytes();
+@@ -94,7 +95,7 @@
+             let wrap_width = if self.wrap {
+                 cached_wrap_width(runtime_id, site_key).or_else(|| {
+                     let estimated_gutter = if self.line_numbers {
+-                        gutter_width_for_lines(gutter_lines, style)
++                        gutter_width_for_lines(gutter_lines, style) + if has_folds { super::gutter::FOLD_COL_W } else { 0.0 }
+                     } else {
+                         0.0
+                     };
+@@ -111,6 +112,7 @@
+                 wrap_width,
+                 self.line_numbers,
+                 numbers.as_deref(),
++                &self.folds,
+             )
+         } else {
+             GutterPlan::default()
+@@ -197,6 +199,8 @@
+         }
+ 
+         // Attach interactive handlers when enabled.
++        let fold_bind = self.bind.clone();
++        let fold_fn = self.fold_fn.clone();
+         if !disabled && let Some(bind) = self.bind {
+             let edit_opts = EditOptions {
+                 indent: self.indent,
+@@ -327,7 +331,11 @@
+ 
+         let mut body = row().key("body").w_full().items_start();
+         if self.line_numbers {
+-            body = body.child(build_gutter(k, &plan, style, PAD_Y, min_inner, active_bg));
++            let arrows = match (&fold_bind, &fold_fn) {
++                (Some(bind), Some(f)) => Some((bind.as_ref() as &dyn crate::code_editor::bind::Bind, f)),
++                _ => None,
++            };
++            body = body.child(build_gutter(k, &plan, style, PAD_Y, min_inner, active_bg, arrows));
+         }
+         body = body.child(code_slot);
+ 
+--- a/crates/rune-kit/src/code_editor/gutter.rs
++++ b/crates/rune-kit/src/code_editor/gutter.rs
+@@ -8,12 +8,16 @@
+ 
+ use rune::{Align, Color, El, MotionIntent, Span, Spring, TextStyle, col, el, text};
+ 
++use super::bind::{Bind, FoldFn};
++use super::FoldMarker;
+ use crate::Kit;
+ use crate::budget::Budget;
+ use crate::syntax::hash_of;
+ 
+ /// Horizontal padding inside the line-number gutter (left and right of the digits).
+ pub(super) const GUTTER_PAD_X: f32 = 10.0;
++/// Width reserved for fold arrows in front of the line numbers.
++pub(super) const FOLD_COL_W: f32 = 14.0;
+ 
+ /// Maximum cached wrap-width entries per thread.
+ const MAX_WRAP_WIDTHS: usize = 64;
+@@ -91,6 +95,8 @@
+     pub(super) active_num_range: Range<usize>,
+     pub(super) active_y: f32,
+     pub(super) active_h: f32,
++    /// Fold arrows: `(y offset in points, model line, collapsed)`.
++    pub(super) arrows: Vec<(f32, u32, bool)>,
+ }
+ 
+ impl GutterPlan {
+@@ -104,6 +110,7 @@
+         wrap_width: Option<f32>,
+         format_numbers: bool,
+         numbers: Option<&[u32]>,
++        folds: &[FoldMarker],
+     ) -> GutterPlan {
+         let line_count = line_count.max(1);
+         let active_line = active_line.min(line_count - 1);
+@@ -127,18 +134,21 @@
+                 active_num_range: 0..0,
+                 active_y,
+                 active_h,
++                arrows: Vec::new(),
+             };
+         }
+ 
+         // Folded documents show model line numbers; size the gutter for the largest number shown.
+         let max_number = numbers.and_then(|n| n.iter().copied().max()).map(|m| m as usize).unwrap_or(line_count).max(line_count);
+         let digits = digit_count(max_number).max(2);
+-        let gutter_width = gutter_width_for_lines(max_number, style);
++        let fold_w = if folds.is_empty() { 0.0 } else { FOLD_COL_W };
++        let gutter_width = gutter_width_for_lines(max_number, style) + fold_w;
+         let mut gutter_text = String::with_capacity(line_count * (digits + 1));
+         let mut active_num_range = 0..0;
+         let mut visual_row = 0usize;
+         let mut active_y = 0.0f32;
+         let mut active_h = line_px;
++        let mut arrows: Vec<(f32, u32, bool)> = Vec::new();
+ 
+         for i in 0..line_count {
+             let rows = visual_rows.as_deref().map_or(1, |v| v[i]);
+@@ -146,6 +156,13 @@
+                 active_y = visual_row as f32 * line_px;
+                 active_h = rows as f32 * line_px;
+             }
++            if !folds.is_empty() {
++                // `numbers` are 1-based model line numbers; `FoldMarker::line` is 0-based.
++                let model_line = numbers.and_then(|n| n.get(i)).copied().map_or(i as u32, |n| n.saturating_sub(1));
++                if let Some(m) = folds.iter().find(|m| m.line == model_line) {
++                    arrows.push((visual_row as f32 * line_px, m.line, m.collapsed));
++                }
++            }
+             let num_start = gutter_text.len();
+             let shown = numbers.and_then(|n| n.get(i)).copied().unwrap_or((i + 1) as u32);
+             write!(&mut gutter_text, "{shown}").ok();
+@@ -168,6 +185,7 @@
+             active_num_range,
+             active_y,
+             active_h,
++            arrows,
+         }
+     }
+ }
+@@ -236,13 +254,15 @@
+     pad_y: f32,
+     min_inner_h: f32,
+     active_bg: Option<Color>,
++    fold_arrows: Option<(&dyn Bind, &FoldFn)>,
+ ) -> El {
+     let mut numbers = text(plan.gutter_text.clone())
+         .key("gutter-numbers")
+         .font(style)
+         .align(Align::End)
+         .color(k.c.text_faint)
+-        .w_full();
++        .w_full()
++        .pl(if plan.arrows.is_empty() { 0.0 } else { FOLD_COL_W });
+     if active_bg.is_some() && plan.active_num_range.start < plan.active_num_range.end {
+         numbers = numbers.spans(vec![
+             Span::new(plan.active_num_range.start, plan.active_num_range.end).color(k.c.text_base),
+@@ -271,5 +291,23 @@
+         );
+     }
+ 
++    for &(y, line, collapsed) in &plan.arrows {
++        let glyph = if collapsed { "▸" } else { "▾" };
++        let mut arrow = el()
++            .key(format!("fold-{line}"))
++            .role("button")
++            .label(if collapsed { "unfold" } else { "fold" })
++            .absolute(0.0, pad_y + y)
++            .w(FOLD_COL_W)
++            .h(style.line_px())
++            .radius(3.0)
++            .center()
++            .hover_fill(k.c.hover)
++            .child(text(glyph).color(k.c.text_muted));
++        if let Some((bind, f)) = fold_arrows {
++            arrow = bind.fold_press(arrow, line, f.clone());
++        }
++        gutter = gutter.child(arrow);
++    }
+     gutter.child(numbers)
+ }
+--- a/crates/rune-kit/src/code_editor/tests.rs
++++ b/crates/rune-kit/src/code_editor/tests.rs
+@@ -773,8 +773,8 @@
+ 
+     // GutterPlan with format_numbers=false skips string formatting while matching active geometry.
+     let style = k.ty.mono;
+-    let p_num = gutter::GutterPlan::build("a\nb\nc", 3, style, 2, None, true, None);
+-    let p_no_num = gutter::GutterPlan::build("a\nb\nc", 3, style, 2, None, false, None);
++    let p_num = gutter::GutterPlan::build("a\nb\nc", 3, style, 2, None, true, None, &[]);
++    let p_no_num = gutter::GutterPlan::build("a\nb\nc", 3, style, 2, None, false, None, &[]);
+     assert!(p_no_num.gutter_text.is_empty());
+     assert_eq!(p_no_num.active_y, p_num.active_y);
+     assert_eq!(p_no_num.active_h, p_num.active_h);
+--- a/crates/rune/src/runtime/selection/click.rs
++++ b/crates/rune/src/runtime/selection/click.rs
+@@ -47,6 +47,8 @@
+     capture: Capture,
+     /// Queued press/drag steps paired with `Action::Focus` entries in `Runtime::queue`.
+     steps: VecDeque<(String, Step)>,
++    /// Model byte of the corner a Shift+Alt (column / box) selection drag started from.
++    column: Option<usize>,
+ }
+ 
+ impl InputClick {
+@@ -63,6 +65,7 @@
+     pub(in crate::runtime) fn clear(&mut self) {
+         self.presses.clear();
+         self.capture = Capture::Free;
++        self.column = None;
+         self.cancel_drag_steps();
+     }
+ 
+@@ -88,6 +91,7 @@
+ 
+     /// The press released: whether it was an input-selection press.
+     pub(in crate::runtime) fn end_press(&mut self) -> bool {
++        self.column = None;
+         matches!(std::mem::take(&mut self.capture), Capture::Held { .. })
+     }
+ 
+@@ -99,6 +103,67 @@
+     }
+ }
+ 
++/// 0-based line containing `byte`.
++fn line_of_byte(text: &str, byte: usize) -> usize {
++    let byte = byte.min(text.len());
++    text.as_bytes()[..byte].iter().filter(|b| **b == b'\n').count()
++}
++
++/// Byte offset where `line` starts.
++fn line_start_byte(text: &str, line: usize) -> usize {
++    if line == 0 {
++        return 0;
++    }
++    let mut seen = 0usize;
++    for (i, b) in text.bytes().enumerate() {
++        if b == b'\n' {
++            seen += 1;
++            if seen == line {
++                return i + 1;
++            }
++        }
++    }
++    text.len()
++}
++
++/// Byte offset where `line` ends, excluding its newline.
++fn line_end_byte(text: &str, line: usize) -> usize {
++    let start = line_start_byte(text, line);
++    text[start..].find('\n').map_or(text.len(), |i| start + i)
++}
++
++fn char_col_in(text: &str, line_start: usize, byte: usize) -> usize {
++    let byte = byte.clamp(line_start, text.len());
++    text[line_start..byte].chars().count()
++}
++
++fn byte_at_char_col(text: &str, line_start: usize, line_end: usize, col: usize) -> usize {
++    text[line_start..line_end].char_indices().nth(col).map_or(line_end, |(i, _)| line_start + i)
++}
++
++/// One selection per line in the rectangle spanned by the drag from `anchor` to `head`: every
++/// line takes the character columns between the two corners (clamped to the line's length).
++fn column_carets(text: &str, anchor: usize, head: usize) -> Vec<crate::edit::Caret> {
++    let anchor = anchor.min(text.len());
++    let head = head.min(text.len());
++    let (la, lb) = (line_of_byte(text, anchor), line_of_byte(text, head));
++    let (l1, l2) = if la <= lb { (la, lb) } else { (lb, la) };
++    let anchor_line_start = line_start_byte(text, la);
++    let head_line_end = line_end_byte(text, lb);
++    let anchor_col = char_col_in(text, anchor_line_start, anchor.min(anchor_line_start + (line_end_byte(text, la) - anchor_line_start)));
++    let head_col = char_col_in(text, line_start_byte(text, lb), head.min(head_line_end));
++    let (lo, hi) = (anchor_col.min(head_col), anchor_col.max(head_col));
++    let mut out = Vec::with_capacity(l2 - l1 + 1);
++    for line in l1..=l2 {
++        let s = line_start_byte(text, line);
++        let e = line_end_byte(text, line);
++        let a = byte_at_char_col(text, s, e, lo);
++        let b = byte_at_char_col(text, s, e, hi);
++        out.push(crate::edit::Caret::selection(a, b));
++    }
++    out
++}
++
+ pub(in crate::runtime) fn hit(e: &crate::edit::TextEdit, l: TextFlow<'_>, x: f32, y: f32, s: f32, single: bool) -> Hit {
+     let h = (l.height() - 1e-3).max(0.0);
+     let ys = if single || x < 0.0 { (y * s).clamp(0.0, h) } else { (y * s).max(0.0) };
+@@ -480,11 +545,30 @@
+                         return true;
+                     }
+                     let before = e.carets();
++                    let alt = self.kbd.held_mods.alt;
++                    self.edit.input_click.column = None;
+                     {
+                         let mut e = EditOverrideGuard::new(e, overrides);
+                         if let (Some(l), Some([tx, ty])) = (layout, point) {
+                             let h = hit(&e, l.view(), tx, ty, s, single);
+-                            if shift {
++                            if alt && shift && clicks == 1 && !touch {
++                                // Shift+Alt press starts a column (box) selection; the caret
++                                // rectangle grows while the press drags (see Step::Drag).
++                                self.edit.input_click.column = Some(h.caret);
++                                e.set_selection(h.caret, h.caret);
++                            } else if alt && !shift && !touch {
++                                // Alt+Click adds a caret — or a word/line selection on a
++                                // double/triple Alt+Click — next to the ones already placed.
++                                let unit = match clicks {
++                                    1 => Unit::Char,
++                                    2 => Unit::Word,
++                                    _ => Unit::Paragraph,
++                                };
++                                let origin = unit_at(&e, h, unit);
++                                self.edit.input_click.unit = unit;
++                                self.edit.input_click.origin = origin;
++                                e.add_selection(origin.0, origin.1);
++                            } else if shift {
+                                 let anchor = e.anchor;
+                                 self.edit.input_click.unit = Unit::Char;
+                                 self.edit.input_click.origin = (anchor, anchor);
+@@ -533,9 +617,16 @@
+                     {
+                         let mut e = EditOverrideGuard::new(e, overrides);
+                         let h = hit(&e, l.view(), tx, ty, s, single);
+-                        let at = unit_at(&e, h, self.edit.input_click.unit);
+-                        let (anchor, focus) = extend(self.edit.input_click.origin, at);
+-                        e.set_selection(anchor, focus);
++                        if let Some(anchor) = self.edit.input_click.column {
++                            let carets = column_carets(&e.text, anchor, h.caret);
++                            if let Some((primary, secondary)) = carets.split_first() {
++                                e.set_carets(*primary, secondary.iter().copied());
++                            }
++                        } else {
++                            let at = unit_at(&e, h, self.edit.input_click.unit);
++                            let (anchor, focus) = extend(self.edit.input_click.origin, at);
++                            e.set_selection(anchor, focus);
++                        }
+                     }
+                     if e.carets() == before {
+                         return false;

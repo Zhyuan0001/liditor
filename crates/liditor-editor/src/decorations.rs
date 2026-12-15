@@ -86,6 +86,125 @@ pub fn word_highlight_spans(text: &str, caret: usize, bg: Color, limit: usize) -
     out
 }
 
+/// One background span per indentation guide stop on every line: the whitespace character that
+/// sits at column `tab_width`, `2 * tab_width`, … inside the line's leading indentation. Drawn
+/// with a low-opacity background it reads as a vertical guide column. At most `max_lines` lines
+/// and 40 000 spans are produced.
+pub fn indent_guide_spans(text: &str, tab_width: usize, color: Color, max_lines: usize) -> Vec<Span> {
+    let tw = tab_width.max(1);
+    let mut out = Vec::new();
+    let mut line_start = 0usize;
+    for (n, line) in text.split('\n').enumerate() {
+        if n >= max_lines || out.len() >= 40_000 {
+            break;
+        }
+        let mut col = 0usize;
+        for (i, ch) in line.char_indices() {
+            match ch {
+                ' ' => {
+                    if col > 0 && col % tw == 0 {
+                        out.push(Span::new(line_start + i, line_start + i + 1).bg(color, 0.0));
+                    }
+                    col += 1;
+                }
+                '\t' => {
+                    let width = tw - col % tw;
+                    if col > 0 && col % tw == 0 {
+                        out.push(Span::new(line_start + i, line_start + i + 1).bg(color, 0.0));
+                    }
+                    col += width;
+                }
+                _ => break,
+            }
+        }
+        line_start += line.len() + 1;
+    }
+    out
+}
+
+/// Colour brackets by nesting depth, cycling through `colors` (3 entries). Every matched pair's
+/// two brackets receive the depth colour of the pair; unmatched brackets are left alone. A
+/// deliberately simple scanner: brackets inside strings or comments are coloured as well.
+pub fn bracket_color_spans(text: &str, colors: [Color; 3], max_pairs: usize) -> Vec<Span> {
+    let mut stack: Vec<(u8, usize)> = Vec::new();
+    let mut out = Vec::new();
+    let mut pairs = 0usize;
+    for (i, b) in text.bytes().enumerate() {
+        let open = match b {
+            b'(' => Some(b')'),
+            b'[' => Some(b']'),
+            b'{' => Some(b'}'),
+            _ => None,
+        };
+        if let Some(close) = open {
+            stack.push((close, i));
+            continue;
+        }
+        if matches!(b, b')' | b']' | b'}') {
+            if let Some(pos) = stack.iter().rposition(|(c, _)| *c == b) {
+                let (_, at) = stack[pos];
+                stack.truncate(pos);
+                let depth = stack.len();
+                let color = colors[depth % colors.len()];
+                out.push(Span::new(at, at + 1).color(color));
+                out.push(Span::new(i, i + 1).color(color));
+                pairs += 1;
+                if pairs >= max_pairs {
+                    break;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Byte offset of the bracket matching the one at (or immediately before) the caret.
+pub fn matching_bracket(text: &str, caret: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let at = caret.min(text.len());
+    let (pos, b) = if at < bytes.len() && matches!(bytes[at], b'(' | b')' | b'[' | b']' | b'{' | b'}') {
+        (at, bytes[at])
+    } else if at > 0 && matches!(bytes[at - 1], b'(' | b')' | b'[' | b']' | b'{' | b'}') {
+        (at - 1, bytes[at - 1])
+    } else {
+        return None;
+    };
+    let (open, close, forward) = match b {
+        b'(' => (b'(', b')', true),
+        b')' => (b'(', b')', false),
+        b'[' => (b'[', b']', true),
+        b']' => (b'[', b']', false),
+        b'{' => (b'{', b'}', true),
+        b'}' => (b'{', b'}', false),
+        _ => return None,
+    };
+    let mut depth = 0usize;
+    if forward {
+        for (i, c) in bytes.iter().enumerate().skip(pos) {
+            if *c == open {
+                depth += 1;
+            } else if *c == close {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
+        }
+    } else {
+        for i in (0..=pos).rev() {
+            if bytes[i] == close {
+                depth += 1;
+            } else if bytes[i] == open {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -115,6 +234,44 @@ mod tests {
         let spans = word_highlight_spans(text, 0, c(0.5), 100);
         let ranges: Vec<_> = spans.iter().map(|s| (s.start as usize)..(s.end as usize)).collect();
         assert_eq!(ranges, vec![0..3, 12..15]);
+    }
+
+    #[test]
+    fn indent_guides_cover_stops() {
+        let text = "fn a() {\n    x\n        y\n\tz\n}";
+        let spans = indent_guide_spans(text, 4, c(0.6), 100);
+        // Only the 8-space line has a whitespace character starting at a guide stop (column 4).
+        let ranges: Vec<(usize, usize)> = spans.iter().map(|s| (s.start as usize, s.end as usize)).collect();
+        assert_eq!(ranges, vec![(19, 20)]);
+        // A 12-space line gets guides at columns 4 and 8.
+        let twelve = indent_guide_spans("            z", 4, c(0.6), 10);
+        let ranges: Vec<(usize, usize)> = twelve.iter().map(|s| (s.start as usize, s.end as usize)).collect();
+        assert_eq!(ranges, vec![(4, 5), (8, 9)]);
+    }
+
+    #[test]
+    fn bracket_colours_cycle_by_depth() {
+        let text = "f(a, [b])";
+        let cols = [c(0.4), c(0.6), c(0.8)];
+        let spans = bracket_color_spans(text, cols, 100);
+        assert_eq!(spans.len(), 4);
+        assert_eq!((spans[0].start, spans[0].end), (5, 6));
+        assert_eq!(spans[0].color, Some(cols[1]));
+        assert_eq!(spans[1].color, Some(cols[1]));
+        assert_eq!(spans[2].color, Some(cols[0]));
+        assert_eq!(spans[3].color, Some(cols[0]));
+        assert!(bracket_color_spans("(((", cols, 100).is_empty());
+    }
+
+    #[test]
+    fn matching_bracket_both_directions() {
+        let text = "a(b[c]d)e";
+        assert_eq!(matching_bracket(text, 1), Some(7));
+        assert_eq!(matching_bracket(text, 8), Some(1));
+        assert_eq!(matching_bracket(text, 3), Some(5));
+        assert_eq!(matching_bracket(text, 4), Some(5));
+        assert_eq!(matching_bracket(text, 6), Some(3));
+        assert_eq!(matching_bracket("abc", 1), None);
     }
 
     #[test]

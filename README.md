@@ -2,8 +2,8 @@
 
 介于记事本与 IDE 之间的原生轻量代码编辑器：一个窗口、多标签、懒加载文件树、语法高亮、
 支持大小写/全词/正则开关的查找替换与项目搜索、编码/EOL/BOM 处理、真正的命令面板、四套主题、
-Markdown 实时预览、完整能力的 LSP 客户端（诊断/悬停/补全/签名/引用/符号/格式化/重命名/代码操作）
-以及常用 Vim 子集。界面完全由 [Rune](https://github.com/anomalyco/rune) 绘制，没有 Electron、
+Markdown 实时预览、完整能力的 LSP 客户端（诊断/悬停/补全/签名/引用/符号/格式化/重命名/代码操作）、
+内置 Git 工作流（暂存/提交/差异/blame）以及常用 Vim 子集。界面完全由 [Rune](https://github.com/anomalyco/rune) 绘制，没有 Electron、
 没有 WebView、没有 Web 打包产物，单二进制、本地优先、零遥测。
 
 **当前状态：0.3.0 重构版（开发中）** —— 仓库已从单 crate 迁移为 Cargo workspace，界面默认简体中文，
@@ -15,7 +15,7 @@ Markdown 实时预览、完整能力的 LSP 客户端（诊断/悬停/补全/签
 - **做**：无插件状态下的 VS Code / Zed 编辑与查看核心——编辑、多光标、折叠、文件树、标签与分屏、
   查找/项目搜索、Markdown 预览、Vim 子集、LSP 全能力、主题与中英切换、会话恢复/本地历史。
 - **不做**：扩展/插件市场、AI/Agent、协作、远程开发、调试器、集成终端。
-- **Git 集成**：按 Zed/VS Code 的方式在后续阶段实现（侧栏已预留源代码管理入口）。
+- **Git 集成**：命令行 `git` 的内置工作流 MVP（暂存/提交/差异/blame），不内嵌 libgit2、不做合并/变基 UI。
 - 仅支持 Windows x64 与 Linux x86_64；不提供 macOS 制品。
 
 ## 仓库结构（Cargo workspace）
@@ -36,13 +36,14 @@ docs/               公开文档（Windows 手工验证清单等）
 ## 功能（0.3.0）
 
 - **文件与工作区** — 打开文件/文件夹、懒加载文件树（`.gitignore` 感知，跳过隐藏与 `target`/`node_modules`）、
-  新建文件/文件夹、重命名、删除（二次确认）、最近文件欢迎页。
+  新建文件/文件夹、重命名、删除（二次确认）、按路径关键词过滤文件树、最近文件/最近工作区欢迎页。
 - **编辑** — Tab/Shift+Tab 软制表符、Alt+↑/↓ 移动行、Shift+Alt+Down 复制行、Ctrl+L 选行、
   Ctrl+/ 切换行注释、清除行尾空白、撤销/重做、多光标（Ctrl+D 下一个匹配、Ctrl+Shift+L 全部匹配、
-  Ctrl+Alt+↑/↓ 增删上下光标、Ctrl+U 撤销上一个光标）、Vim 子集（Normal/Insert/Visual、操作符/文本对象/
-  计数/重复/`:s`、`:e`、`:bn`、`:bp`）。
+  Ctrl+Alt+↑/↓ 增删上下光标、Ctrl+U 撤销上一个光标、Alt+Click 追加光标、Shift+Alt+拖动列选择）、
+  Vim 子集（Normal/Insert/Visual、操作符/文本对象/计数/重复/`:s`、`:e`、`:bn`、`:bp`）。
+- **渲染辅助** — 缩进参考线、配对括号彩虹着色、光标所在括号匹配高亮、跳到匹配括号命令。
 - **折叠** — 缩进、Markdown 标题、`#region`/`#endregion` 与 LSP `foldingRange` 合并；
-  折叠/展开/切换/全部折叠/全部展开命令与行内 `…` 省略提示。
+  折叠/展开/切换/全部折叠/全部展开命令、行内 `…` 省略提示，以及 gutter 处的 ▾/▸ 折叠箭头可直接点击折叠/展开。
 - **查找与搜索** — 文件内查找替换（`Aa` 大小写、`ab` 全词、`.*` 正则、`$1` 捕获替换、全部替换单步撤销）、
   项目搜索（忽略规则、跳过二进制与 >2 MB 文件、每行首命中、300 条上限）、选区预填。
 - **命令面板与快速打开** — `Ctrl+P` 快速打开（`>` 命令、`:` 行[:列]、`@` 文件符号、`#` 工作区符号、`?` 帮助），
@@ -55,7 +56,13 @@ docs/               公开文档（Windows 手工验证清单等）
   LF/CRLF、BOM 切换、外部修改检测（干净缓冲自动重载，脏缓冲冲突提示：重载/覆盖）、
   非 UTF-8 无指定编码时只读保护、保存时可选清除行尾空白、自动保存（off / afterDelay / onFocusChange）。
 - **恢复与历史** — 会话恢复（缓冲区、光标、外观、语言、Vim、脏缓冲备份 Hot Exit）、最近工作区、本地历史快照浏览器（与当前比较 / 恢复）、与已保存内容比较（差异视图）。
-- **源代码管理（只读）** — 侧栏 Git 页签读取 `git status --porcelain=v2`：分支、暂存的更改 / 更改 / 未跟踪列表与状态徽标，点击打开文件；状态栏显示分支。暂存/提交/diff/blame 属后续阶段。
+- **源代码管理（Git 工作流）** — 侧栏 Git 页签基于命令行 `git`：分支与状态徽标（`git status --porcelain=v2`）、
+  暂存/取消暂存单个文件或全部、提交信息输入框（Enter 提交）与 amend 切换、提交结果提示；点击文件打开，
+  差异按钮复用内置差异视图查看暂存区/工作区改动（`Git 差异 — 文件 (暂存区/工作区)`）；状态栏在当前行显示内联 blame（作者 · 提交摘要）。
+- **设置持久化与键位编辑** — 主题、语言、字体、缩放、换行、Vim、自动保存、修剪空白、缩进参考线、空白显示、制表符宽度
+  在界面中修改即写回 `config.toml`（保留注释与其他键）；键位编辑器列出全部命令与当前快捷键，点击“录制”按下新组合键即写入 `[keys]`，
+  可重置；组合键与其他命令重复时标记“冲突”。
+- **标签** — 预览标签单击复用、可固定（`◆` 标记，关闭其他/已保存时跳过固定标签）、分屏（`Ctrl+\`）、关闭/重开/关闭其他/关闭已保存/关闭右侧。
 - **界面** — 默认简体中文、英文实时切换；可搜索的设置面板；四主题：极夜 Night（默认）、白昼 Day、幻境 Mirage、暖棕 Gruvbox；
   5 档等宽字体、缩放、平滑、换行；6 个下拉菜单（文件/编辑/选择/视图/转到/帮助）；Markdown 预览可拖分隔条、随输入 180 ms 防抖刷新。
 
@@ -63,10 +70,11 @@ docs/               公开文档（Windows 手工验证清单等）
 
 ```
 文件     Ctrl+N 新建 · Ctrl+O 打开文件 · Ctrl+Shift+O 打开文件夹 · Ctrl+S 保存 · Ctrl+Shift+S 另存为
-         Ctrl+Shift+R 从磁盘重载 · Ctrl+W 关闭标签 · Ctrl+Shift+T 重开标签 · Ctrl+B 侧栏
+         Ctrl+Shift+R 从磁盘重载 · Ctrl+W 关闭标签 · Ctrl+Shift+T 重开标签 · Ctrl+B 侧栏 · Ctrl+\ 分屏
 查找     Ctrl+F 查找 · Ctrl+H 替换 · Ctrl+Shift+F 项目搜索 · Ctrl+G 转到行
 面板     Ctrl+P 快速打开 · Ctrl+Shift+P / F1 命令面板 · Ctrl+R 文件符号 · Ctrl+Alt+T 工作区符号
-编辑     Ctrl+D 下一个匹配 · Ctrl+Shift+L 全部匹配 · Ctrl+Alt+↑/↓ 添加光标 · Ctrl+/ 注释
+编辑     Ctrl+D 下一个匹配 · Ctrl+Shift+L 全部匹配 · Ctrl+Alt+↑/↓ 添加光标 · Alt+Click 加光标 · Shift+Alt+拖动列选
+         Ctrl+/ 注释 · 键位编辑器与 Git 提交命令见命令面板（Ctrl+Shift+P）
          Alt+↑/↓ 移动行 · Shift+Alt+Down 复制行 · Ctrl+Shift+K 删除行 · Ctrl+L 选行
 语言     F12 定义 · Alt+F12 Peek · Shift+F12 引用 · Ctrl+F12 实现 · Ctrl+K 悬停 · Ctrl+Space 补全
          Ctrl+Shift+Space 签名 · F2 重命名 · Shift+Alt+F 格式化 · Ctrl+. 代码操作 · F8/Shift+F8 诊断
@@ -115,9 +123,9 @@ lua = "off"
 
 ## 已知限制（0.3.0 开发版）
 
-- 折叠显示由 `patches/rune/` 的原行号补丁支撑（`scripts/setup-rune.sh` 会自动应用）；未应用补丁时折叠后的 gutter 会按可见行重新编号。gutter 折叠箭头与点击折叠待后续 Rune 补丁。
-- 多光标指针手势（Alt+Click、列选择）待 Rune 编辑器扩展；键盘多光标已可用。
-- Git 写操作（暂存/提交/hunk/diff/blame）、代码片段、Minimap/Sticky Scroll/缩进参考线绘制、键位录制编辑器、跨文件替换 diff 预览在后续阶段。
+- 折叠后的原行号映射、gutter 折叠箭头与点击、`Alt+Click`/`Shift+Alt+拖动` 列选择由 `patches/rune/` 的 0001/0002 补丁提供（`scripts/setup-rune.sh` 会自动应用；未打补丁时退化为旧行为）。
+- Git：按文件/全部暂存或取消暂存，未实现按 hunk/行暂存、丢弃更改确认、编辑器 gutter 变更标记；提交/amend 依赖本机 `git` 与已配置的作者身份。
+- 标签拖拽重排、多于两栏的分屏、文件树键盘导航与右键菜单、代码片段、Minimap/Sticky Scroll、跨文件替换 diff 预览在后续阶段。
 - Linux 无硬件 GPU 时使用软件 Vulkan（lavapipe）；`scripts/setup-env.sh` 帮助准备环境。
 - IME 与 HiDPI 仅在 Linux/X11 上验证；Windows 由 CI 构建，真机检查清单见 `docs/windows-verification.md`。
 
@@ -129,7 +137,7 @@ Rune 检出需位于本仓库同级的 `../rune`（固定 rev 见 `Cargo.toml` �
 bash scripts/setup-rune.sh               # 检出固定 rev 的 ../rune 并应用 patches/rune 补丁
 source ~/rune-env/env.sh                 # 无 GPU 机器：Vulkan loader + lavapipe
 cargo build -p liditor-app               # 产物 target/debug/liditor
-cargo test -p liditor-core -p liditor-lsp -p liditor-editor -p liditor-ui
+cargo test -p liditor-core -p liditor-lsp -p liditor-editor -p liditor-ui -p liditor-app
 python3 tests/smoke.py target/debug/liditor --fast
 python3 tests/smoke.py target/debug/liditor --only=find
 ```

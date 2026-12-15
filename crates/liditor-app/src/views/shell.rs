@@ -148,7 +148,8 @@ fn tab(s: &App, i: usize, t: &tok::Theme) -> El {
         .child(text("×").font(type_::LABEL).color(t.text_secondary))
         .on_press(move |s: &mut App| s.close(i));
     let preview_mark = if d.preview { "◌ " } else { "" };
-    let title = format!("{preview_mark}{}", d.name);
+    let pin_mark = if d.pinned { "◆ " } else { "" };
+    let title = format!("{preview_mark}{pin_mark}{}", d.name);
     col()
         .key(format!("tab-{i}"))
         .role("tab")
@@ -229,6 +230,10 @@ pub(crate) fn status_text(s: &App, line: usize, column: usize, selected: usize) 
     if !problems.is_empty() {
         out.push_str("    ");
         out.push_str(&problems);
+    }
+    if let Some(blame) = &s.blame {
+        out.push_str("    ");
+        out.push_str(&blame.chars().take(46).collect::<String>());
     }
     out
 }
