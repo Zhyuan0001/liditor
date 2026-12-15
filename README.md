@@ -1,7 +1,7 @@
 # Liditor
 
 介于记事本与 IDE 之间的原生轻量代码编辑器：一个窗口、多标签、懒加载文件树、语法高亮、
-支持大小写/全词/正则开关的查找替换与项目搜索、编码/EOL/BOM 处理、真正的命令面板、四套主题、
+支持大小写/全词/正则开关的查找替换与项目搜索、编码/EOL/BOM 处理、真正的命令面板、十套主题、
 Markdown 实时预览、完整能力的 LSP 客户端（诊断/悬停/补全/签名/引用/符号/格式化/重命名/代码操作）、
 内置 Git 工作流（暂存/提交/差异/blame）以及常用 Vim 子集。界面完全由 [Rune](https://github.com/anomalyco/rune) 绘制，没有 Electron、
 没有 WebView、没有 Web 打包产物，单二进制、本地优先、零遥测。
@@ -25,7 +25,7 @@ crates/
   liditor-core/     纯逻辑，无 Rune 依赖：文本/UTF-16 换算、编码、搜索、glob/ignore、折叠、配置、会话、注释（cargo test 快速通过）
   liditor-lsp/      LSP 协议层与客户端：JSON-RPC 帧、能力探测、全部常用请求与 WorkspaceEdit 解析（无 Rune 依赖）
   liditor-editor/   Rune CodeEditor 之上的编辑操作、折叠显示与 Span 装饰
-  liditor-ui/       i18n 中英文案表、命令表、4 套主题 token、可复用组件
+  liditor-ui/       i18n 中英文案表、命令表、10 套主题 token、可复用组件
   liditor-app/      二进制入口 `liditor`：应用状态、服务编排、视图（shell/sidebar/editor/overlays/*）与按键分发
 assets/             图标源 SVG、多尺寸 PNG/ICO、图标概念稿
 tests/              tests/smoke.py 无头回归 + tests/fake_lsp.py 替身语言服务器
@@ -45,7 +45,7 @@ docs/               公开文档（Windows 手工验证清单、架构与平台�
   `^` `e` `gg`/`G`（带计数）、`f`/`t`/`F`/`T`、`J`、`~`、`X`/`D`/`C`/`s`/`S`/`r<char>`、`>>`/`<<` 缩进）。
 - **渲染辅助** — 缩进参考线、配对括号彩虹着色、光标所在括号匹配高亮、跳到匹配括号命令。
 - **界面尺寸（自适应密度）** — 默认 `ui_density = "auto"`：随窗口宽度放大整体字号、行高、控件与面板（<760pt 紧凑 1.0×，<1100 1.08×，<1500 1.16×，<1900 1.24×，≥1900 1.32×），并与系统 DPI 逻辑缩放叠加；设置“外观 → 界面尺寸”可固定为 紧凑/舒适(1.16×)/大(1.32×)；默认窗口 1320×880；与“缩放”相乘做细调。
-- **个性化** — 主题 4 套、7 种强调色（`accent = "#RRGGBB"` 覆盖当前主题强调色与选中色，可恢复默认）、
+- **个性化** — 主题 10 套（6 深 4 浅：极夜 Night、白昼 Day、幻境 Mirage、暖棕 Gruvbox、北境 Nord、东京夜 Tokyo Night、摩卡 Catppuccin Mocha、拿铁 Catppuccin Latte、日光 Solarized Light、素白 One Light；设置中以缩略预览卡展示迷你编辑器配色与深浅标记）、7 种强调色（`accent = "#RRGGBB"` 覆盖当前主题强调色与选中色，可恢复默认）、
   9 档等宽字体预设 + **自定义字体列表**（`font_primary` 英文/等宽主字体、`font_fallback` 中文/回退字体，均支持逗号分隔多字体按优先级；设置里直接输入或从“本机字体”列表点击“主/回退”选用；`fc-list`/Windows 注册表自动发现本机字体；自定义时自动追加平台默认 CJK 回退与 `monospace`；可一键恢复预设）、
   **字体抗锯齿/平滑选择**（`font_smoothing = "auto" | "gray" | "dilated" | "rgb" | "off" | "slug"`，默认跟随系统；`Ctrl+Alt+A` 或设置“字体抗锯齿与平滑”循环切换，写入 `config.toml`）、
   文件类型彩色图标（资源管理器与标签页，可在设置关闭 `file_icons = false`）。
@@ -66,7 +66,7 @@ docs/               公开文档（Windows 手工验证清单、架构与平台�
 - **查找与搜索** — 文件内查找替换（`Aa` 大小写、`ab` 全词、`.*` 正则、`$1` 捕获替换、全部替换单步撤销）、
   项目搜索（忽略规则、跳过二进制与 >2 MB 文件、每行首命中、300 条上限）、选区预填。
 - **命令面板与快速打开** — `Ctrl+P` 快速打开（`>` 命令、`:` 行[:列]、`@` 文件符号、`#` 工作区符号、`?` 帮助），
-  中文/英文命令名模糊搜索、最近命令优先、快捷键提示。
+  标题行右侧显示命中数量，文件结果右侧以弱化色显示工作区相对路径；中文/英文命令名模糊搜索、最近命令优先、快捷键提示。
 - **导航与语言服务** — 诊断与问题面板（跨已打开文件、F8/Shift+F8）、悬停（Markdown 渲染）、
   补全（详情/文档/resolve/snippet）、签名帮助、转到定义/声明/类型定义/实现、查找引用、内联 Peek 定义、
   文件符号 Outline、工作区符号、重命名符号、格式化文档/选区、代码操作、导航后退/前进（Alt+←/→）。
@@ -85,15 +85,15 @@ docs/               公开文档（Windows 手工验证清单、架构与平台�
   **范围边界**：只做编辑器内的本地 Git 工作流——状态/暂存/提交/amend/差异/放弃/blame/历史（后续补 hunk 暂存与本地分支切换）；
   不做远程 fetch/pull/push/clone、凭据管理、合并/变基/冲突解决 UI、cherry-pick/revert/stash 栈、图形化分支图、submodule/worktree/LFS。
 - **设置中心** — 右侧可搜索设置抽屉，带分类标签（全部 / 外观 / 编辑器 / Markdown / Git 与 LSP / 键位）与卡片分组；
-  主题色卡（带色点）、界面风格双卡（附说明）、语言、字体、缩放、平滑；换行/Vim/自动保存/修剪/参考线/空白/制表符宽度；
+  主题缩略预览卡（迷你编辑器背景/语法色条/强调色 + 深浅标记）、界面风格双卡（附说明）、语言、字体、缩放、平滑；换行/Vim/自动保存/修剪/参考线/空白/制表符宽度；
   Markdown 四模式卡片；Git blame、gutter 变更条、LSP 自动启动开关与运行中服务器数量；键位编辑器与快捷键帮助入口。
   所有改动即时写回 `config.toml`（保留注释与其他键）。键位编辑器支持录制下一组合键写入 `[keys]`、冲突标记与单条重置。
-- **Markdown 四种视图** — 设置或命令面板切换：`预览`（只读渲染）、`源代码`、`预览编辑`（单栏上下：上方源编辑、下方实时渲染）、
+- **Markdown 四种视图** — 设置、命令面板、顶栏预览按钮或编辑区右上角图标组（`md-view-source/live/split/preview`）切换：`预览`（只读渲染）、`源代码`、`预览编辑`（单栏上下：上方源编辑、下方实时渲染）、
   `左右双栏`（编辑与预览并排，可拖分隔条）；`Ctrl+E` 在源代码与上次预览布局间切换。Rune 原生渲染 GFM 标题/粗斜体/删除线/
   行内与围栏代码/引用/任务列表/表格/链接、Mermaid 图表与 LaTeX 公式（行内 `$…$` 与块级 `$$…$$`）。
 - **标签** — 预览标签单击复用、可固定（`◆` 标记，关闭其他/已保存时跳过固定标签）、分屏（`Ctrl+\`）、
   指针拖拽重排与“标签左移/右移”命令（`Ctrl+Shift+PageUp/PageDown`）、关闭/重开/关闭其他/关闭已保存/关闭右侧。
-- **界面** — 默认简体中文、英文实时切换；可搜索的设置面板；四主题：极夜 Night（默认）、白昼 Day、幻境 Mirage、暖棕 Gruvbox；
+- **界面** — 默认简体中文、英文实时切换；可搜索的设置面板；十主题：极夜 Night（默认）、白昼 Day、幻境 Mirage、暖棕 Gruvbox、北境 Nord、东京夜 Tokyo Night、摩卡 Catppuccin Mocha、拿铁 Catppuccin Latte、日光 Solarized Light、素白 One Light；
   5 档等宽字体、缩放、平滑、换行；6 个下拉菜单（文件/编辑/选择/视图/转到/帮助）；Markdown 预览可拖分隔条、随输入 180 ms 防抖刷新。
 
 ## 键盘（默认，可在 `config.toml` `[keys]` 覆盖）
@@ -119,7 +119,7 @@ docs/               公开文档（Windows 手工验证清单、架构与平台�
 `LIDITOR_CONFIG` 覆盖路径；新文件缺失时回退读取旧 `~/.config/editor-lite/config.toml`）。
 
 ```toml
-theme = "night"          # night | day | mirage | gruvbox（兼容旧名 nocturne/daylight/sepia/ink）
+theme = "night"          # night | day | mirage | gruvbox | nord | tokyo | mocha | latte | solarized | onelight（兼容旧名 nocturne/daylight/sepia/ink）
 style = "modern"         # modern（圆角现代/玻璃）| classic（方正简洁）
 lang = "zh"              # zh | en（默认 zh）
 markdown_mode = "source" # source | preview | live（上下预览编辑）| split（左右双栏）

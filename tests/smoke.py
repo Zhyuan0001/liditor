@@ -1142,6 +1142,39 @@ CASES = [
         "has": ["极夜", "白昼", "幻境", "暖棕"],
         "lacks": ["界面语言", "制表符宽度"],
     },
+    {
+        "name": "markdown view icons switch layout and persist",
+        "events": [click("md-view-preview", 0.55)],
+        "at": 1.4,
+        "config_written": ['markdown_mode = "preview"'],
+        "has": [
+            '"key": "md-view-group"',
+            '"key": "md-view-source"',
+            '"key": "md-view-live"',
+            '"key": "md-view-split"',
+            "preview-sec-0",
+        ],
+    },
+    {
+        "name": "quick open shows a hit count and relative paths",
+        "events": [key("p", 0.2, cmd=True), typed("util", 0.45)],
+        "at": 0.95,
+        "extra": {"pkg/util.rs": "pub fn util() {}\n"},
+        "has": ['"key": "palette-count"', "1 个结果", "pkg/util.rs"],
+    },
+    {
+        "name": "theme preview cards include new themes and persist",
+        "events": [
+            key("p", 0.2, cmd=True, shift=True),
+            typed("搜索设置", 0.45),
+            key("Enter", 0.85),
+            typed("北境", 1.1),
+            click("set-theme-nord", 1.65),
+        ],
+        "at": 2.3,
+        "config_written": ['theme = "nord"'],
+        "has": ["北境", "深色", "浅色"],
+    },
 ]
 
 
@@ -1171,7 +1204,9 @@ def main():
             os.makedirs(root, exist_ok=True)
             fixture(root)
             for name, body in case.get("extra", {}).items():
-                with open(os.path.join(root, name), "w", encoding="utf-8") as f:
+                dest = os.path.join(root, name)
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                with open(dest, "w", encoding="utf-8") as f:
                     f.write(body)
             # Each case starts from a clean slate: a leftover session would reopen other tabs.
             for stale_name in ("session.json", "config.toml"):

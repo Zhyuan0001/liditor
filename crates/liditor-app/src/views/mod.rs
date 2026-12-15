@@ -76,7 +76,7 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
             Some(_) => 38.0,
             None => 0.0,
         };
-        let crumbs_h = if s.docs.get(s.active).is_some_and(|d| d.path.is_some()) { 24.0 } else { 0.0 };
+        let crumbs_h = if s.docs.get(s.active).is_some_and(|d| d.path.is_some() || d.is_markdown()) { 24.0 } else { 0.0 };
         let chrome = TOP_H + TAB_H + STATUS_H + find_h + problems_h + crumbs_h;
         let pane_h = (view_h - chrome - 6.0).max(180.0);
 
@@ -129,7 +129,7 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
             .min_w(0.0)
             .h_full()
             .fill(if sf.modern && s.glass_on() { p.bg.alpha(0.68) } else if sf.modern { p.bg } else { t.bg })
-            .child(if s.docs.get(s.active).is_some_and(|d| d.path.is_some()) { editor::breadcrumbs(s, &t) } else { col().w_full().h(0.0) })
+            .child(if s.docs.get(s.active).is_some_and(|d| d.path.is_some() || d.is_markdown()) { editor::breadcrumbs(s, &t) } else { col().w_full().h(0.0) })
             .child(overlays::find_bar(s, &t))
             .child(main)
             .child(editor::lsp_overlay(s, &t))

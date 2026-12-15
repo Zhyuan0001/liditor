@@ -186,29 +186,185 @@ pub fn palette(choice: ThemeChoice) -> Palette {
             variable: c("#83A598"),
             constant: c("#FABD2E"),
         },
+        ThemeChoice::Nord => Palette {
+            dark: true,
+            bg: c("#2E3440"),
+            surface: c("#3B4252"),
+            raised: c("#434C5E"),
+            tab_bar: c("#3B4252"),
+            border: c("#4C566A"),
+            text: c("#ECEFF4"),
+            muted: c("#A6B1C2"),
+            accent: c("#88C0D0"),
+            selection: c("#88C0D0").alpha(0.24),
+            line_highlight: c("#3B4252"),
+            error: c("#BF616A"),
+            warning: c("#EBCB8B"),
+            info: c("#81A1C1"),
+            success: c("#A3BE8C"),
+            keyword: c("#81A1C1"),
+            control: c("#B48EAD"),
+            string: c("#A3BE8C"),
+            number: c("#B48EAD"),
+            comment: c("#7B88A1"),
+            function: c("#88C0D0"),
+            type_: c("#8FBCBB"),
+            variable: c("#D8DEE9"),
+            constant: c("#81A1C1"),
+        },
+        ThemeChoice::Tokyo => Palette {
+            dark: true,
+            bg: c("#1A1B26"),
+            surface: c("#24283B"),
+            raised: c("#2F3549"),
+            tab_bar: c("#1F2335"),
+            border: c("#3B4261"),
+            text: c("#C0CAF5"),
+            muted: c("#9AA5CE"),
+            accent: c("#7AA2F7"),
+            selection: c("#7AA2F7").alpha(0.24),
+            line_highlight: c("#292E42"),
+            error: c("#F7768E"),
+            warning: c("#E0AF68"),
+            info: c("#7DCFFF"),
+            success: c("#9ECE6A"),
+            keyword: c("#BB9AF7"),
+            control: c("#BB9AF7"),
+            string: c("#9ECE6A"),
+            number: c("#FF9E64"),
+            comment: c("#565F89"),
+            function: c("#7AA2F7"),
+            type_: c("#2AC3DE"),
+            variable: c("#C0CAF5"),
+            constant: c("#FF9E64"),
+        },
+        ThemeChoice::Mocha => Palette {
+            dark: true,
+            bg: c("#1E1E2E"),
+            surface: c("#181825"),
+            raised: c("#313244"),
+            tab_bar: c("#181825"),
+            border: c("#45475A"),
+            text: c("#CDD6F4"),
+            muted: c("#A6ADC8"),
+            accent: c("#89B4FA"),
+            selection: c("#89B4FA").alpha(0.24),
+            line_highlight: c("#313244"),
+            error: c("#F38BA8"),
+            warning: c("#F9E2AF"),
+            info: c("#89DCEB"),
+            success: c("#A6E3A1"),
+            keyword: c("#CBA6F7"),
+            control: c("#F5C2E7"),
+            string: c("#A6E3A1"),
+            number: c("#FAB387"),
+            comment: c("#6C7086"),
+            function: c("#89B4FA"),
+            type_: c("#F9E2AF"),
+            variable: c("#CDD6F4"),
+            constant: c("#FAB387"),
+        },
+        ThemeChoice::Latte => Palette {
+            dark: false,
+            bg: c("#EFF1F5"),
+            surface: c("#E6E9EF"),
+            raised: c("#DCE0E8"),
+            tab_bar: c("#E6E9EF"),
+            border: c("#BCC0CC"),
+            text: c("#4C4F69"),
+            muted: c("#6C6F85"),
+            accent: c("#1E66F5"),
+            selection: c("#1E66F5").alpha(0.20),
+            line_highlight: c("#E6E9EF"),
+            error: c("#D20F39"),
+            warning: c("#DF8E1D"),
+            info: c("#209FB5"),
+            success: c("#40A02B"),
+            keyword: c("#8839EF"),
+            control: c("#EA76CB"),
+            string: c("#40A02B"),
+            number: c("#FE640B"),
+            comment: c("#6C6F85"),
+            function: c("#1E66F5"),
+            type_: c("#DF8E1D"),
+            variable: c("#4C4F69"),
+            constant: c("#FE640B"),
+        },
+        ThemeChoice::Solarized => Palette {
+            dark: false,
+            bg: c("#FDF6E3"),
+            surface: c("#EEE8D5"),
+            raised: c("#DDD6C1"),
+            tab_bar: c("#EEE8D5"),
+            border: c("#D3CBB7"),
+            text: c("#586E75"),
+            muted: c("#657B83"),
+            accent: c("#268BD2"),
+            selection: c("#268BD2").alpha(0.22),
+            line_highlight: c("#EEE8D5"),
+            error: c("#DC322F"),
+            warning: c("#B58900"),
+            info: c("#2AA198"),
+            success: c("#859900"),
+            keyword: c("#859900"),
+            control: c("#6C71C4"),
+            string: c("#2AA198"),
+            number: c("#D33682"),
+            comment: c("#93A1A1"),
+            function: c("#268BD2"),
+            type_: c("#B58900"),
+            variable: c("#268BD2"),
+            constant: c("#CB4B16"),
+        },
+        ThemeChoice::OneLight => Palette {
+            dark: false,
+            bg: c("#FAFAFA"),
+            surface: c("#F0F0F0"),
+            raised: c("#E5E5E5"),
+            tab_bar: c("#F0F0F0"),
+            border: c("#D0D0D0"),
+            text: c("#383A42"),
+            muted: c("#696C77"),
+            accent: c("#4078F2"),
+            selection: c("#4078F2").alpha(0.18),
+            line_highlight: c("#F0F0F0"),
+            error: c("#E45649"),
+            warning: c("#C18401"),
+            info: c("#0184BC"),
+            success: c("#50A14F"),
+            keyword: c("#A626A4"),
+            control: c("#A626A4"),
+            string: c("#50A14F"),
+            number: c("#986801"),
+            comment: c("#A0A1A7"),
+            function: c("#4078F2"),
+            type_: c("#C18401"),
+            variable: c("#E45649"),
+            constant: c("#986801"),
+        },
     }
 }
 
 fn choice_index(choice: ThemeChoice) -> usize {
-    match choice {
-        ThemeChoice::Night => 0,
-        ThemeChoice::Day => 1,
-        ThemeChoice::Mirage => 2,
-        ThemeChoice::Gruvbox => 3,
-    }
+    ThemeChoice::ALL.iter().position(|t| *t == choice).unwrap_or(0)
 }
+
+const N_THEMES: usize = ThemeChoice::ALL.len();
 
 // Deriving a Kit and its syntax palette runs contrast searches; cache them per UI thread so a
 // repaint (every keystroke, every hover) never pays for the derivation again.
 thread_local! {
-    static KITS: std::cell::RefCell<[Option<Kit>; 4]> = const { std::cell::RefCell::new([None, None, None, None]) };
-    static SYNTAX: std::cell::RefCell<[Option<SyntaxTheme>; 4]> = const { std::cell::RefCell::new([None, None, None, None]) };
+    static KITS: std::cell::RefCell<Vec<Option<Kit>>> = const { std::cell::RefCell::new(Vec::new()) };
+    static SYNTAX: std::cell::RefCell<Vec<Option<SyntaxTheme>>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// The component kit derived from a theme's background, text and accent.
 pub fn kit(choice: ThemeChoice) -> Kit {
     KITS.with(|cache| {
         let mut slots = cache.borrow_mut();
+        if slots.len() < N_THEMES {
+            slots.resize(N_THEMES, None);
+        }
         let slot = &mut slots[choice_index(choice)];
         if slot.is_none() {
             let p = palette(choice);
@@ -246,25 +402,31 @@ pub fn tokens(choice: ThemeChoice) -> tok::Theme {
 pub fn syntax_theme(choice: ThemeChoice) -> SyntaxTheme {
     SYNTAX.with(|cache| {
         let mut slots = cache.borrow_mut();
+        if slots.len() < N_THEMES {
+            slots.resize(N_THEMES, None);
+        }
         let slot = &mut slots[choice_index(choice)];
-        *slot.get_or_insert_with(|| {
+        if slot.is_none() {
             let p = palette(choice);
             let k = kit(choice);
-            SyntaxTheme::from_kit(&k)
-                .with(Syntax::Keyword, p.keyword)
-                .with(Syntax::String, p.string)
-                .with(Syntax::Number, p.number)
-                .with(Syntax::Comment, p.comment)
-                .with(Syntax::Type, p.type_)
-                .with(Syntax::Function, p.function)
-                .with(Syntax::Variable, p.variable)
-                .with(Syntax::Property, p.control)
-                .with(Syntax::Attribute, p.constant)
-                .with(Syntax::Heading, p.accent)
-                .with(Syntax::Link, p.accent)
-                .with(Syntax::Operator, p.muted)
-                .with(Syntax::Punctuation, p.muted)
-        })
+            *slot = Some(
+                SyntaxTheme::from_kit(&k)
+                    .with(Syntax::Keyword, p.keyword)
+                    .with(Syntax::String, p.string)
+                    .with(Syntax::Number, p.number)
+                    .with(Syntax::Comment, p.comment)
+                    .with(Syntax::Type, p.type_)
+                    .with(Syntax::Function, p.function)
+                    .with(Syntax::Variable, p.variable)
+                    .with(Syntax::Property, p.control)
+                    .with(Syntax::Attribute, p.constant)
+                    .with(Syntax::Heading, p.accent)
+                    .with(Syntax::Link, p.accent)
+                    .with(Syntax::Operator, p.muted)
+                    .with(Syntax::Punctuation, p.muted),
+            );
+        }
+        slot.as_ref().unwrap().clone()
     })
 }
 
@@ -352,6 +514,12 @@ pub fn theme_label(lang: Language, choice: ThemeChoice) -> &'static str {
         ThemeChoice::Day => "theme.day",
         ThemeChoice::Mirage => "theme.mirage",
         ThemeChoice::Gruvbox => "theme.gruvbox",
+        ThemeChoice::Nord => "theme.nord",
+        ThemeChoice::Tokyo => "theme.tokyo",
+        ThemeChoice::Mocha => "theme.mocha",
+        ThemeChoice::Latte => "theme.latte",
+        ThemeChoice::Solarized => "theme.solarized",
+        ThemeChoice::OneLight => "theme.onelight",
     };
     tr(lang, key)
 }
@@ -366,11 +534,29 @@ mod tests {
         assert!(!palette(ThemeChoice::Day).dark);
         assert!(palette(ThemeChoice::Mirage).dark);
         assert!(palette(ThemeChoice::Gruvbox).dark);
+        assert!(palette(ThemeChoice::Nord).dark);
+        assert!(palette(ThemeChoice::Tokyo).dark);
+        assert!(palette(ThemeChoice::Mocha).dark);
+        assert!(!palette(ThemeChoice::Latte).dark);
+        assert!(!palette(ThemeChoice::Solarized).dark);
+        assert!(!palette(ThemeChoice::OneLight).dark);
+        assert_eq!(ThemeChoice::ALL.len(), 10);
+        assert_eq!(ThemeChoice::ALL.iter().filter(|t| t.dark()).count(), 6);
+        assert_eq!(ThemeChoice::ALL.iter().filter(|t| !t.dark()).count(), 4);
         // Distinct editor backgrounds per theme.
         let bgs: Vec<String> = ThemeChoice::ALL.iter().map(|t| palette(*t).bg.hex()).collect();
         for (i, a) in bgs.iter().enumerate() {
             for b in bgs.iter().skip(i + 1) {
                 assert_ne!(a, b);
+            }
+        }
+        // Every theme has a distinct localized label in both languages.
+        for lang in [Language::Zh, Language::En] {
+            let labels: Vec<&str> = ThemeChoice::ALL.iter().map(|t| theme_label(lang, *t)).collect();
+            for (i, a) in labels.iter().enumerate() {
+                for b in labels.iter().skip(i + 1) {
+                    assert_ne!(a, b, "{lang:?} duplicate theme label");
+                }
             }
         }
         // Text is readable against the editor background (WCAG-ish contrast over 4.5 for body).

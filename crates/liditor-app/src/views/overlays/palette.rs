@@ -77,7 +77,7 @@ pub(crate) fn palette_view(s: &App, t: &tok::Theme) -> El {
             for (i, (path, _, _)) in hits.iter().take(VISIBLE).enumerate() {
                 let on = i == idx;
                 let label = files::name_of(path);
-                let sub = path.parent().map(|d| files::pretty(d, &s.root)).unwrap_or_default();
+                let sub = files::pretty(path, &s.root);
                 let pth = path.clone();
                 list = list.child(palette_row(s, i, &label, &sub, on, t).on_press(move |s: &mut App| {
                     let pth = pth.clone();
@@ -148,11 +148,25 @@ pub(crate) fn palette_view(s: &App, t: &tok::Theme) -> El {
         _ => list,
     };
 
+    let count_label = match mode {
+        PaletteMode::Help => None,
+        _ => Some(format!("{} {}", s.palette_rows(), s.t("palette.results"))),
+    };
+    let mut head = row()
+        .key("palette-head")
+        .w_full()
+        .items_center()
+        .justify_between()
+        .child(text(s.t(title_key)).font(type_::SECTION).color(t.text_secondary));
+    if let Some(count) = count_label {
+        head = head.child(text(count).key("palette-count").font(type_::SECTION).color(t.text_secondary.alpha(0.75)));
+    }
+
     let panel = modal_card(540.0, t, s)
         .key("palette-panel")
         .padding(10.0)
         .gap(6.0)
-        .child(text(s.t(title_key)).font(type_::SECTION).color(t.text_secondary))
+        .child(head)
         .child(
             text_input(&pal.input, type_::BODY)
                 .key("palette-input")
