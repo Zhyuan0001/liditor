@@ -136,6 +136,13 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 - **抗锯齿一等化**：`config.toml` 新增 `font_smoothing`（auto/gray/dilated/rgb/off/slug，默认 auto），`App::aa_from_name/aa_name` 映射；`cycle_aa` 写回配置并可被 `reload_config_from_disk` 即时应用；设置搜索“抗锯齿/antialias/aa”可过滤到“字体抗锯齿与平滑”按钮；新增冒烟 `font antialiasing choice filters settings and persists`（点击后写入 `font_smoothing = "gray"`）。
 - **测试**：单测 91 条；冒烟 87 条（79 fast + 8 pyright 标记）。竞品调研私有笔记：`docs/竞品-Winc-对标与借鉴-2026-12-15.md`。
 
+### 第十二批：无 LSP 回退（轻量定义/用法 + 外部格式化器）
+
+- **核心**：`liditor-core::search` 新增 `find_definition(text, word)`（定义关键字 `/fn/def/class/struct/enum/trait/function/func/const/static/let/var/type/interface/module/namespace/typedef/record/object/#define`、C++ `Type::name(`、C 风格 `int/void/... name(`、`Type* name(`、首字母大写的 `Type name(`）与 `find_usages(text, word, limit)`（整词匹配转 UTF-16 行列）；单测覆盖 Rust/Python/C。
+- **回退模块** `liditor-app::fallback`：`lightweight_definition` 用当前词扫描工作区文本文件（已打开缓冲用内存文本，其他文件 ≤512KB 且跳过二进制），打开首个命中并提示“轻量跳转到定义（无 LSP）”；`lightweight_references` 汇总整词引用为 `locations` 列表（标题复用 `lsp.references`，上限 200 条）；`external_format_document` 按语言调用 rustfmt（`--emit stdout --edition 2021`）、ruff/black（`-`）、gofmt、prettier（`--stdin-filepath`）、clang-format（`--assume-filename`），通过 stdin/stdout 整文件格式化后替换缓冲（单步可撤销）、置脏并提示工具名；缺工具时提示缺失列表。`resolve_tool` 查 PATH、`~/.cargo/bin`、`~/.local/bin`、`~/lsp/node_modules/.bin`。
+- **接线**：`request_definition`/`request_references` 在无 LSP 时调用回退；`format_document` 在无服务器或不支持 `documentFormatting` 时调用外部格式化器；CI 构建工作流为工具链添加 `components: rustfmt` 以保证外部格式化冒烟用例可用。
+- **测试**：单测 92 条（core 48、lsp 14、editor 14、ui 9、app 7）；冒烟 90 条（82 fast + 8 pyright）。新增 3 条冒烟（均通过）：`lightweight definition jumps across files without LSP`、`lightweight references lists usages without LSP`、`external rustfmt formats when no language server is running`。
+
 ### 下一步
 
 1. 个性化第二批：更多内置主题（Nord/Tokyo Night/Catppuccin 等）与自定义主题 TOML、字号/自定义字体族、图标风格选项。

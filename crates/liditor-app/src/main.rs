@@ -21,6 +21,7 @@ mod app;
 mod brand;
 mod commands;
 mod editor_ops;
+mod fallback;
 mod files;
 mod git;
 mod icon_rgba;

@@ -383,7 +383,7 @@ impl App {
         if let Some(c) = self.lsp_for_active_mut() {
             c.definition(&uri, line, col);
             self.note = self.t("lsp.requesting").to_string();
-        } else {
+        } else if !self.lightweight_definition() {
             self.note = self.t("msg.no_server").to_string();
         }
     }
@@ -438,7 +438,7 @@ impl App {
         if let Some(c) = self.lsp_for_active_mut() {
             c.references(&uri, line, col, true);
             self.note = self.t("lsp.requesting").to_string();
-        } else {
+        } else if !self.lightweight_references() {
             self.note = self.t("msg.no_server").to_string();
         }
     }
@@ -543,7 +543,10 @@ impl App {
                 return;
             }
         }
-        self.note = self.t("msg.no_server").to_string();
+        match self.external_format_document() {
+            Some(false) => self.note = self.t("msg.no_server").to_string(),
+            _ => {}
+        }
     }
 
     pub(crate) fn format_selection(&mut self) {

@@ -241,6 +241,80 @@ pub fn expand_replacement(replacement: &str, caps: &regex::Captures<'_>) -> Stri
     out
 }
 
+/// Keywords that introduce a definition in common languages.
+const DEF_KEYWORDS: &[&str] = &[
+    "fn", "def", "class", "struct", "enum", "trait", "function", "func", "const", "static", "let", "var",
+    "type", "interface", "module", "namespace", "typedef", "record", "object",
+];
+
+fn is_ident(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+fn prev_token(before: &str) -> &str {
+    before
+        .trim_end()
+        .rsplit(|c: char| !(is_ident(c) || c == '#' || c == ':' || c == '*'))
+        .next()
+        .unwrap_or("")
+        .trim_start_matches(':')
+}
+
+/// Find the first definition-like occurrence of `word` in `text` (no language server needed):
+/// `word` after a definition keyword (`fn`, `def`, `class`, `struct`, `let`, `#define`, …) or a
+/// C-style declaration/clone such as `int word(` / `Thing* word(` / `Type word(`. Returns the
+/// 0-based line and UTF-16 column.
+pub fn find_definition(text: &str, word: &str) -> Option<(u32, u32)> {
+    if word.is_empty() || !word.chars().all(is_ident) {
+        return None;
+    }
+    const TYPE_WORDS: &[&str] = &[
+        "int", "void", "char", "float", "double", "bool", "long", "short", "unsigned", "signed", "auto",
+        "string", "size_t", "ssize_t", "uint32_t", "int32_t", "uint64_t", "int64_t", "usize", "isize",
+    ];
+    for (line_no, line) in text.lines().enumerate() {
+        let mut from = 0usize;
+        while let Some(off) = line[from..].find(word) {
+            let start = from + off;
+            let end = start + word.len();
+            let before_ok = line[..start].chars().next_back().is_none_or(|c| !is_ident(c));
+            let after_ok = line[end..].chars().next().is_none_or(|c| !is_ident(c));
+            from = end.max(start + 1);
+            if !(before_ok && after_ok) {
+                continue;
+            }
+            let before = line[..start].trim_end();
+            let prev = prev_token(before);
+            let prev_bare = prev.trim_start_matches('#');
+            let after = line[end..].trim_start();
+            let keyword_def = DEF_KEYWORDS.contains(&prev_bare)
+                || (before.ends_with('#') && prev_bare == "define")
+                || before.ends_with("::") && prev_token(&before[..before.len() - 2]).chars().next().is_some_and(|c| c.is_uppercase());
+            let c_style = after.starts_with('(')
+                && (TYPE_WORDS.contains(&prev_bare)
+                    || prev.ends_with('*')
+                    || before.ends_with('*')
+                    || (prev.chars().next().is_some_and(|c| c.is_uppercase()) && prev.chars().any(is_ident)));
+            if keyword_def || c_style {
+                let col = line[..start].chars().map(|c| c.len_utf16() as u32).sum();
+                return Some((line_no as u32, col));
+            }
+        }
+    }
+    None
+}
+
+/// All whole-word occurrences of `word` in `text` as `(line, UTF-16 col)`, up to `limit`.
+pub fn find_usages(text: &str, word: &str, limit: usize) -> Vec<(u32, u32)> {
+    if word.is_empty() {
+        return Vec::new();
+    }
+    let opt = FindOptions { word: true, case: true, regex: false };
+    let hits = find_all_limited(text, word, opt, limit);
+    let starts = crate::text::line_starts(text);
+    hits.into_iter().map(|(a, _)| crate::text::byte_line_col_with_starts(text, &starts, a)).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -329,5 +403,22 @@ mod tests {
         let caps = re.captures("foo-bar").unwrap();
         assert_eq!(expand_replacement("$2/$1", &caps), "bar/foo");
         assert_eq!(expand_replacement("${2}_${1}_$$", &caps), "bar_foo_$");
+    }
+
+    #[test]
+    fn lightweight_definition_and_usages() {
+        let rs = "fn main() {\n    helper();\n}\n\npub fn helper() -> i32 { 1 }\n";
+        assert_eq!(find_definition(rs, "helper"), Some((4, 7)));
+        assert_eq!(find_definition(rs, "main"), Some((0, 3)));
+        assert_eq!(find_definition(rs, "missing"), None);
+        let c = "int compute(int x);\nstruct Point { int x; };\nint main() { return compute(1); }\n";
+        assert_eq!(find_definition(c, "compute"), Some((0, 4)));
+        assert_eq!(find_definition(c, "Point"), Some((1, 7)));
+        let py = "class Widget:\n    def draw(self):\n        pass\n";
+        assert_eq!(find_definition(py, "Widget"), Some((0, 6)));
+        assert_eq!(find_definition(py, "draw"), Some((1, 8)));
+        let uses = find_usages(rs, "helper", 10);
+        assert_eq!(uses, vec![(1, 4), (4, 7)]);
+        assert!(find_usages("helper_helper helper", "helper", 10).len() == 1);
     }
 }
