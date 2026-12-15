@@ -198,10 +198,14 @@ fn tab(s: &App, i: usize, t: &tok::Theme) -> El {
     if sf.modern && on {
         inner = inner.border(1.0, p.accent.alpha(0.45));
     }
+    let badge = s.config.file_icons.then(|| crate::views::sidebar::file_badge(&d.name, &p, &sf));
+    let mut inner = inner.child(dot);
+    if let Some(b) = badge {
+        inner = inner.child(b);
+    }
     tab_col
         .child(
             inner
-                .child(dot)
                 .child(text(&title).font(if on { type_::BODY } else { type_::LABEL }).color(if on { t.text } else { t.text_secondary }))
                 .child(close),
         )

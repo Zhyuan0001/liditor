@@ -5,8 +5,39 @@ use std::path::{Path, PathBuf};
 use rune::tok::{self, type_};
 use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, el, row, text, text_input};
 
+use liditor_ui::theme;
+
 use crate::app::App;
 use crate::files::{FsKind, is_text_file, name_of};
+
+/// Small colored file-type badge (letter/glyph in a tinted rounded square).
+pub(crate) fn file_badge(name: &str, p: &theme::Palette, sf: &theme::Surface) -> El {
+    let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    let (glyph, color): (&str, rune::Color) = match ext.as_str() {
+        "rs" => ("R", p.warning),
+        "md" | "markdown" => ("M", p.info),
+        "toml" => ("T", p.warning),
+        "json" | "jsonc" => ("{}", p.warning),
+        "py" | "pyi" => ("Py", p.success),
+        "c" | "h" => ("C", p.info),
+        "cpp" | "cc" | "cxx" | "hpp" | "hh" => ("C+", p.info),
+        "js" | "mjs" | "cjs" | "jsx" => ("JS", p.warning),
+        "ts" | "tsx" => ("TS", p.info),
+        "go" => ("Go", p.info),
+        "yaml" | "yml" => ("Y", p.control),
+        "sh" | "bash" | "zsh" => ("$", p.success),
+        "html" | "htm" => ("<>", p.error),
+        "css" | "scss" => ("#", p.accent),
+        "txt" | "log" | "lock" => ("≡", p.muted),
+        _ => ("•", p.muted),
+    };
+    el()
+        .size(16.0, 16.0)
+        .radius(if sf.modern { 4.5 } else { 2.0 })
+        .fill(color.alpha(0.18))
+        .center()
+        .child(text(glyph).font(type_::MONO_CAPTION).color(color))
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum SidebarTab {
@@ -203,6 +234,13 @@ fn filtered_tree(s: &App, q: &str, t: &tok::Theme) -> El {
         let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         let open = s.docs.iter().any(|d| d.path.as_deref() == Some(p.as_path()));
         let path = p.clone();
+        let pal = s.palette_colors();
+        let sf = s.surface_style();
+        let mark = if s.config.file_icons {
+            file_badge(&name, &pal, &sf)
+        } else {
+            text("·").font(type_::SECTION).color(t.text_secondary)
+        };
         list = list.child(
             row()
                 .key(format!("tree-file-{}", p.to_string_lossy()))
@@ -215,7 +253,7 @@ fn filtered_tree(s: &App, q: &str, t: &tok::Theme) -> El {
                 .padding(8.0)
                 .radius(4.0)
                 .fill(if open { t.control_off } else { t.card })
-                .child(text("·").font(type_::SECTION).color(t.text_secondary))
+                .child(mark)
                 .child(text(rel).font(type_::LABEL).color(if open { t.text } else { t.text_secondary }))
                 .on_press(move |s: &mut App| {
                     s.tree_sel = Some(path.clone());
@@ -287,6 +325,13 @@ pub(crate) fn tree_dir(s: &App, dir: &Path, t: &tok::Theme, depth: usize) -> El 
         } else if is_text_file(&p) {
             let path = p.clone();
             let open = s.docs.iter().any(|d| d.path.as_deref() == Some(path.as_path()));
+            let pal = s.palette_colors();
+            let sf = s.surface_style();
+            let mark = if s.config.file_icons {
+                file_badge(&name, &pal, &sf)
+            } else {
+                text("·").font(type_::SECTION).color(t.text_secondary)
+            };
             list = list.child(
                 row()
                     .key(format!("tree-file-{}", p.to_string_lossy()))
@@ -299,7 +344,7 @@ pub(crate) fn tree_dir(s: &App, dir: &Path, t: &tok::Theme, depth: usize) -> El 
                     .padding(indent)
                     .radius(4.0)
                     .fill(if selected || open { t.control_off } else { t.card })
-                    .child(text("·").font(type_::SECTION).color(t.text_secondary))
+                    .child(mark)
                     .child(text(&name).font(type_::LABEL).color(if open { t.text } else { t.text_secondary }))
                     .on_press(move |s: &mut App| {
                         s.tree_sel = Some(path.clone());

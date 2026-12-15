@@ -459,7 +459,13 @@ impl App {
     }
 
     pub(crate) fn palette_colors(&self) -> theme::Palette {
-        theme::palette(self.theme)
+        theme::palette_with_accent(self.theme, self.config.accent.as_deref())
+    }
+
+    /// Set or clear (`None`) the accent colour override and persist it.
+    pub(crate) fn set_accent(&mut self, accent: Option<&str>) {
+        self.config.accent = accent.map(str::to_string);
+        self.persist("accent", accent.unwrap_or("default"));
     }
 
     pub(crate) fn tokens(&self) -> rune::tok::Theme {

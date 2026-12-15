@@ -12,12 +12,16 @@ use crate::app::App;
 pub(crate) const SANS_FONTS: &str = "Ubuntu, \"Noto Sans CJK SC\", \"Noto Sans\", \"DejaVu Sans\", \"Liberation Sans\", sans-serif";
 
 /// Monospace picks in the same order as `liditor_core::config::MONO_NAMES`.
-pub(crate) const MONO_FAMILIES: [(&str, &str); 5] = [
+pub(crate) const MONO_FAMILIES: [(&str, &str); 9] = [
     ("system", "ui-monospace, \"DejaVu Sans Mono\", monospace"),
     ("dejavu", "\"DejaVu Sans Mono\", monospace"),
     ("liberation", "\"Liberation Mono\", monospace"),
     ("noto", "\"Noto Sans Mono\", monospace"),
     ("lmmono", "\"Latin Modern Mono\", monospace"),
+    ("jetbrains", "\"JetBrains Mono\", \"DejaVu Sans Mono\", monospace"),
+    ("fira", "\"Fira Code\", \"DejaVu Sans Mono\", monospace"),
+    ("cascadia", "\"Cascadia Code\", \"Cascadia Mono\", monospace"),
+    ("sfmono", "\"SF Mono\", \"Menlo\", \"DejaVu Sans Mono\", monospace"),
 ];
 
 pub(crate) fn mono_family(i: usize) -> &'static str {

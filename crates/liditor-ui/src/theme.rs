@@ -268,6 +268,29 @@ pub fn syntax_theme(choice: ThemeChoice) -> SyntaxTheme {
     })
 }
 
+/// Accent swatches offered in Settings (label key, hex).
+pub const ACCENTS: [(&str, &str); 7] = [
+    ("blue", "#0A84FF"),
+    ("purple", "#BF5AF2"),
+    ("pink", "#FF375F"),
+    ("orange", "#FF9F0A"),
+    ("green", "#30D158"),
+    ("teal", "#64D2FF"),
+    ("graphite", "#8E8E93"),
+];
+
+/// Theme palette with an optional custom accent colour override.
+pub fn palette_with_accent(choice: ThemeChoice, accent: Option<&str>) -> Palette {
+    let mut p = palette(choice);
+    if let Some(c) = accent.and_then(|value| hex(value.trim())) {
+        p.accent = c;
+        if p.dark {
+            p.selection = c.alpha(0.28);
+        }
+    }
+    p
+}
+
 /// Localized surface style name.
 pub fn style_label(lang: Language, style: StyleChoice) -> &'static str {
     let key = match style {
@@ -339,5 +362,14 @@ mod tests {
     fn labels_exist_in_both_languages() {
         assert_eq!(theme_label(Language::Zh, ThemeChoice::Night), "极夜");
         assert_eq!(theme_label(Language::En, ThemeChoice::Gruvbox), "Gruvbox");
+    }
+
+    #[test]
+    fn custom_accent_overrides_palette() {
+        let base = palette(ThemeChoice::Night);
+        let custom = palette_with_accent(ThemeChoice::Night, Some("#FF375F"));
+        assert_ne!(base.accent.hex(), custom.accent.hex());
+        assert_eq!(palette_with_accent(ThemeChoice::Night, None).accent.hex(), base.accent.hex());
+        assert_eq!(palette_with_accent(ThemeChoice::Night, Some("not-a-colour")).accent.hex(), base.accent.hex());
     }
 }

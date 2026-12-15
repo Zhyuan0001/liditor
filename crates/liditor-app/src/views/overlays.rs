@@ -1613,11 +1613,13 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme) -> El {
     let show_theme = hit(SettingsCat::Appearance, &["settings.theme", "theme", "主题", "极夜", "白昼", "幻境", "暖棕", "night", "day", "mirage", "gruvbox"]);
     let show_style = hit(SettingsCat::Appearance, &["settings.style", "style", "风格", "圆角", "现代", "方正", "classic", "modern", "rounded"]);
     let show_glass = hit(SettingsCat::Appearance, &["settings.glass", "glass", "磨砂", "玻璃", "特效", "性能", "模糊", "blur", "performance"]);
+    let show_accent = hit(SettingsCat::Appearance, &["settings.accent", "accent", "强调色", "配色", "颜色", "color"]);
+    let show_file_icons = hit(SettingsCat::Appearance, &["settings.file_icons", "图标", "icon", "icons", "文件图标"]);
     let show_lang = hit(SettingsCat::Appearance, &["settings.language", "language", "语言", "中文", "english"]);
     let show_font = hit(SettingsCat::Appearance, &["settings.font", "font", "字体", "system", "dejavu", "liberation", "noto", "lmmono"]);
     let show_zoom = hit(SettingsCat::Appearance, &["settings.zoom", "zoom", "缩放"]);
     let show_aa = hit(SettingsCat::Appearance, &["settings.font_smoothing", "smoothing", "平滑"]);
-    if show_theme || show_style || show_glass || show_lang || show_font || show_zoom || show_aa {
+    if show_theme || show_style || show_glass || show_accent || show_file_icons || show_lang || show_font || show_zoom || show_aa {
         shown_any = true;
         let mut parts: Vec<El> = Vec::new();
 
@@ -1706,6 +1708,56 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme) -> El {
             if s.glass_degraded {
                 parts.push(text(s.t("settings.glass_degraded")).font(type_::SECTION).color(p.warning));
             }
+        }
+        if show_accent {
+            parts.push(text(s.t("settings.accent")).font(type_::SECTION).color(t.text).padding(2.0));
+            let mut acc = row().w_full().gap(4.0).items_center();
+            let active_default = s.config.accent.is_none();
+            acc = acc.child(
+                el()
+                    .key("set-accent-default")
+                    .role("button")
+                    .label(s.t("accent.default"))
+                    .h(22.0)
+                    .padding(6.0)
+                    .radius(if sf.modern { sf.radius_xs } else { 3.0 })
+                    .center()
+                    .fill(if active_default { p.accent } else if sf.modern { p.text.alpha(0.07) } else { t.control_off })
+                    .child(text(s.t("accent.default")).font(type_::SECTION).color(if active_default { p.bg } else { t.text_secondary }))
+                    .on_press(|s: &mut App| s.set_accent(None)),
+            );
+            for (name, hexv) in theme::ACCENTS {
+                let active = s.config.accent.as_deref().is_some_and(|a| a.eq_ignore_ascii_case(hexv));
+                let color = rune::color::hex(hexv).unwrap_or(p.accent);
+                let label = s.t(match name {
+                    "blue" => "accent.blue",
+                    "purple" => "accent.purple",
+                    "pink" => "accent.pink",
+                    "orange" => "accent.orange",
+                    "green" => "accent.green",
+                    "teal" => "accent.teal",
+                    _ => "accent.graphite",
+                });
+                acc = acc.child(
+                    el()
+                        .key(format!("set-accent-{name}"))
+                        .role("button")
+                        .label(label)
+                        .size(22.0, 22.0)
+                        .radius(if sf.modern { 11.0 } else { 3.0 })
+                        .fill(color)
+                        .border(if active { 2.0 } else { 1.0 }, if active { t.text } else { p.bg.alpha(0.55) })
+                        .on_press(move |s: &mut App| s.set_accent(Some(hexv))),
+                );
+            }
+            parts.push(acc);
+        }
+        if show_file_icons {
+            let label = format!("{}: {}", s.t("settings.file_icons"), s.t(if s.config.file_icons { "settings.on" } else { "settings.off" }));
+            parts.push(toggle("set-file-icons", label, s.config.file_icons, &p, &sf, &|s: &mut App| {
+                s.config.file_icons = !s.config.file_icons;
+                s.persist("file_icons", if s.config.file_icons { "true" } else { "false" });
+            }));
         }
         if show_font {
         // Font

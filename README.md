@@ -43,6 +43,9 @@ docs/               公开文档（Windows 手工验证清单等）
   Vim 子集（Normal/Insert/Visual、操作符/文本对象/计数/重复/Ctrl+R 重做/`/` 搜索与 n/N/`*` `#`/`:s`、`:e`、`:bn`、`:bp`；
   `^` `e` `gg`/`G`（带计数）、`f`/`t`/`F`/`T`、`J`、`~`、`X`/`D`/`C`/`s`/`S`/`r<char>`、`>>`/`<<` 缩进）。
 - **渲染辅助** — 缩进参考线、配对括号彩虹着色、光标所在括号匹配高亮、跳到匹配括号命令。
+- **个性化** — 主题 4 套、7 种强调色（`accent = "#RRGGBB"` 覆盖当前主题强调色与选中色，可恢复默认）、
+  9 档等宽字体栈（system/dejavu/liberation/noto/lmmono/jetbrains/fira/cascadia/sfmono，缺失时回退 DejaVu）、
+  文件类型彩色图标（资源管理器与标签页，可在设置关闭 `file_icons = false`）。
 - **界面风格** — `style = "modern"`（圆角现代：圆角卡片、磨砂玻璃面板、氛围渐变背景、柔影、连续曲率）与
   `style = "classic"`（方正简洁：直角、扁平、高对比、紧凑）；顶栏左上角为折角书页图标 + 菜单（文件/编辑/选择/视图/转到/帮助），
   右侧为预览/设置胶囊按钮；可在设置或命令面板（“切换界面风格”）即时切换并保存。现代风格包含：磨砂玻璃面板
@@ -139,8 +142,14 @@ lua = "off"
 - `[lsp]` 键可以是语言名或扩展名（`py` 亦可）；写 `off` 停用；不写则按内置候选
   （Python：pyright/basedpyright/pylsp；C/C++：clangd；Rust：rust-analyzer；JS/TS：typescript-language-server；
   Go：gopls；Lua：lua-language-server；Shell：bash-language-server；Ruby：solargraph；MATLAB；JSON/YAML/TOML）。
-  只为实际打开的文件的编程语言启动服务器。JSON/YAML/TOML 默认候选分别为 `vscode-json-language-server --stdio` /
-  `yaml-language-server --stdio` / `taplo lsp stdio`；单文件语法高亮由 Rune 内建语法表提供（含 JSON/TOML/YAML 与常见语言）。
+  只为实际打开的文件的编程语言启动服务器。**大型工程语义分析由语言服务器负责**：以 C/C++ 为例，clangd 会读取
+  `compile_commands.json`（若根目录没有，会自动探测 `build/`、`cmake-build-debug/`、`cmake-build-release/`、`out/` 等目录并追加
+  `--compile-commands-dir`；也可在 `[lsp]` 显式配置），根据 `#include` 跨头文件/源文件分析；`.h` 文件会复用已运行的 C/C++ 服务器而不是另起一个；
+  诊断通过 `publishDiagnostics` 汇总到问题面板（含未打开的关联文件），F12 定义/引用/重命名经 LSP 跨文件跳转。Rust 由 rust-analyzer 读取
+  `Cargo.toml`，TS/JS 由 typescript-language-server 读取 `tsconfig.json`，Python 由 pyright 分析工程。
+  JSON/YAML/TOML 的默认服务器（`vscode-json-language-server --stdio` / `yaml-language-server --stdio` / `taplo lsp stdio`）只用于编辑
+  这些格式本身（校验/补全/格式化，例如编辑 `Cargo.toml`、`compile_commands.json`），不参与 C++/Rust 项目的语义分析。
+  单文件语法高亮由 Rune 内建语法表提供（含 JSON/TOML/YAML 与常见语言）。
   `LIDITOR_LSP`（或旧 `EDITOR_LSP`）覆盖全部，`LIDITOR_LSP=off` 全关。命令面板“打开配置文件”可直接编辑 `config.toml`
   （含 `[lsp]` 注释模板），保存后主题、风格、语言、字体、Vim、Markdown 模式、键位与 LSP 配置即时重新加载。
 - `[keys]` 的值是命令面板中的命令 id（`save`、`find in file`、`toggle theme`、`problems panel`、`split editor` 等）。

@@ -179,7 +179,7 @@ pub struct LspEntry {
 }
 
 /// The built-in monospace picks, in cycle order. The UI crate maps each name to a font stack.
-pub const MONO_NAMES: [&str; 5] = ["system", "dejavu", "liberation", "noto", "lmmono"];
+pub const MONO_NAMES: [&str; 9] = ["system", "dejavu", "liberation", "noto", "lmmono", "jetbrains", "fira", "cascadia", "sfmono"];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
@@ -192,6 +192,10 @@ pub struct Config {
     pub lsp_enabled: bool,
     /// Frosted-glass panels, ambient gradients and other modern surface effects.
     pub glass_effects: bool,
+    /// Custom accent colour as `#RRGGBB`; `None` keeps the theme's own accent.
+    pub accent: Option<String>,
+    /// Colored file-type badges in the explorer and tabs.
+    pub file_icons: bool,
     pub font: usize,
     pub zoom: f32,
     pub wrap: bool,
@@ -220,6 +224,8 @@ impl Default for Config {
             git_gutter_marks: true,
             lsp_enabled: true,
             glass_effects: true,
+            accent: None,
+            file_icons: true,
             font: 0,
             zoom: 1.0,
             wrap: false,
@@ -306,6 +312,10 @@ impl Config {
                 ("", "git_gutter_marks") => c.git_gutter_marks = parse_bool(val, true),
                 ("", "lsp_enabled") => c.lsp_enabled = parse_bool(val, true),
                 ("", "glass_effects") => c.glass_effects = parse_bool(val, true),
+                ("", "accent") => {
+                    c.accent = (!val.is_empty() && !val.eq_ignore_ascii_case("default")).then(|| val.to_string());
+                }
+                ("", "file_icons") => c.file_icons = parse_bool(val, true),
                 ("", "font") => {
                     c.font = MONO_NAMES.iter().position(|n| n.eq_ignore_ascii_case(val)).unwrap_or_else(|| val.parse().unwrap_or(0)).min(MONO_NAMES.len() - 1);
                 }
@@ -688,8 +698,11 @@ lua = "off"
         assert!(cfg.git_gutter_marks);
         assert!(!cfg.lsp_enabled);
         assert!(cfg.glass_effects);
-        let cfg2 = Config::parse("glass_effects = false\n");
+        let cfg2 = Config::parse("glass_effects = false\naccent = \"#BF5AF2\"\nfile_icons = false\n");
         assert!(!cfg2.glass_effects);
+        assert_eq!(cfg2.accent.as_deref(), Some("#BF5AF2"));
+        assert!(!cfg2.file_icons);
+        assert_eq!(Config::parse("accent = default\n").accent, None);
         assert_eq!(StyleChoice::parse("square"), StyleChoice::Classic);
         assert_eq!(StyleChoice::parse("whatever"), StyleChoice::Modern);
         assert_eq!(MarkdownMode::parse("preview"), MarkdownMode::Preview);
