@@ -75,6 +75,10 @@ impl App {
                     self.encoding_prompt = Some(EncodingPrompt { reopen: false });
                 }
             }
+            "commit changes" => {
+                self.git_prompt = true;
+                self.pending_focus = Some("git-commit-input".to_string());
+            }
             "compare with saved" => {
                 let Some(d) = self.docs.get(self.active) else { return };
                 let name = d.path.as_ref().map(|p| crate::files::name_of(p)).unwrap_or_else(|| d.name.clone());
@@ -83,6 +87,7 @@ impl App {
                     return;
                 }
                 let diff = rune_kit::diff::FileDiff::from_texts(name, &d.saved, &d.edit.text);
+                self.diff_title = self.t("diff.title").to_string();
                 self.diff.set_files(vec![diff]);
                 self.diff_open = true;
             }
@@ -155,6 +160,11 @@ impl App {
                 self.palette = Some(Palette::with_prefix("#"));
                 tx.focus("palette-input", false);
             }
+            "go to matching bracket" => {
+                if !self.jump_to_matching_bracket() {
+                    self.note = self.t("msg.no_result").to_string();
+                }
+            }
             "go to definition" => self.request_definition(),
             "go to declaration" => self.request_declaration(),
             "go to type definition" => self.request_type_definition(),
@@ -192,20 +202,55 @@ impl App {
                 self.note = self.t("msg.no_server").to_string();
                 self.ensure_lsp();
             }
-            "toggle theme" => self.theme = self.theme.next(),
-            "toggle word wrap" => self.wrap = !self.wrap,
-            "zoom in" => self.zoom = (self.zoom + 0.1).clamp(0.7, 2.0),
-            "zoom out" => self.zoom = (self.zoom - 0.1).clamp(0.7, 2.0),
-            "reset zoom" => self.zoom = 1.0,
+            "toggle theme" => {
+                self.theme = self.theme.next();
+                self.persist("theme", self.theme.name());
+            }
+            "toggle word wrap" => {
+                self.wrap = !self.wrap;
+                self.persist("wrap", if self.wrap { "true" } else { "false" });
+            }
+            "zoom in" => {
+                self.zoom = (self.zoom + 0.1).clamp(0.7, 2.0);
+                self.persist("zoom", &format!("{:.2}", self.zoom));
+            }
+            "zoom out" => {
+                self.zoom = (self.zoom - 0.1).clamp(0.7, 2.0);
+                self.persist("zoom", &format!("{:.2}", self.zoom));
+            }
+            "reset zoom" => {
+                self.zoom = 1.0;
+                self.persist("zoom", "1.00");
+            }
             "cycle mono font" => {
                 self.mono = (self.mono + 1) % liditor_core::config::MONO_NAMES.len();
                 tx.set_font_families(SANS_FONTS, mono_family(self.mono));
-                self.note = format!("font: {}", liditor_core::config::MONO_NAMES[self.mono]);
+                let name = liditor_core::config::MONO_NAMES[self.mono];
+                self.persist("font", name);
+                self.note = format!("font: {name}");
+            }
+            "pin tab" => {
+                if let Some(d) = self.docs.get_mut(self.active) {
+                    d.pinned = !d.pinned;
+                    let (pinned, name) = (d.pinned, d.name.clone());
+                    self.note = format!("{}: {name}", self.t(if pinned { "msg.pinned" } else { "msg.unpinned" }));
+                }
+            }
+            "edit keybindings" => {
+                self.key_map_open = true;
+                self.help_open = false;
+                self.menu = None;
+            }
+            "filter files" => {
+                self.sidebar_open = true;
+                self.sidebar_tab = crate::views::sidebar::SidebarTab::Explorer;
+                self.pending_focus = Some("tree-filter".to_string());
             }
             "cycle antialiasing" => self.cycle_aa(),
             "toggle vim mode" => {
                 self.vim = !self.vim;
                 self.vim_mode = if self.vim { VimMode::Normal } else { VimMode::Insert };
+                self.persist("vim", if self.vim { "true" } else { "false" });
                 self.vim_count = 0;
                 self.vim_pending = None;
                 self.vim_op = None;
@@ -260,6 +305,7 @@ impl App {
                     AutoSaveMode::AfterDelay => AutoSaveMode::OnFocusChange,
                     AutoSaveMode::OnFocusChange => AutoSaveMode::Off,
                 };
+                self.persist("auto_save", self.config.auto_save.name());
                 self.note = format!("{}: {}", self.t("settings.autosave"), self.config.auto_save.name());
             }
             "show settings" => {

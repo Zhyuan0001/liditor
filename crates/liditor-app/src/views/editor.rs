@@ -40,6 +40,20 @@ pub(crate) fn editor_doc(s: &App, idx: usize, k: &Kit, t: &tok::Theme, height: f
             spans.push(span);
         }
     }
+    // Low-opacity background spans for bracket pairs by nesting depth and for indentation guides.
+    for span in decorations::bracket_color_spans(&d.edit.text, [p.accent, p.control, p.type_], 4000) {
+        spans.push(span);
+    }
+    if s.config.indent_guides {
+        for span in decorations::indent_guide_spans(&d.edit.text, s.config.tab_width.max(1), p.text.alpha(0.09), 8000) {
+            spans.push(span);
+        }
+    }
+    let folds: Vec<rune_kit::code_editor::FoldMarker> = d
+        .folds
+        .iter()
+        .map(|r| rune_kit::code_editor::FoldMarker { line: r.start_line, collapsed: d.fold_state.is_collapsed(r.start_line) })
+        .collect();
     let mut e = CodeEditor::new(&d.edit)
         .label(&d.name)
         .language_opt(d.lang.map(str::to_string))
@@ -56,6 +70,8 @@ pub(crate) fn editor_doc(s: &App, idx: usize, k: &Kit, t: &tok::Theme, height: f
         .wrap(s.wrap)
         .height(height)
         .spans(spans)
+        .folds(folds)
+        .on_fold_toggle(move |s: &mut App, line: u32| s.toggle_fold_line(idx, line))
         .on_key(keys::editor_key)
         .on_edit(move |s: &mut App| &mut s.docs[idx].edit)
         .on_change(move |s: &mut App, _tx| s.after_editor_change(idx))

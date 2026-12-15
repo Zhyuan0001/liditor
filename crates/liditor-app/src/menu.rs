@@ -77,6 +77,8 @@ const FILE_ROWS: &[Row] = &[
     a("menu.file.close_all", "close all tabs"),
     Row::Sep,
     a("menu.file.autosave", "toggle autosave"),
+    Row::Sep,
+    a("commit changes", "commit changes"),
 ];
 
 const EDIT_ROWS: &[Row] = &[
@@ -130,6 +132,7 @@ const VIEW_ROWS: &[Row] = &[
 
 const GO_ROWS: &[Row] = &[
     a("menu.go.line", "go to line"),
+    a("go to matching bracket", "go to matching bracket"),
     a("menu.go.symbol", "go to symbol"),
     a("menu.go.workspace_symbol", "workspace symbol"),
     Row::Sep,

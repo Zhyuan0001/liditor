@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use rune::tok::{self, type_};
-use rune::{El, ScrollSpec, Tx, col, el, row, text};
+use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, el, row, text, text_input};
 
 use crate::app::App;
 use crate::files::{FsKind, is_text_file, name_of};
@@ -147,18 +147,72 @@ fn explorer(s: &App, t: &tok::Theme) -> El {
         )
         .child(text(format!("{}", s.files.len())).font(type_::SECTION).color(t.text_secondary.alpha(0.8)));
 
+    let q = s.tree_filter.text.trim().to_lowercase();
     let tree = if s.files.is_empty() {
         col().w_full().padding(12.0).child(text(s.t("sidebar.no_files")).font(type_::SECTION).color(t.text_secondary))
+    } else if !q.is_empty() {
+        filtered_tree(s, &q, t)
     } else {
         tree_dir(s, &root, t, 0)
     };
+    let filter = text_input(&s.tree_filter, type_::MONO_CAPTION)
+        .key("tree-filter")
+        .single_line()
+        .w_full()
+        .h(24.0)
+        .color(t.text)
+        .placeholder(s.t("tree.filter_placeholder"), t.text_secondary)
+        .on_edit(|s: &mut App| &mut s.tree_filter);
 
     col()
         .w_full()
         .grow(1.0)
         .child(header)
+        .child(row().w_full().padding(4.0).child(filter))
         .child(toolbar)
         .child(col().key("tree-scroll").w_full().grow(1.0).scroll(ScrollSpec { stick_bottom: false }).child(tree.grow(1.0)))
+}
+
+/// Flat list of workspace files whose relative path contains `q` (case-insensitive).
+fn filtered_tree(s: &App, q: &str, t: &tok::Theme) -> El {
+    let mut list = col().w_full().gap(1.0);
+    let mut shown = 0usize;
+    for p in &s.files {
+        let rel = p.strip_prefix(&s.root).unwrap_or(p).to_string_lossy().to_string();
+        if !rel.to_lowercase().contains(q) {
+            continue;
+        }
+        if shown >= 300 {
+            break;
+        }
+        shown += 1;
+        let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let open = s.docs.iter().any(|d| d.path.as_deref() == Some(p.as_path()));
+        let path = p.clone();
+        list = list.child(
+            row()
+                .key(format!("tree-file-{}", p.to_string_lossy()))
+                .role("treeitem")
+                .label(&name)
+                .w_full()
+                .h(24.0)
+                .items_center()
+                .gap(4.0)
+                .padding(8.0)
+                .radius(4.0)
+                .fill(if open { t.control_off } else { t.card })
+                .child(text("·").font(type_::SECTION).color(t.text_secondary))
+                .child(text(rel).font(type_::LABEL).color(if open { t.text } else { t.text_secondary }))
+                .on_press(move |s: &mut App| {
+                    s.tree_sel = Some(path.clone());
+                    s.open_preview(&path);
+                }),
+        );
+    }
+    if shown == 0 {
+        list = list.child(col().w_full().padding(12.0).child(text(s.t("sidebar.no_files")).font(type_::SECTION).color(t.text_secondary)));
+    }
+    list
 }
 
 /// Lazy file tree: each directory is read only when it is expanded. Hidden entries, `target`,
@@ -325,25 +379,122 @@ fn source_control(s: &App, t: &tok::Theme) -> El {
             )
             .child(col().w_full().padding(12.0).child(text(s.t("sidebar.scm_no_repo")).font(type_::SECTION).color(t.text_secondary)));
     }
-    let mut body = col().w_full().gap(1.0);
     let staged: Vec<(usize, &crate::git::GitFile)> = s.git.files.iter().enumerate().filter(|(_, f)| f.staged()).collect();
     let unstaged: Vec<(usize, &crate::git::GitFile)> = s.git.files.iter().enumerate().filter(|(_, f)| f.unstaged()).collect();
+
+    let commit_input = text_input(&s.git_commit, type_::MONO_CAPTION)
+        .key("git-commit-input")
+        .single_line()
+        .grow(1.0)
+        .h(24.0)
+        .color(t.text)
+        .placeholder(s.t("git.commit_placeholder"), t.text_secondary)
+        .on_edit(|s: &mut App| &mut s.git_commit)
+        .on_input_key(|s: &mut App, ev: &KeyEvent, _tx: &mut Tx| match ev.key {
+            Key::Enter => {
+                s.git_commit_now();
+                true
+            }
+            _ => false,
+        });
+    let commit_box = col()
+        .w_full()
+        .gap(4.0)
+        .padding(6.0)
+        .child(commit_input)
+        .child(
+            row()
+                .w_full()
+                .gap(4.0)
+                .items_center()
+                .child(
+                    el()
+                        .key("git-commit")
+                        .role("button")
+                        .label(s.t("sidebar.scm_commit"))
+                        .h(22.0)
+                        .padding(8.0)
+                        .radius(4.0)
+                        .center()
+                        .fill(if staged.is_empty() { t.control_off } else { p.accent })
+                        .child(text(s.t("sidebar.scm_commit")).font(type_::SECTION).color(if staged.is_empty() { t.text_secondary } else { p.bg }))
+                        .on_press(|s: &mut App| {
+                            s.git_commit_now();
+                        }),
+                )
+                .child(
+                    el()
+                        .key("git-amend-toggle")
+                        .role("button")
+                        .label(s.t("git.amend"))
+                        .h(22.0)
+                        .padding(8.0)
+                        .radius(4.0)
+                        .center()
+                        .fill(if s.git_amend { p.accent } else { t.control_off })
+                        .child(text(s.t("git.amend")).font(type_::SECTION).color(if s.git_amend { p.bg } else { t.text_secondary }))
+                        .on_press(|s: &mut App| s.git_amend = !s.git_amend),
+                ),
+        );
+
+    let mut body = col().w_full().gap(1.0);
     if s.git.files.is_empty() {
         body = body.child(col().w_full().padding(12.0).child(text(s.t("sidebar.scm_clean")).font(type_::SECTION).color(t.text_secondary)));
     }
     if !staged.is_empty() {
-        body = body.child(row().w_full().padding(8.0).child(text(s.t("sidebar.scm_staged")).font(type_::SECTION).color(p.success)));
+        body = body.child(
+            row()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .padding(8.0)
+                .child(text(s.t("sidebar.scm_staged")).font(type_::SECTION).color(p.success))
+                .child(
+                    el()
+                        .key("git-unstage-all")
+                        .role("button")
+                        .label(s.t("sidebar.scm_unstage_all"))
+                        .h(18.0)
+                        .padding(4.0)
+                        .radius(3.0)
+                        .center()
+                        .fill(t.control_off)
+                        .child(text(s.t("sidebar.scm_unstage_all")).font(type_::SECTION).color(t.text_secondary))
+                        .on_press(|s: &mut App| s.git_unstage_everything()),
+                ),
+        );
         for (i, f) in staged {
-            body = body.child(git_row(s, i, f, t));
+            body = body.child(git_row(s, i, f, true, t));
         }
     }
     if !unstaged.is_empty() {
-        body = body.child(row().w_full().padding(8.0).child(text(s.t("sidebar.scm_changes")).font(type_::SECTION).color(p.warning)));
+        body = body.child(
+            row()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .padding(8.0)
+                .child(text(s.t("sidebar.scm_changes")).font(type_::SECTION).color(p.warning))
+                .child(
+                    el()
+                        .key("git-stage-all")
+                        .role("button")
+                        .label(s.t("sidebar.scm_stage_all"))
+                        .h(18.0)
+                        .padding(4.0)
+                        .radius(3.0)
+                        .center()
+                        .fill(t.control_off)
+                        .child(text(s.t("sidebar.scm_stage_all")).font(type_::SECTION).color(t.text_secondary))
+                        .on_press(|s: &mut App| s.git_stage_everything()),
+                ),
+        );
         for (i, f) in unstaged {
-            body = body.child(git_row(s, i, f, t));
+            body = body.child(git_row(s, i, f, false, t));
         }
     }
     col()
+        .key("scm-panel")
         .w_full()
         .grow(1.0)
         .child(
@@ -351,13 +502,13 @@ fn source_control(s: &App, t: &tok::Theme) -> El {
                 .child(text(s.t("sidebar.scm")).font(type_::SECTION).color(t.text_secondary))
                 .child(text(s.git.branch.clone().unwrap_or_default()).font(type_::SECTION).color(p.accent)),
         )
+        .child(commit_box)
         .child(col().key("scm-scroll").w_full().grow(1.0).scroll(ScrollSpec { stick_bottom: false }).child(body))
 }
 
-fn git_row(s: &App, index: usize, f: &crate::git::GitFile, t: &tok::Theme) -> El {
+fn git_row(s: &App, index: usize, f: &crate::git::GitFile, staged_section: bool, t: &tok::Theme) -> El {
     let p = s.palette_colors();
     let name = f.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| f.path.to_string_lossy().to_string());
-    let dir = f.path.parent().map(|d| d.to_string_lossy().to_string()).unwrap_or_default();
     let color = match f.badge() {
         'M' => p.warning,
         'A' | '?' | 'U' => p.success,
@@ -366,6 +517,23 @@ fn git_row(s: &App, index: usize, f: &crate::git::GitFile, t: &tok::Theme) -> El
         _ => p.error,
     };
     let full = s.root.join(&f.path);
+    let small = |key: String, label: &str, primary: bool| {
+        el()
+            .key(key)
+            .role("button")
+            .label(label)
+            .h(18.0)
+            .padding(4.0)
+            .radius(3.0)
+            .center()
+            .fill(if primary { p.accent } else { t.control_off })
+            .child(text(label).font(type_::SECTION).color(if primary { p.bg } else { t.text_secondary }))
+    };
+    let diff_key = if staged_section { format!("git-diff-staged-{index}") } else { format!("git-diff-{index}") };
+    let toggle_label = if staged_section { s.t("sidebar.scm_unstage") } else { s.t("sidebar.scm_stage") };
+    let toggle_key = if staged_section { format!("git-unstage-{index}") } else { format!("git-stage-{index}") };
+    let diff_btn = small(diff_key, s.t("sidebar.scm_diff"), false).on_press(move |s: &mut App| s.open_git_diff(index, staged_section));
+    let toggle_btn = small(toggle_key, toggle_label, !staged_section).on_press(move |s: &mut App| s.git_stage_index(index, staged_section));
     row()
         .key(format!("git-file-{index}"))
         .role("button")
@@ -373,18 +541,18 @@ fn git_row(s: &App, index: usize, f: &crate::git::GitFile, t: &tok::Theme) -> El
         .w_full()
         .h(24.0)
         .items_center()
-        .gap(6.0)
-        .padding(10.0)
+        .gap(4.0)
+        .padding(6.0)
         .radius(4.0)
         .fill(t.card)
         .hover_fill(t.control_off)
         .child(text(f.badge().to_string()).font(type_::MONO_CAPTION).color(color))
         .child(text(&name).font(type_::LABEL).color(t.text).grow(1.0))
-        .child(text(&dir).font(type_::SECTION).color(t.text_secondary.alpha(0.8)))
+        .child(diff_btn)
+        .child(toggle_btn)
         .on_press(move |s: &mut App| {
             if full.is_file() {
                 s.open(&full);
             }
         })
 }
-

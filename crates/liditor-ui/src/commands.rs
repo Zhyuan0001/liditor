@@ -40,6 +40,7 @@ pub const COMMANDS: &[CommandDef] = &[
     cmd!("close other tabs", "file"),
     cmd!("close saved tabs", "file"),
     cmd!("close tabs to the right", "file"),
+    cmd!("commit changes", "file"),
     cmd!("reopen with encoding", "file"),
     cmd!("save with encoding", "file"),
     cmd!("compare with saved", "file"),
@@ -59,6 +60,7 @@ pub const COMMANDS: &[CommandDef] = &[
     cmd!("add cursor above", "edit", "Ctrl+Alt+Up"),
     cmd!("add cursor below", "edit", "Ctrl+Alt+Down"),
     cmd!("undo last cursor", "edit", "Ctrl+U"),
+    cmd!("edit keybindings", "edit"),
     // Search
     cmd!("find in file", "search", "Ctrl+F"),
     cmd!("replace in file", "search", "Ctrl+H"),
@@ -66,6 +68,7 @@ pub const COMMANDS: &[CommandDef] = &[
     cmd!("replace in files", "search", "Ctrl+Shift+H"),
     cmd!("command palette", "search", "Ctrl+Shift+P", "F1"),
     cmd!("go to line", "search", "Ctrl+G"),
+    cmd!("go to matching bracket", "go"),
     cmd!("go to symbol", "search", "Ctrl+R"),
     cmd!("workspace symbol", "search", "Ctrl+Alt+T"),
     // Go / language
@@ -100,6 +103,8 @@ pub const COMMANDS: &[CommandDef] = &[
     cmd!("toggle split", "view", "Ctrl+\\"),
     cmd!("toggle preview", "view", "Ctrl+E"),
     cmd!("toggle sidebar", "view", "Ctrl+B"),
+    cmd!("pin tab", "view"),
+    cmd!("filter files", "view"),
     cmd!("toggle fold", "view"),
     cmd!("fold", "view"),
     cmd!("unfold", "view"),

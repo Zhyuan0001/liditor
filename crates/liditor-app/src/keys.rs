@@ -63,7 +63,52 @@ fn open_palette(s: &mut App, tx: &mut Tx, commands: bool) {
     tx.focus("palette-input", false);
 }
 
+/// Build a `"Ctrl+Shift+P"`-style combo from a key event, for the keybinding recorder.
+pub(crate) fn combo_of(e: &KeyEvent) -> Option<String> {
+    let name = match &e.key {
+        Key::Text(t) if t == " " => "Space".to_string(),
+        Key::Text(t) if !t.is_empty() && t.chars().count() == 1 => t.to_ascii_uppercase(),
+        Key::Enter => "Enter".into(),
+        Key::Tab => "Tab".into(),
+        Key::Backspace => "Backspace".into(),
+        Key::Delete => "Delete".into(),
+        Key::Up => "Up".into(),
+        Key::Down => "Down".into(),
+        Key::Left => "Left".into(),
+        Key::Right => "Right".into(),
+        Key::Function(n) => format!("F{n}"),
+        _ => return None,
+    };
+    let mut parts: Vec<String> = Vec::new();
+    if e.mods.ctrl || e.mods.cmd {
+        parts.push("Ctrl".into());
+    }
+    if e.mods.shift {
+        parts.push("Shift".into());
+    }
+    if e.mods.alt {
+        parts.push("Alt".into());
+    }
+    parts.push(name);
+    Some(parts.join("+"))
+}
+
 pub(crate) fn on_key(s: &mut App, e: &KeyEvent, tx: &mut Tx) -> bool {
+    // 0. The keybinding recorder owns the next chord (Esc cancels).
+    if let Some(idx) = s.key_record {
+        if matches!(e.key, Key::Escape) {
+            s.key_record = None;
+            return true;
+        }
+        if let Some(combo) = combo_of(e) {
+            if let Some(def) = liditor_ui::commands::COMMANDS.get(idx) {
+                s.persist_key_override(def.id, Some(&combo));
+                s.note = format!("{}: {combo} → {}", s.t("msg.key_recorded"), s.t(def.id));
+            }
+            s.key_record = None;
+        }
+        return true;
+    }
     // 1. An open menu swallows Escape.
     if s.menu.is_some() && matches!(e.key, Key::Escape) {
         s.menu = None;
@@ -110,6 +155,15 @@ pub(crate) fn on_key(s: &mut App, e: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
         if s.history.take().is_some() {
+            return true;
+        }
+        if s.git_prompt {
+            s.git_prompt = false;
+            tx.focus("editor", false);
+            return true;
+        }
+        if s.key_map_open {
+            s.key_map_open = false;
             return true;
         }
         // Overlays whose inputs usually handle Escape themselves also close from anywhere

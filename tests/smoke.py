@@ -108,7 +108,7 @@ def run_session(binary, root):
     return _tree(binary, ["--size", "600x420", "--at", "1.2",
                           "--tree", os.path.join(root, "t2.json")], env)
 
-def run(binary, root, events, at, lsp=False, zh=False, config=False, config_text=None):
+def run(binary, root, events, at, lsp=False, zh=False, config=False, config_text=None, reset_config=True):
     script = os.path.join(root, "script.json")
     tree = os.path.join(root, "tree.json")
     with open(script, "w", encoding="utf-8") as f:
@@ -123,13 +123,14 @@ def run(binary, root, events, at, lsp=False, zh=False, config=False, config_text
     # config file, and it must never leak into the real user config for later cases.
     cfg = os.path.join(root, "config.toml")
     env["LIDITOR_CONFIG"] = cfg
-    with open(cfg, "w", encoding="utf-8") as f:
-        if config_text is not None or zh or config:
-            text = config_text if config_text is not None else ('lang = "zh"\n' if zh else 'lang = "en"\n')
-            # Only the language-server cases use placeholders; plain settings pass through.
-            f.write(text.format(fake=FAKE, root=root, py=PY) if "{" in text else text)
-        else:
-            f.write("# defaults (zh, night)\n")
+    if reset_config or not os.path.exists(cfg):
+        with open(cfg, "w", encoding="utf-8") as f:
+            if config_text is not None or zh or config:
+                text = config_text if config_text is not None else ('lang = "zh"\n' if zh else 'lang = "en"\n')
+                # Only the language-server cases use placeholders; plain settings pass through.
+                f.write(text.format(fake=FAKE, root=root, py=PY) if "{" in text else text)
+            else:
+                f.write("# defaults (zh, night)\n")
     if not lsp:
         env["LIDITOR_LSP"] = "off"
     cmd = [binary, "--size", "600x420", "--script", script, "--at", str(at), "--tree", tree]
@@ -714,9 +715,140 @@ CASES = [
     {
         "name": "source control lists git changes and branch",
         "events": [click("side-tab-scm", 0.3)],
-        "at": 1.2,
+        "at": 1.4,
         "git": True,
-        "has": ['"key": "git-file-', "new.txt", "alpha.md", "main"],
+        "has": ['"key": "git-file-', "new.txt", "alpha.md", "main", "Smoke · init"],
+    },
+    {
+        "name": "source control opens a diff for a changed file",
+        "events": [click("side-tab-scm", 0.3), click("git-diff-0", 1.0)],
+        "at": 1.8,
+        "git": True,
+        "has": ['"key": "diff"', "Git 差异", "changed"],
+    },
+    {
+        "name": "source control stages a file and commits it",
+        "events": [
+            click("side-tab-scm", 0.3),
+            click("git-stage-0", 0.9),
+            key("p", 1.8, cmd=True, shift=True),
+            typed("提交更改", 2.0),
+            key("Enter", 2.4),
+            typed("smoke commit", 2.9),
+            key("Enter", 3.4),
+        ],
+        "at": 4.3,
+        "git": True,
+        "has": ["已提交: smoke commit"],
+    },
+    {
+        # Settings writes config.toml and the next launch comes back in that look.
+        "name": "settings persist theme to config and survive relaunch",
+        "events": [click("settings-toggle", 0.2), click("set-theme-day", 0.55)],
+        "at": 1.0,
+        "config_written": ['theme = "day"', "# defaults (zh, night)"],
+        "relaunch": True,
+        "relaunch_at": 1.2,
+        "has": ["白昼"],
+        "lacks": ["极夜"],
+    },
+    {
+        # Recording a chord in the keymap editor writes a [keys] override.
+        "name": "keybinding recorder rebinds save as and persists",
+        "events": [
+            key("p", 0.2, cmd=True, shift=True),
+            typed("键位编辑器", 0.45),
+            key("Enter", 0.85),
+            click("keymap-record-4", 1.3),
+            key("s", 1.8, ctrl=True, alt=True),
+        ],
+        "at": 2.5,
+        "config_written": ["[keys]", '"Ctrl+Alt+S" = "save as"'],
+        "has": ["Ctrl+Alt+S", "keymap-reset-4"],
+        "relaunch": True,
+        "relaunch_events": [key("p", 0.4, cmd=True, shift=True), typed("键位编辑器", 0.65), key("Enter", 1.05)],
+        "relaunch_at": 1.6,
+    },
+    {
+        "name": "file tree filter narrows to matching files",
+        "events": [
+            key("p", 0.2, cmd=True, shift=True),
+            typed("过滤文件", 0.45),
+            key("Enter", 0.85),
+            typed("beta", 1.25),
+        ],
+        "at": 1.9,
+        "has": ['"key": "tree-filter"', "tree-file-", "beta.rs", "过滤"],
+        "lacks": ["notes.txt"],
+    },
+    {
+        "name": "pin tab marks the tab in the strip",
+        "events": [
+            *open_by_palette("alpha", 0.2),
+            key("p", 1.0, cmd=True, shift=True),
+            typed("固定", 1.25),
+            key("Enter", 1.65),
+        ],
+        "at": 2.1,
+        "has": ["◆ alpha.md", "已固定标签页"],
+    },
+    {
+        "name": "gutter fold arrow collapses the block",
+        "events": [*open_by_palette("fold"), click("fold-0", 1.1)],
+        "at": 1.8,
+        "extra": {"fold.rs": "fn main() {\n    let a = 1;\n    let b = 2;\n}\n"},
+        "value_has": ["fn main() { …"],
+        "value_lacks": ["let a"],
+        "has": ["已折叠"],
+    },
+    {
+        "name": "gutter fold arrow expands the block again",
+        "events": [*open_by_palette("fold"), click("fold-0", 1.1), click("fold-0", 1.8)],
+        "at": 2.5,
+        "extra": {"fold.rs": "fn main() {\n    let a = 1;\n    let b = 2;\n}\n"},
+        "value_has": ["let a = 1;"],
+        "value_lacks": ["…"],
+        "has": ["已展开"],
+    },
+    {
+        "name": "go to matching bracket jumps to the closing brace",
+        "events": [
+            *open_by_palette("brace"),
+            key("p", 0.95, cmd=True),
+            typed(":1:8", 1.15),
+            key("Enter", 1.5),
+            key("p", 1.9, cmd=True, shift=True),
+            typed("匹配括号", 2.1),
+            key("Enter", 2.5),
+        ],
+        "at": 3.1,
+        "extra": {"brace.rs": "fn a() {\n    x\n}\n"},
+        "matches": [r"(Ln 3, Col 1|行 3，列 1)"],
+    },
+    {
+        "name": "alt click adds a second caret",
+        "events": [
+            *open_by_palette("cols"),
+            {"t": 1.0, "hold": "alt"},
+            {"t": 1.2, "type": "click", "x": 305, "y": 115},
+            {"t": 1.5, "hold": ""},
+        ],
+        "at": 2.0,
+        "extra": {"cols.txt": "aa bb\ncc dd\nee ff\n"},
+        "has": ["2 光标"],
+    },
+    {
+        "name": "shift alt column drag selects one column across lines",
+        "events": [
+            *open_by_palette("cols"),
+            {"t": 1.0, "hold": "shift+alt"},
+            {"t": 1.2, "type": "drag", "x": 293, "y": 115, "dx": 18, "dy": 36, "dur": 0.4},
+            {"t": 1.9, "hold": ""},
+            typed("Z", 2.1),
+        ],
+        "at": 2.6,
+        "extra": {"cols.txt": "aa bb\ncc dd\nee ff\n"},
+        "value_has": ["aa Z\ncc Z\nee Z\n"],
     },
     {
         "name": "settings search filters sections live",
@@ -771,6 +903,9 @@ def main():
                 genv = dict(os.environ, GIT_AUTHOR_NAME="Smoke", GIT_AUTHOR_EMAIL="smoke@example.com",
                             GIT_COMMITTER_NAME="Smoke", GIT_COMMITTER_EMAIL="smoke@example.com")
                 subprocess.run(["git", "init", "-q", "-b", "main", root], check=True, env=genv)
+                # Repo-local identity so commits made by the editor process (no env override) work.
+                subprocess.run(["git", "-C", root, "config", "user.name", "Smoke"], check=True, env=genv)
+                subprocess.run(["git", "-C", root, "config", "user.email", "smoke@example.com"], check=True, env=genv)
                 subprocess.run(["git", "-C", root, "add", "-A"], check=True, env=genv)
                 subprocess.run(["git", "-C", root, "commit", "-qm", "init"], check=True, env=genv)
                 with open(os.path.join(root, "alpha.md"), "a", encoding="utf-8") as f:
@@ -798,6 +933,16 @@ def main():
                     tree = run(binary, root, case["events"], case["at"], lsp=case.get("lsp", False),
                                zh=case.get("zh", False), config=case.get("config", False),
                                config_text=case.get("cfg"))
+                    if case.get("config_written") or case.get("config_lacks"):
+                        cfg_text = open(os.path.join(root, "config.toml"), encoding="utf-8").read()
+                        for needle in case.get("config_written", []):
+                            assert needle in cfg_text, f"config.toml missing {needle!r}: {cfg_text!r}"
+                        for needle in case.get("config_lacks", []):
+                            assert needle not in cfg_text, f"config.toml still has {needle!r}: {cfg_text!r}"
+                    if case.get("relaunch"):
+                        # Second launch keeps the config/session the first run wrote.
+                        tree = run(binary, root, case.get("relaunch_events", []), case.get("relaunch_at", 1.2),
+                                   reset_config=False)
                 for needle in case.get("has", []):
                     assert needle in tree, f"missing {needle!r}"
                 for needle in case.get("lacks", []):

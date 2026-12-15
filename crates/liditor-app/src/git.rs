@@ -1,8 +1,9 @@
 //! Working-tree status read from the system `git` CLI (`status --porcelain=v2`), used by the
 //! Source Control sidebar and the branch indicator in the status bar.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 /// One changed path. `index` is the staged status letter, `work` the worktree status letter;
 /// `.` means unchanged on that side and `?` marks an untracked file.
@@ -121,6 +122,128 @@ pub(crate) fn parse_porcelain_v2(raw: &[u8]) -> GitStatus {
     st
 }
 
+fn stderr_line(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes)
+        .lines()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("git error")
+        .trim()
+        .to_string()
+}
+
+fn run_git(root: &Path, args: &[&str]) -> Result<std::process::Output, String> {
+    Command::new("git").arg("-C").arg(root).args(args).output().map_err(|e| e.to_string())
+}
+
+fn rel_str(rel: &Path) -> String {
+    rel.to_string_lossy().replace('\\', "/")
+}
+
+/// Stage the given workspace-relative paths.
+pub(crate) fn stage_paths(root: &Path, paths: &[PathBuf]) -> Result<(), String> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let rels: Vec<String> = paths.iter().map(|p| rel_str(p)).collect();
+    let mut args = vec!["add", "--"];
+    args.extend(rels.iter().map(String::as_str));
+    let out = run_git(root, &args)?;
+    if out.status.success() { Ok(()) } else { Err(stderr_line(&out.stderr)) }
+}
+
+/// Remove the given workspace-relative paths from the index (keep worktree changes).
+pub(crate) fn unstage_paths(root: &Path, paths: &[PathBuf]) -> Result<(), String> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let rels: Vec<String> = paths.iter().map(|p| rel_str(p)).collect();
+    let mut args = vec!["reset", "-q", "HEAD", "--"];
+    args.extend(rels.iter().map(String::as_str));
+    let out = run_git(root, &args)?;
+    if out.status.success() { Ok(()) } else { Err(stderr_line(&out.stderr)) }
+}
+
+pub(crate) fn stage_all(root: &Path) -> Result<(), String> {
+    let out = run_git(root, &["add", "-A"])?;
+    if out.status.success() { Ok(()) } else { Err(stderr_line(&out.stderr)) }
+}
+
+pub(crate) fn unstage_all(root: &Path) -> Result<(), String> {
+    let out = run_git(root, &["reset", "-q"])?;
+    if out.status.success() { Ok(()) } else { Err(stderr_line(&out.stderr)) }
+}
+
+/// Commit the index with `message` (stdin), optionally amending the previous commit.
+pub(crate) fn commit(root: &Path, message: &str, amend: bool) -> Result<(), String> {
+    let mut cmd = Command::new("git");
+    cmd.arg("-C").arg(root).args(["commit", "-q", "-F", "-"]);
+    if amend {
+        cmd.arg("--amend");
+    }
+    cmd.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped());
+    let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(message.as_bytes());
+    }
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    if out.status.success() { Ok(()) } else { Err(stderr_line(&out.stderr)) }
+}
+
+fn git_show(root: &Path, spec: &str) -> Option<String> {
+    let out = Command::new("git").arg("-C").arg(root).args(["show", spec]).output().ok()?;
+    if out.status.success() { Some(String::from_utf8_lossy(&out.stdout).into_owned()) } else { None }
+}
+
+/// Text of `rel` at HEAD, in the index, or in the worktree.
+pub(crate) fn head_text(root: &Path, rel: &Path) -> String {
+    git_show(root, &format!("HEAD:{}", rel_str(rel))).unwrap_or_default()
+}
+
+pub(crate) fn index_text(root: &Path, rel: &Path) -> String {
+    git_show(root, &format!(":{}", rel_str(rel))).unwrap_or_default()
+}
+
+pub(crate) fn worktree_text(root: &Path, rel: &Path) -> String {
+    std::fs::read_to_string(root.join(rel)).unwrap_or_default()
+}
+
+/// Old/new texts for a diff view: staged compares HEAD → index, unstaged compares index → worktree.
+pub(crate) fn diff_versions(root: &Path, rel: &Path, staged: bool) -> (String, String) {
+    if staged {
+        (head_text(root, rel), index_text(root, rel))
+    } else {
+        (index_text(root, rel), worktree_text(root, rel))
+    }
+}
+
+/// Short inline blame for a 0-based line: `author · summary`. `None` when the file is not
+/// tracked or git has no blame for that line.
+pub(crate) fn blame_line(root: &Path, rel: &Path, line0: u32) -> Option<String> {
+    let range = format!("{},{}", line0 + 1, line0 + 1);
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["blame", "--line-porcelain", "-L", &range, "--", &rel_str(rel)])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut author = None;
+    let mut summary = None;
+    for line in text.lines() {
+        if let Some(a) = line.strip_prefix("author ") {
+            author = Some(a.trim().to_string());
+        } else if let Some(s) = line.strip_prefix("summary ") {
+            summary = Some(s.trim().to_string());
+        }
+    }
+    let author = author?;
+    let summary = summary.unwrap_or_default();
+    Some(if summary.is_empty() { author } else { format!("{author} · {summary}") })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -153,6 +276,58 @@ u UU N... 100644 100644 100644 100644 aaa bbb ccc conflict.rs\0";
     }
 
     #[test]
+    fn stage_commit_and_diff_against_a_real_repo() {
+        let dir = std::env::temp_dir().join(format!("liditor-git-real-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let genv = |cmd: &mut Command| {
+            cmd.env("GIT_AUTHOR_NAME", "Smoke")
+                .env("GIT_AUTHOR_EMAIL", "smoke@example.com")
+                .env("GIT_COMMITTER_NAME", "Smoke")
+                .env("GIT_COMMITTER_EMAIL", "smoke@example.com");
+        };
+        let mut init = Command::new("git");
+        init.arg("-C").arg(&dir).args(["init", "-q", "-b", "main"]);
+        genv(&mut init);
+        assert!(init.status().unwrap().success());
+        for (k, v) in [("user.name", "Smoke"), ("user.email", "smoke@example.com")] {
+            let mut cfgc = Command::new("git");
+            cfgc.arg("-C").arg(&dir).args(["config", k, v]);
+            genv(&mut cfgc);
+            assert!(cfgc.status().unwrap().success());
+        }
+        std::fs::write(dir.join("a.txt"), "one\n").unwrap();
+        assert!(stage_all(&dir).is_ok());
+        let mut c = Command::new("git");
+        c.arg("-C").arg(&dir).args(["commit", "-qm", "init"]);
+        genv(&mut c);
+        assert!(c.status().unwrap().success());
+
+        std::fs::write(dir.join("a.txt"), "one\ntwo\n").unwrap();
+        let st = read_status(&dir);
+        assert!(st.files.iter().any(|f| f.path == PathBuf::from("a.txt") && f.work == 'M'));
+        let (old, new) = diff_versions(&dir, Path::new("a.txt"), false);
+        assert_eq!(old, "one\n");
+        assert_eq!(new, "one\ntwo\n");
+        assert!(stage_paths(&dir, &[PathBuf::from("a.txt")]).is_ok());
+        let st = read_status(&dir);
+        assert!(st.files.iter().any(|f| f.path == PathBuf::from("a.txt") && f.staged()));
+        let (old_staged, new_staged) = diff_versions(&dir, Path::new("a.txt"), true);
+        assert_eq!((old_staged.as_str(), new_staged.as_str()), ("one\n", "one\ntwo\n"));
+        assert!(commit(&dir, "add two\n", false).is_ok());
+        let st = read_status(&dir);
+        assert!(st.files.is_empty());
+        assert!(blame_line(&dir, Path::new("a.txt"), 1).is_some_and(|b| b.starts_with("Smoke")));
+        // Unstage a newly staged change.
+        std::fs::write(dir.join("a.txt"), "one\ntwo\nthree\n").unwrap();
+        assert!(stage_all(&dir).is_ok());
+        assert!(unstage_all(&dir).is_ok());
+        let st = read_status(&dir);
+        assert!(st.files.iter().any(|f| f.path == PathBuf::from("a.txt") && !f.staged() && f.work == 'M'));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn non_repository_yields_default() {
         let dir = std::env::temp_dir().join(format!("liditor-git-nonrepo-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -160,5 +335,121 @@ u UU N... 100644 100644 100644 100644 aaa bbb ccc conflict.rs\0";
         let st = read_status(&dir);
         assert!(!st.is_repo || st.files.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+use crate::app::App;
+
+impl App {
+    /// Ask the next poll to re-read git status and blame immediately.
+    pub(crate) fn force_git_refresh(&mut self) {
+        self.git_at = -100.0;
+        self.blame_key = None;
+    }
+
+    /// Update the inline blame label when the caret line or active file moved (throttled).
+    pub(crate) fn refresh_blame(&mut self, t: f64) {
+        let Some(d) = self.docs.get(self.active) else {
+            self.blame = None;
+            return;
+        };
+        let Some(path) = d.path.clone() else {
+            self.blame = None;
+            return;
+        };
+        let line = liditor_core::text::byte_line_col(&d.edit.text, d.edit.focus.min(d.edit.text.len())).0;
+        let key = (path.clone(), line);
+        if self.blame_key.as_ref() == Some(&key) {
+            return;
+        }
+        if t - self.blame_at < 0.3 {
+            return;
+        }
+        self.blame_at = t;
+        self.blame_key = Some(key);
+        if !self.git.is_repo {
+            self.blame = None;
+            return;
+        }
+        let rel = path.strip_prefix(&self.root).map(Path::to_path_buf).unwrap_or_else(|_| path.clone());
+        self.blame = blame_line(&self.root, &rel, line);
+    }
+
+    /// Stage or unstage `index`'s path depending on which section the button belongs to.
+    pub(crate) fn git_stage_index(&mut self, index: usize, staged_section: bool) {
+        let Some(f) = self.git.files.get(index).cloned() else { return };
+        let res = if staged_section {
+            unstage_paths(&self.root, std::slice::from_ref(&f.path))
+        } else {
+            stage_paths(&self.root, std::slice::from_ref(&f.path))
+        };
+        match res {
+            Ok(()) => {
+                self.note = self.t(if staged_section { "msg.unstaged_one" } else { "msg.staged_one" }).to_string();
+                self.force_git_refresh();
+            }
+            Err(e) => self.note = e,
+        }
+    }
+
+    pub(crate) fn git_stage_everything(&mut self) {
+        match stage_all(&self.root) {
+            Ok(()) => {
+                self.note = self.t("msg.staged_one").to_string();
+                self.force_git_refresh();
+            }
+            Err(e) => self.note = e,
+        }
+    }
+
+    pub(crate) fn git_unstage_everything(&mut self) {
+        match unstage_all(&self.root) {
+            Ok(()) => {
+                self.note = self.t("msg.unstaged_one").to_string();
+                self.force_git_refresh();
+            }
+            Err(e) => self.note = e,
+        }
+    }
+
+    /// Commit the staged changes with the message in `git_commit` (amend when toggled).
+    pub(crate) fn git_commit_now(&mut self) -> bool {
+        let msg = self.git_commit.text.trim().to_string();
+        self.git_prompt = false;
+        if msg.is_empty() {
+            self.note = self.t("msg.commit_empty").to_string();
+            return false;
+        }
+        match commit(&self.root, &msg, self.git_amend) {
+            Ok(()) => {
+                self.git_commit.set_selection(0, self.git_commit.text.len());
+                self.git_commit.insert("");
+                self.git_amend = false;
+                let short: String = msg.lines().next().unwrap_or("").chars().take(28).collect();
+                self.note = format!("{}: {short}", self.t("msg.committed"));
+                self.force_git_refresh();
+                true
+            }
+            Err(e) => {
+                self.note = format!("{}: {e}", self.t("msg.commit_failed"));
+                false
+            }
+        }
+    }
+
+    /// Open the diff view for a SCM row: staged rows compare HEAD → index, unstaged rows compare
+    /// index → worktree.
+    pub(crate) fn open_git_diff(&mut self, index: usize, staged_section: bool) {
+        let Some(f) = self.git.files.get(index).cloned() else { return };
+        let staged = staged_section && f.staged();
+        let (old, new) = diff_versions(&self.root, &f.path, staged);
+        if old == new {
+            self.note = self.t("diff.no_change").to_string();
+            return;
+        }
+        let label = self.t(if staged { "git.staged_label" } else { "git.worktree_label" });
+        self.diff_title = format!("{} — {} ({label})", self.t("git.diff_title"), f.path.to_string_lossy());
+        self.diff.set_files(vec![rune_kit::diff::FileDiff::from_texts(f.path.to_string_lossy().to_string(), &old, &new)]);
+        self.diff_open = true;
     }
 }

@@ -180,12 +180,15 @@ pub(crate) struct App {
     pub sidebar_tab: SidebarTab,
     pub sidebar_open: bool,
     pub outline_filter: String,
+    pub tree_filter: TextEdit,
 
     // UI overlays and chrome
     pub menu: Option<Menu>,
     pub settings_open: bool,
     pub settings_search: TextEdit,
     pub help_open: bool,
+    pub key_map_open: bool,
+    pub key_record: Option<usize>,
     pub preview: bool,
     pub preview_text: String,
     pub preview_blocks: Vec<String>,
@@ -259,6 +262,13 @@ pub(crate) struct App {
     pub recent_workspaces: Vec<PathBuf>,
     pub git: crate::git::GitStatus,
     pub git_at: f64,
+    pub git_commit: TextEdit,
+    pub git_amend: bool,
+    pub git_prompt: bool,
+    pub blame: Option<String>,
+    pub blame_key: Option<(PathBuf, u32)>,
+    pub blame_at: f64,
+    pub diff_title: String,
     pub workspace_symbols: Vec<liditor_lsp::protocol::WorkspaceSymbol>,
     pub edit_stamp_pending: bool,
     pub diff: rune_kit::diff::DiffState,
@@ -282,6 +292,20 @@ impl App {
 
     pub(crate) fn is_zh(&self) -> bool {
         self.lang.is_zh()
+    }
+
+    /// Persist a top-level setting to `config.toml` (comments and other keys are kept).
+    pub(crate) fn persist(&self, key: &str, value: &str) {
+        liditor_core::config::save_value(key, value);
+    }
+
+    /// Record (or clear, with `None`) a keybinding override and persist it under `[keys]`.
+    pub(crate) fn persist_key_override(&mut self, action: &str, combo: Option<&str>) {
+        self.config.keys.retain(|(_, a)| a != action);
+        if let Some(c) = combo {
+            self.config.keys.push((c.to_string(), action.to_string()));
+        }
+        liditor_core::config::save_key_override(action, combo);
     }
 
     /// Record a workspace at the front of the recent list (max 10, newest first).
@@ -385,6 +409,11 @@ pub(crate) fn init() -> App {
         sidebar_tab: SidebarTab::Explorer,
         sidebar_open: true,
         outline_filter: String::new(),
+        tree_filter: {
+            let mut e = TextEdit::new(String::new());
+            e.set_single_line(true);
+            e
+        },
         menu: None,
         settings_open: false,
         settings_search: {
@@ -393,6 +422,8 @@ pub(crate) fn init() -> App {
             e
         },
         help_open: false,
+        key_map_open: false,
+        key_record: None,
         preview: false,
         preview_text: String::new(),
         preview_blocks: Vec::new(),
@@ -459,6 +490,17 @@ pub(crate) fn init() -> App {
         recent_workspaces: Vec::new(),
         git: crate::git::GitStatus::default(),
         git_at: -10.0,
+        git_commit: {
+            let mut e = TextEdit::new(String::new());
+            e.set_single_line(true);
+            e
+        },
+        git_amend: false,
+        git_prompt: false,
+        blame: None,
+        blame_key: None,
+        blame_at: -10.0,
+        diff_title: String::new(),
         workspace_symbols: Vec::new(),
         edit_stamp_pending: false,
         diff: rune_kit::diff::DiffState::default(),
@@ -697,7 +739,7 @@ impl App {
             if i == self.active || i >= self.docs.len() {
                 continue;
             }
-            if should_close(i) && !self.docs[i].dirty {
+            if !self.docs[i].pinned && should_close(i) && !self.docs[i].dirty {
                 selected.push(i);
             }
         }
@@ -984,6 +1026,7 @@ pub(crate) fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
             changed = true;
         }
     }
+    s.refresh_blame(t);
     changed |= s.refresh_folds();
     changed |= s.poll_search();
     changed

@@ -72,11 +72,18 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --fast
 python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 ```
 
+### 后续批次（已落地）
+
+- **Rune 补丁 0002**：`CodeEditor` 新增 `FoldMarker`/`folds()`/`on_fold_toggle()`，gutter 显示可点击的 ▾/▸ 折叠箭头并用 `model_index` 保持原行号；`selection/click.rs` 支持 `Alt+Click`（`add_selection`）与 `Shift+Alt+拖动` 列选择（`column_carets` + `set_carets`，`InputClick.column` 跨拖动保持）。`patches/rune/README.md` 与 `scripts/apply-rune-patches.sh` 的标记文件哈希已包含 0002。
+- **渲染**：`liditor-editor::decorations` 新增 `indent_guide_spans`、`bracket_color_spans`、`matching_bracket`；编辑器文档挂载缩进参考线 Span、彩虹括号 Span、同词/查找高亮与折叠标记；命令“转到匹配括号”。
+- **Git 工作流 MVP**：`liditor-app/src/git.rs` 调 CLI `git`：`stage_paths`/`unstage_paths`/`stage_all`/`unstage_all`/`commit --amend`/`diff_versions`/`blame_line`；侧栏 SCM 提供提交输入框、暂存/取消暂存、全部暂存/取消暂存、diff 视图（复用 `rune_kit::diff::DiffView`，标题可切换）、状态栏内联 blame；真实仓库单测覆盖暂存/提交/差异/blame。
+- **设置与工作区打磨**：`liditor_core::config::{set_top_level, save_value, set_key_override, remove_key_override, save_key_override}` 行级保留注释地写回 config；主题/语言/字体/缩放/换行/Vim/自动保存/修剪/参考线/空白/制表符宽度改动即时持久化；键位编辑器覆盖层（录制下一组合键写入 `[keys]`，Esc 取消，冲突标记，重置）；文件树路径过滤框（命令“过滤文件”聚焦）；标签固定（`◆`，`close_clean_tabs` 跳过固定标签）。
+- **冒烟**：新增 Git 3 条、补丁 0002 交互 4 条、设置持久化/键位录制/文件树过滤/标签固定 4 条，总计 70 条（`--fast` 跳过 pyright 两条）。
+
 ### 下一步
 
-1. 折叠 gutter 原行号/箭头与语法高亮映射：Rune `CodeEditor` 小补丁（`patches/rune/`）+ 验证。
-2. 多光标指针手势/列选择（Rune `TextEdit` 已有底层 API，接通 `CodeEditor` 事件）。
-3. 项目搜索后台线程 + 进度取消 + include/exclude + 替换预览；本地历史 UI；Compare Files。
-4. Breadcrumbs、设置搜索、键位录制、标签拖拽与多分栏、文件树键盘/右键/过滤。
+1. 余下 Git 打磨：按 hunk/行暂存、丢弃更改二次确认、editors gutter 变更标记、提交历史/分支切换。
+2. 标签拖拽重排、多于两栏分屏、文件树键盘导航与右键菜单。
+3. 稳定化与发布：pyright 用例在 CI 跑通、10 万行/1 万文件性能基准与折叠优化、`v0.3.0-alpha` 便携发布（Linux/Windows）。
 5. Git 集成（变更列表、diff、gutter、inline blame、暂存/提交）。
 6. 文档：README/NOTES 随实现同步更新。

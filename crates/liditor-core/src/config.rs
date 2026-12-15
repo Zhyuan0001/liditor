@@ -345,6 +345,145 @@ pub fn sibling_backups_dir(session_file: &Path) -> PathBuf {
     session_file.parent().unwrap_or(Path::new(".")).join("backups")
 }
 
+/// Return `raw` with the top-level `key = "value"` line set, preserving comments, other keys
+/// and every table (`[keys]`, `[lsp]`, …). A missing key is appended at the end of the
+/// top-level section (or at the end of the file when there are no tables before it).
+pub fn set_top_level(raw: &str, key: &str, value: &str) -> String {
+    let rendered = format!("{key} = \"{value}\"");
+    let mut out = String::new();
+    let mut section = String::new();
+    let mut found = false;
+    let mut inserted = false;
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            if section.is_empty() && !found && !inserted {
+                out.push_str(&rendered);
+                out.push('\n');
+                inserted = true;
+            }
+            section = trimmed[1..trimmed.len() - 1].trim().to_string();
+            out.push_str(line);
+            out.push('\n');
+            continue;
+        }
+        if section.is_empty() {
+            let before = line.split('#').next().unwrap_or("");
+            if let Some((k, _)) = before.split_once('=') {
+                let k = k.trim().trim_matches('"').trim_matches('\'');
+                if k == key {
+                    if !found {
+                        out.push_str(&rendered);
+                        out.push('\n');
+                        found = true;
+                    }
+                    continue;
+                }
+            }
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    if !found && !inserted {
+        out.push_str(&rendered);
+        out.push('\n');
+    }
+    out
+}
+
+/// Persist one top-level setting to the config file (creating it when needed).
+pub fn save_value(key: &str, value: &str) {
+    let path = config_path();
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let raw = std::fs::read_to_string(&path).unwrap_or_default();
+    let _ = std::fs::write(&path, set_top_level(&raw, key, value));
+}
+
+/// Return `raw` with a `[keys]` entry added or replaced: any previous override for `action` is
+/// dropped and `combo = "action"` is inserted right after the `[keys]` header (creating the
+/// table when absent). Other tables and comments are preserved.
+pub fn set_key_override(raw: &str, combo: &str, action: &str) -> String {
+    let mut lines: Vec<String> = raw.lines().map(str::to_string).collect();
+    // Drop existing overrides for this action inside [keys].
+    let mut section = String::new();
+    let mut i = 0usize;
+    let mut header_idx: Option<usize> = None;
+    while i < lines.len() {
+        let trimmed = lines[i].trim().to_string();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            section = trimmed[1..trimmed.len() - 1].trim().to_string();
+            if section == "keys" {
+                header_idx = Some(i);
+            }
+            i += 1;
+            continue;
+        }
+        if section == "keys" {
+            if let Some((_, v)) = lines[i].split_once('=') {
+                let v = v.split('#').next().unwrap_or("").trim().trim_matches('"').trim_matches('\'');
+                if v == action {
+                    lines.remove(i);
+                    continue;
+                }
+            }
+        }
+        i += 1;
+    }
+    let entry = format!("\"{combo}\" = \"{action}\"");
+    match header_idx {
+        Some(h) => lines.insert(h + 1, entry),
+        None => {
+            lines.push("[keys]".to_string());
+            lines.push(entry);
+        }
+    }
+    let mut out = lines.join("\n");
+    out.push('\n');
+    out
+}
+
+/// Remove any `[keys]` override for `action`.
+pub fn remove_key_override(raw: &str, action: &str) -> String {
+    let mut out = String::new();
+    let mut section = String::new();
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            section = trimmed[1..trimmed.len() - 1].trim().to_string();
+            out.push_str(line);
+            out.push('\n');
+            continue;
+        }
+        if section == "keys" {
+            if let Some((_, v)) = line.split_once('=') {
+                let v = v.split('#').next().unwrap_or("").trim().trim_matches('"').trim_matches('\'');
+                if v == action {
+                    continue;
+                }
+            }
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    out
+}
+
+/// Persist (or clear, when `combo` is `None`) a `[keys]` override for a command.
+pub fn save_key_override(action: &str, combo: Option<&str>) {
+    let path = config_path();
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let raw = std::fs::read_to_string(&path).unwrap_or_default();
+    let next = match combo {
+        Some(c) => set_key_override(&raw, c, action),
+        None => remove_key_override(&raw, action),
+    };
+    let _ = std::fs::write(&path, next);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -418,6 +557,37 @@ lua = "off"
         assert_eq!(out, "theme = \"night\"\nvim = true\nlang = \"en\"\n");
         let again = update_lang_line(&out, Language::Zh);
         assert_eq!(again, "theme = \"night\"\nvim = true\nlang = \"zh\"\n");
+    }
+
+    #[test]
+    fn top_level_updates_preserve_other_lines() {
+        let raw = "theme = \"night\"\n# keep me\n[keys]\n\"Ctrl+X\" = \"save\"\n\n[lsp]\nc = \"clangd\"\n";
+        let out = set_top_level(raw, "theme", "day");
+        assert!(out.contains("theme = \"day\"\n# keep me\n"));
+        assert!(out.contains("[keys]\n\"Ctrl+X\" = \"save\""));
+        let added = set_top_level(raw, "auto_save", "onFocusChange");
+        // Inserted before the first table so it stays top-level.
+        assert!(added.find("auto_save = \"onFocusChange\"").unwrap() < added.find("[keys]").unwrap());
+        // Parsing the result gives the new values back.
+        let cfg = Config::parse(&added);
+        assert_eq!(cfg.auto_save, AutoSaveMode::OnFocusChange);
+        assert_eq!(cfg.theme, ThemeChoice::Night);
+    }
+
+    #[test]
+    fn key_overrides_upsert_and_remove() {
+        let raw = "lang = \"zh\"\n\n[lsp]\nrust = \"rust-analyzer\"\n";
+        let a = set_key_override(raw, "Ctrl+Alt+S", "save as");
+        assert!(a.contains("[keys]\n\"Ctrl+Alt+S\" = \"save as\"\n"));
+        let b = set_key_override(&a, "Ctrl+Alt+W", "save as");
+        assert!(!b.contains("Ctrl+Alt+S"));
+        assert!(b.contains("\"Ctrl+Alt+W\" = \"save as\""));
+        assert!(b.contains("rust = \"rust-analyzer\""));
+        let cfg = Config::parse(&b);
+        assert_eq!(cfg.keys, vec![("Ctrl+Alt+W".to_string(), "save as".to_string())]);
+        let c = remove_key_override(&b, "save as");
+        assert!(!c.contains("save as"));
+        assert!(c.contains("rust = \"rust-analyzer\""));
     }
 
     #[test]
