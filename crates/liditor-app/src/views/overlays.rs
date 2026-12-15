@@ -1611,12 +1611,13 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme) -> El {
 
     // ------------------------------------------------------------ appearance
     let show_theme = hit(SettingsCat::Appearance, &["settings.theme", "theme", "主题", "极夜", "白昼", "幻境", "暖棕", "night", "day", "mirage", "gruvbox"]);
-    let show_style = hit(SettingsCat::Appearance, &["settings.style", "style", "风格", "圆角", "玻璃", "磨砂", "现代", "方正", "classic", "modern", "glass", "rounded"]);
+    let show_style = hit(SettingsCat::Appearance, &["settings.style", "style", "风格", "圆角", "现代", "方正", "classic", "modern", "rounded"]);
+    let show_glass = hit(SettingsCat::Appearance, &["settings.glass", "glass", "磨砂", "玻璃", "特效", "性能", "模糊", "blur", "performance"]);
     let show_lang = hit(SettingsCat::Appearance, &["settings.language", "language", "语言", "中文", "english"]);
     let show_font = hit(SettingsCat::Appearance, &["settings.font", "font", "字体", "system", "dejavu", "liberation", "noto", "lmmono"]);
     let show_zoom = hit(SettingsCat::Appearance, &["settings.zoom", "zoom", "缩放"]);
     let show_aa = hit(SettingsCat::Appearance, &["settings.font_smoothing", "smoothing", "平滑"]);
-    if show_theme || show_style || show_lang || show_font || show_zoom || show_aa {
+    if show_theme || show_style || show_glass || show_lang || show_font || show_zoom || show_aa {
         shown_any = true;
         let mut parts: Vec<El> = Vec::new();
 
@@ -1692,6 +1693,19 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme) -> El {
         }
         parts.push(style_row);
 
+        }
+        if show_glass {
+            let on = s.config.glass_effects;
+            let degraded = s.glass_degraded && on && s.style == StyleChoice::Modern;
+            let label = if degraded {
+                format!("{}: {} ({})", s.t("settings.glass"), s.t("settings.on"), s.t("settings.glass_auto"))
+            } else {
+                format!("{}: {}", s.t("settings.glass"), s.t(if on { "settings.on" } else { "settings.off" }))
+            };
+            parts.push(toggle("set-glass", label, on, &p, &sf, &|s: &mut App| s.toggle_glass_effects()));
+            if s.glass_degraded {
+                parts.push(text(s.t("settings.glass_degraded")).font(type_::SECTION).color(p.warning));
+            }
         }
         if show_font {
         // Font

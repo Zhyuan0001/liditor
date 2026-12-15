@@ -929,6 +929,19 @@ CASES = [
         "lacks": ['"role": "multiline-text-input"'],
     },
     {
+        "name": "glass effects toggle filters settings and persists off",
+        "events": [
+            key("p", 0.2, cmd=True, shift=True),
+            typed("搜索设置", 0.45),
+            key("Enter", 0.85),
+            typed("磨砂", 1.2),
+            click("set-glass", 1.7),
+        ],
+        "at": 2.3,
+        "config_written": ['glass_effects = "false"'],
+        "has": ["磨砂玻璃与氛围特效: 关"],
+    },
+    {
         "name": "surface style chips switch to classic and persist",
         "events": [click("settings-toggle", 0.2), click("set-style-classic", 0.6)],
         "at": 1.4,

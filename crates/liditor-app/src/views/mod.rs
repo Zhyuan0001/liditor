@@ -125,7 +125,7 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
             .shrink()
             .min_w(0.0)
             .h_full()
-            .fill(if sf.modern { p.bg.alpha(0.68) } else { t.bg })
+            .fill(if sf.modern && s.glass_on() { p.bg.alpha(0.68) } else if sf.modern { p.bg } else { t.bg })
             .child(if s.docs.get(s.active).is_some_and(|d| d.path.is_some()) { editor::breadcrumbs(s, &t) } else { col().w_full().h(0.0) })
             .child(overlays::find_bar(s, &t))
             .child(main)
@@ -146,7 +146,7 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     let sf = s.surface_style();
     let p = s.palette_colors();
     let mut root = col().w_full().h_full().fill(t.bg);
-    if sf.modern {
+    if sf.modern && s.glass_on() {
         // Ambient aurora layers under the frosted panels: blurred panels pick these colours up.
         root = root
             .child(
@@ -189,11 +189,15 @@ pub(crate) fn modal_card(width: f32, t: &rune::tok::Theme, s: &App) -> El {
         .gap(8.0)
         .padding(14.0)
         .radius(if sf.modern { sf.radius } else { 10.0 })
-        .fill(if sf.modern { p.surface.alpha(0.88) } else { t.card })
+        .fill(if sf.modern && s.glass_on() { p.surface.alpha(0.88) } else if sf.modern { p.surface } else { t.card })
         .border(1.0, if sf.modern { p.text.alpha(0.10) } else { t.card_border })
         .shadow(16.0, 36.0, rune::oklcha(0.0, 0.0, 0.0, 0.45));
     if sf.modern {
-        card = card.backdrop_blur(sf.blur).continuous_corners();
+        card = card.continuous_corners();
+        if s.glass_on() {
+            card = card.backdrop_blur(sf.blur);
+        }
     }
+    let _ = p;
     card
 }

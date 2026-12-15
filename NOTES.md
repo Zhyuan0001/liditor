@@ -97,6 +97,15 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 - **验证**：单元测试 86 条全过（core 新增 style/markdown_mode 往返测试）；冒烟 78 条（新增 4 条：富文本预览含 Mermaid/LaTeX/任务/表格、Live 编辑同屏、Markdown 源设置卡切换并持久化、圆角/方正风格卡切换并持久化）。富文本预览在测试中确认 `diagram`/`math`/`preview-scroll` 节点与中文内容、任务勾选、表格单元格均渲染。
 - **已知限制**：`预览编辑` 为上下实时预览而非 Typora 式块级 WYSIWYG；Markdown 预览较大文档在软件 Vulkan 下较慢；经典模式仅样式差异（非独立布局）；Git/LSP/Vim 深化仍待下一批。
 
+### 第七批：特效开关与软件渲染自动降级
+
+- 背景：开发机为 VMware Ubuntu 22.04 虚拟机，`glxinfo` 显示 OpenGL 为 SVGA3D 4.3（3D 加速生效），但虚拟显卡没有 Vulkan ICD，Rune/wgpu 只能落到 lavapipe 软件 Vulkan；磨砂 `backdrop_blur` 在 CPU 上单帧 1–2 秒。
+- 配置：新增 `glass_effects: bool`（默认 true）；`App::glass_on()` = 现代风格 && `glass_effects` && `!glass_degraded`。
+- 手动开关：设置“外观”新增 `set-glass`（“磨砂玻璃与氛围特效：开/关”），`toggle_glass_effects()` 写回 `config.toml`；再次开启会清除自动降级标记。搜索“磨砂/玻璃/特效/性能”可过滤到该开关。
+- 自动降级：启动时 `software_render_hint()` 检查 `VK_ICD_FILENAMES`/`VK_DRIVER_FILES` 是否指向 lvp/lavapipe/llvmpipe（`LIDITOR_GLASS=on|off` 可强制覆盖，截图/测试用 `on` 保留玻璃）；另外在 poll 中统计前 5 帧实际耗时，累计 >420ms 时置 `glass_degraded=true` 并提示 `msg.glass_degraded`，不修改配置文件。
+- 视图门控：顶栏、标签栏、侧栏、状态栏、菜单、模态卡、设置面板、预览面板与根极光背景在 `glass_on()` 为假时改用不透明填充、跳过 `backdrop_blur` 与 ambient 层；圆角/阴影/卡片仍保留；编辑列与预览在无玻璃时用不透明背景保证可读性。
+- 测试：新增冒烟 `glass effects toggle filters settings and persists off`（搜索“磨砂”→ 点击 `set-glass` → 配置写入 `glass_effects = "false"`，标签显示“关”）；本地在 lavapipe 环境变量下自动降级生效，`surface style chips` 用例从 41.3s 降到 21.9s。单测 86 条、冒烟 79 条（71 条 fast + 8 条 pyright 标记）。
+
 ### 下一步
 
 1. Git/LSP/Vim 参照成熟编辑器细化（hunk 暂存、提交历史、诊断/代码动作体验、Vim visual/marks 等）。

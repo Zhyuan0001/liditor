@@ -192,6 +192,10 @@ pub(crate) struct App {
     pub key_record: Option<usize>,
     pub md_mode: liditor_core::config::MarkdownMode,
     pub md_last_preview: liditor_core::config::MarkdownMode,
+    /// True when surface effects were auto-disabled (software renderer or slow frames).
+    pub glass_degraded: bool,
+    pub glass_frames: u32,
+    pub glass_started: Option<std::time::Instant>,
     pub preview_text: String,
     pub preview_blocks: Vec<String>,
     pub preview_doc: usize,
@@ -336,6 +340,29 @@ impl SettingsCat {
     }
 }
 
+/// Heuristic for a software Vulkan adapter (lavapipe/llvmpipe) from the environment, or an
+/// explicit `LIDITOR_GLASS=on|off` override used by tests and screenshots.
+fn software_render_hint() -> bool {
+    for key in ["LIDITOR_GLASS", "LIDITOR_EFFECTS"] {
+        if let Ok(v) = std::env::var(key) {
+            match v.trim().to_ascii_lowercase().as_str() {
+                "on" | "1" | "true" | "force" => return false,
+                "off" | "0" | "false" => return true,
+                _ => {}
+            }
+        }
+    }
+    for key in ["VK_ICD_FILENAMES", "VK_DRIVER_FILES"] {
+        if let Ok(v) = std::env::var(key) {
+            let lower = v.to_ascii_lowercase();
+            if lower.contains("lvp") || lower.contains("lavapipe") || lower.contains("llvmpipe") {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// A pending "discard changes" confirmation: `(path, untracked)` pairs.
 #[derive(Clone, Debug)]
 pub(crate) struct GitDiscard {
@@ -383,6 +410,22 @@ impl App {
 
     pub(crate) fn surface_style(&self) -> theme::Surface {
         theme::surface(self.style)
+    }
+
+    /// Whether frosted glass and ambient effects are currently drawn.
+    pub(crate) fn glass_on(&self) -> bool {
+        self.style == liditor_core::config::StyleChoice::Modern && self.config.glass_effects && !self.glass_degraded
+    }
+
+    /// Toggle the manual frosted-glass preference; turning it on clears an automatic downgrade.
+    pub(crate) fn toggle_glass_effects(&mut self) {
+        self.config.glass_effects = !self.config.glass_effects;
+        if self.config.glass_effects {
+            self.glass_degraded = false;
+            self.glass_frames = 0;
+            self.glass_started = None;
+        }
+        self.persist("glass_effects", if self.config.glass_effects { "true" } else { "false" });
     }
 
     /// Set the Markdown layout mode, remember it as the last preview layout and persist it.
@@ -525,6 +568,9 @@ pub(crate) fn init() -> App {
         key_record: None,
         md_mode: config.markdown_mode,
         md_last_preview: if config.markdown_mode.previews() { config.markdown_mode } else { liditor_core::config::MarkdownMode::Split },
+        glass_degraded: software_render_hint(),
+        glass_frames: 0,
+        glass_started: None,
         preview_text: String::new(),
         preview_blocks: Vec::new(),
         preview_doc: usize::MAX,
@@ -1125,6 +1171,21 @@ pub(crate) fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     if fingerprint != s.last_fingerprint {
         s.last_fingerprint = fingerprint;
         s.save_session();
+    }
+    // Slow-frame guard: if the first few frames with glass enabled take too long (software
+    // renderer), drop the frosted effects for the rest of the session without touching config.
+    if !s.glass_degraded
+        && s.style == liditor_core::config::StyleChoice::Modern
+        && s.config.glass_effects
+        && s.glass_frames < 5
+    {
+        let started = *s.glass_started.get_or_insert_with(std::time::Instant::now);
+        s.glass_frames += 1;
+        if s.glass_frames == 5 && started.elapsed().as_millis() > 420 {
+            s.glass_degraded = true;
+            s.note = s.t("msg.glass_degraded").to_string();
+            changed = true;
+        }
     }
     // Preview: one comparison per 0.18 s when visible; rebuild only when the text moved.
     if s.preview_doc != s.active {
