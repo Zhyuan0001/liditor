@@ -476,17 +476,34 @@ fn source_control(s: &App, t: &tok::Theme) -> El {
                 .padding(8.0)
                 .child(text(s.t("sidebar.scm_changes")).font(type_::SECTION).color(p.warning))
                 .child(
-                    el()
-                        .key("git-stage-all")
-                        .role("button")
-                        .label(s.t("sidebar.scm_stage_all"))
-                        .h(18.0)
-                        .padding(4.0)
-                        .radius(3.0)
-                        .center()
-                        .fill(t.control_off)
-                        .child(text(s.t("sidebar.scm_stage_all")).font(type_::SECTION).color(t.text_secondary))
-                        .on_press(|s: &mut App| s.git_stage_everything()),
+                    row()
+                        .gap(4.0)
+                        .child(
+                            el()
+                                .key("git-discard-all")
+                                .role("button")
+                                .label(s.t("sidebar.scm_discard_all"))
+                                .h(18.0)
+                                .padding(4.0)
+                                .radius(3.0)
+                                .center()
+                                .fill(t.control_off)
+                                .child(text(s.t("sidebar.scm_discard_all")).font(type_::SECTION).color(p.error))
+                                .on_press(|s: &mut App| s.git_ask_discard_all()),
+                        )
+                        .child(
+                            el()
+                                .key("git-stage-all")
+                                .role("button")
+                                .label(s.t("sidebar.scm_stage_all"))
+                                .h(18.0)
+                                .padding(4.0)
+                                .radius(3.0)
+                                .center()
+                                .fill(t.control_off)
+                                .child(text(s.t("sidebar.scm_stage_all")).font(type_::SECTION).color(t.text_secondary))
+                                .on_press(|s: &mut App| s.git_stage_everything()),
+                        ),
                 ),
         );
         for (i, f) in unstaged {
@@ -534,7 +551,7 @@ fn git_row(s: &App, index: usize, f: &crate::git::GitFile, staged_section: bool,
     let toggle_key = if staged_section { format!("git-unstage-{index}") } else { format!("git-stage-{index}") };
     let diff_btn = small(diff_key, s.t("sidebar.scm_diff"), false).on_press(move |s: &mut App| s.open_git_diff(index, staged_section));
     let toggle_btn = small(toggle_key, toggle_label, !staged_section).on_press(move |s: &mut App| s.git_stage_index(index, staged_section));
-    row()
+    let mut r = row()
         .key(format!("git-file-{index}"))
         .role("button")
         .label(&name)
@@ -549,10 +566,13 @@ fn git_row(s: &App, index: usize, f: &crate::git::GitFile, staged_section: bool,
         .child(text(f.badge().to_string()).font(type_::MONO_CAPTION).color(color))
         .child(text(&name).font(type_::LABEL).color(t.text).grow(1.0))
         .child(diff_btn)
-        .child(toggle_btn)
-        .on_press(move |s: &mut App| {
-            if full.is_file() {
-                s.open(&full);
-            }
-        })
+        .child(toggle_btn);
+    if !staged_section {
+        r = r.child(small(format!("git-discard-{index}"), s.t("sidebar.scm_discard"), false).on_press(move |s: &mut App| s.git_ask_discard(index)));
+    }
+    r.on_press(move |s: &mut App| {
+        if full.is_file() {
+            s.open(&full);
+        }
+    })
 }

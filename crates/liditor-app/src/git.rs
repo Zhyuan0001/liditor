@@ -163,6 +163,34 @@ pub(crate) fn unstage_paths(root: &Path, paths: &[PathBuf]) -> Result<(), String
     if out.status.success() { Ok(()) } else { Err(stderr_line(&out.stderr)) }
 }
 
+/// Discard worktree changes: tracked paths are restored from the index (`git restore --worktree`),
+/// untracked paths are deleted from disk. Returns the number of untracked files removed.
+pub(crate) fn discard_paths(root: &Path, files: &[(PathBuf, bool)]) -> Result<usize, String> {
+    let mut tracked: Vec<PathBuf> = Vec::new();
+    let mut removed = 0usize;
+    for (path, untracked) in files {
+        if *untracked {
+            match std::fs::remove_file(root.join(path)) {
+                Ok(()) => removed += 1,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.to_string()),
+            }
+        } else {
+            tracked.push(path.clone());
+        }
+    }
+    if !tracked.is_empty() {
+        let rels: Vec<String> = tracked.iter().map(|p| rel_str(p)).collect();
+        let mut args = vec!["restore", "--worktree", "--"];
+        args.extend(rels.iter().map(String::as_str));
+        let out = run_git(root, &args)?;
+        if !out.status.success() {
+            return Err(stderr_line(&out.stderr));
+        }
+    }
+    Ok(removed)
+}
+
 pub(crate) fn stage_all(root: &Path) -> Result<(), String> {
     let out = run_git(root, &["add", "-A"])?;
     if out.status.success() { Ok(()) } else { Err(stderr_line(&out.stderr)) }
@@ -214,6 +242,52 @@ pub(crate) fn diff_versions(root: &Path, rel: &Path, staged: bool) -> (String, S
     } else {
         (index_text(root, rel), worktree_text(root, rel))
     }
+}
+
+/// Parse `git diff --unified=0` output into `(0-based line, kind)` marks: 0 = modified,
+/// 1 = added, 2 = deleted (anchored to the line before the deletion point).
+pub(crate) fn parse_unified0_marks(diff: &str) -> Vec<(u32, u8)> {
+    let mut marks: Vec<(u32, u8)> = Vec::new();
+    for line in diff.lines() {
+        let Some(rest) = line.strip_prefix("@@ -") else { continue };
+        let Some((old_spec, after)) = rest.split_once(" +") else { continue };
+        let Some(new_spec) = after.split(' ').next() else { continue };
+        let parse = |spec: &str| -> Option<(u32, u32)> {
+            let mut it = spec.split(',');
+            let start: u32 = it.next()?.parse().ok()?;
+            let count: u32 = it.next().and_then(|c| c.parse().ok()).unwrap_or(1);
+            Some((start, count))
+        };
+        let (Some((_, old_count)), Some((new_start, new_count))) = (parse(old_spec), parse(new_spec)) else { continue };
+        if new_count == 0 {
+            marks.push((new_start.saturating_sub(1), 2));
+        } else {
+            let start = new_start.saturating_sub(1);
+            let kind = if old_count == 0 { 1 } else { 0 };
+            for l in start..start + new_count.min(5000) {
+                marks.push((l, kind));
+            }
+        }
+    }
+    marks.sort_by_key(|(l, _)| *l);
+    marks.dedup_by_key(|(l, _)| *l);
+    marks
+}
+
+/// Change marks of `rel` against HEAD (`git diff --unified=0 HEAD -- rel`).
+pub(crate) fn diff_line_marks(root: &Path, rel: &Path) -> Vec<(u32, u8)> {
+    let Ok(out) = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["diff", "--no-color", "--unified=0", "HEAD", "--", &rel_str(rel)])
+        .output()
+    else {
+        return Vec::new();
+    };
+    if !out.status.success() {
+        return Vec::new();
+    }
+    parse_unified0_marks(&String::from_utf8_lossy(&out.stdout))
 }
 
 /// Short inline blame for a 0-based line: `author · summary`. `None` when the file is not
@@ -276,6 +350,13 @@ u UU N... 100644 100644 100644 100644 aaa bbb ccc conflict.rs\0";
     }
 
     #[test]
+    fn parses_unified_zero_hunks_into_marks() {
+        let diff = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-one\n+two\n@@ -3,0 +4,2 @@\n+x\n+y\n@@ -5,2 +6,0 @@\n-p\n-q\n";
+        assert_eq!(parse_unified0_marks(diff), vec![(0, 0), (3, 1), (4, 1), (5, 2)]);
+        assert!(parse_unified0_marks("no diff here").is_empty());
+    }
+
+    #[test]
     fn stage_commit_and_diff_against_a_real_repo() {
         let dir = std::env::temp_dir().join(format!("liditor-git-real-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -324,6 +405,14 @@ u UU N... 100644 100644 100644 100644 aaa bbb ccc conflict.rs\0";
         assert!(unstage_all(&dir).is_ok());
         let st = read_status(&dir);
         assert!(st.files.iter().any(|f| f.path == PathBuf::from("a.txt") && !f.staged() && f.work == 'M'));
+        // Discard: tracked file goes back to the index text, untracked file is deleted.
+        std::fs::write(dir.join("scratch.txt"), "temp\n").unwrap();
+        let n = discard_paths(&dir, &[(PathBuf::from("a.txt"), false), (PathBuf::from("scratch.txt"), true)]).unwrap();
+        assert_eq!(n, 1);
+        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "one\ntwo\n");
+        assert!(!dir.join("scratch.txt").exists());
+        let st = read_status(&dir);
+        assert!(st.files.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -406,6 +495,83 @@ impl App {
         match unstage_all(&self.root) {
             Ok(()) => {
                 self.note = self.t("msg.unstaged_one").to_string();
+                self.force_git_refresh();
+            }
+            Err(e) => self.note = e,
+        }
+    }
+
+    /// Refresh gutter change marks for the active buffer's git diff against HEAD (throttled).
+    /// Returns true when the set of marks changed so the view repaints.
+    pub(crate) fn refresh_git_marks(&mut self, t: f64) -> bool {
+        let before = self.git_marks.clone();
+        let Some(path) = self.docs.get(self.active).and_then(|d| d.path.clone()) else {
+            self.git_marks.clear();
+            self.git_marks_path = None;
+            return !before.is_empty();
+        };
+        let same = self.git_marks_path.as_deref() == Some(path.as_path());
+        if same && t - self.git_marks_at < 0.8 {
+            return false;
+        }
+        self.git_marks_at = t;
+        self.git_marks_path = Some(path.clone());
+        if !self.git.is_repo {
+            self.git_marks.clear();
+            return !before.is_empty();
+        }
+        let Ok(rel) = path.strip_prefix(&self.root) else {
+            self.git_marks.clear();
+            return !before.is_empty();
+        };
+        let rel = rel.to_path_buf();
+        let mut marks = diff_line_marks(&self.root, &rel);
+        if marks.is_empty() && self.git.files.iter().any(|f| f.untracked && f.path == rel) {
+            let lines = self.docs.get(self.active).map(|d| d.edit.text.lines().count()).unwrap_or(0);
+            marks = (0..lines.min(5000) as u32).map(|l| (l, 1)).collect();
+        }
+        self.git_marks = marks;
+        self.git_marks != before
+    }
+
+    /// Ask for confirmation before discarding worktree changes for one file.
+    pub(crate) fn git_ask_discard(&mut self, index: usize) {
+        let Some(f) = self.git.files.get(index).cloned() else { return };
+        if !f.unstaged() {
+            return;
+        }
+        self.git_discard = Some(crate::app::GitDiscard { paths: vec![(f.path, f.untracked)] });
+    }
+
+    /// Ask for confirmation before discarding every worktree change (untracked files included).
+    pub(crate) fn git_ask_discard_all(&mut self) {
+        let paths: Vec<(PathBuf, bool)> = self.git.files.iter().filter(|f| f.unstaged()).map(|f| (f.path.clone(), f.untracked)).collect();
+        if paths.is_empty() {
+            return;
+        }
+        self.git_discard = Some(crate::app::GitDiscard { paths });
+    }
+
+    /// Confirmed discard: restore tracked files, delete untracked ones, drop backups and reload
+    /// any open buffer showing one of those files.
+    pub(crate) fn git_confirm_discard(&mut self) {
+        let Some(req) = self.git_discard.take() else { return };
+        match discard_paths(&self.root, &req.paths) {
+            Ok(_) => {
+                for (rel, _) in &req.paths {
+                    let full = self.root.join(rel);
+                    if let Some(idx) = self.docs.iter().position(|d| d.path.as_deref() == Some(full.as_path())) {
+                        let text = std::fs::read_to_string(&full).unwrap_or_default();
+                        let d = &mut self.docs[idx];
+                        d.edit.set_selection(0, d.edit.text.len());
+                        d.edit.insert(&text);
+                        d.edit.set_selection(0, 0);
+                        d.dirty = false;
+                        d.preview = false;
+                    }
+                    let _ = std::fs::remove_file(liditor_core::session::backup_path(&self.session_path(), &full.to_string_lossy()));
+                }
+                self.note = self.t("msg.discarded").to_string();
                 self.force_git_refresh();
             }
             Err(e) => self.note = e,

@@ -80,10 +80,17 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 - **设置与工作区打磨**：`liditor_core::config::{set_top_level, save_value, set_key_override, remove_key_override, save_key_override}` 行级保留注释地写回 config；主题/语言/字体/缩放/换行/Vim/自动保存/修剪/参考线/空白/制表符宽度改动即时持久化；键位编辑器覆盖层（录制下一组合键写入 `[keys]`，Esc 取消，冲突标记，重置）；文件树路径过滤框（命令“过滤文件”聚焦）；标签固定（`◆`，`close_clean_tabs` 跳过固定标签）。
 - **冒烟**：新增 Git 3 条、补丁 0002 交互 4 条、设置持久化/键位录制/文件树过滤/标签固定 4 条，总计 70 条（`--fast` 跳过 pyright 两条）。
 
+### 后续批次（第五批，进行中）
+
+- **Rune 补丁 0003**：`CodeEditor` 新增 `ChangeMark { line, color }` 与 `.change_marks()`，gutter 左缘绘制 3pt 变更条（`role("image")` 装饰元素），沿用 `numbers` 模型行映射并适配折叠；`patches/rune/README.md` 与 apply 脚本沿用哈希标记机制（已验证 0001+0002+0003 在干净 worktree 可依次应用）。
+- **Git 打磨**：`discard_paths`（`git restore --worktree` + 删除未跟踪文件）+ SCM 行内“放弃”/“全部放弃”按钮 → 确认浮层（列出路径与未跟踪提示，Esc/取消/确认）；确认后重载对应已打开缓冲、清理备份并立即刷新状态；`diff_line_marks` 解析 `git diff --unified=0 HEAD` 生成 (0 基行, 修改/新增/删除) 标记，活动文档 0.8s 节流刷新，未跟踪文件全部行视为新增；编辑器无障碍 description 暴露 “N change mark(s)”。
+- **标签重排**：`App::move_tab(from,to)` 同时修正 `active`/`split`/`preview_doc`；命令“标签左移/标签右移”（`Ctrl+Shift+PageUp/PageDown`，`key_matches`/`combo_of` 支持 PageUp/PageDown）；标签 `.on_drag` 指针拖拽重排（88pt 步进累积 `d.dx`，取消时还原原位置）。
+- **注意**：SCM 行按钮较多，行中心可能落在“差异”按钮上（真实点击名称区域可打开文件）；冒烟用例改用命令面板打开文件验证变更条。冒烟新增 4 条（放弃确认、放弃取消、标签左移、Git 变更条）。
+
 ### 下一步
 
-1. 余下 Git 打磨：按 hunk/行暂存、丢弃更改二次确认、editors gutter 变更标记、提交历史/分支切换。
-2. 标签拖拽重排、多于两栏分屏、文件树键盘导航与右键菜单。
-3. 稳定化与发布：pyright 用例在 CI 跑通、10 万行/1 万文件性能基准与折叠优化、`v0.3.0-alpha` 便携发布（Linux/Windows）。
+1. 余下 Git 打磨：按 hunk/行暂存、提交历史/分支切换。
+2. 多于两栏分屏、文件树键盘导航与右键菜单、SCM 行操作按钮布局优化。
+3. 大文件性能：发布版/真实窗口测量与 Rune 文本布局可视区虚拟化；12/29 v0.4 里程碑文档与测试补齐。
 5. Git 集成（变更列表、diff、gutter、inline blame、暂存/提交）。
 6. 文档：README/NOTES 随实现同步更新。

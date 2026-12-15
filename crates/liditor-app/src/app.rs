@@ -265,9 +265,14 @@ pub(crate) struct App {
     pub git_commit: TextEdit,
     pub git_amend: bool,
     pub git_prompt: bool,
+    pub git_discard: Option<GitDiscard>,
+    pub tab_drag: Option<TabDrag>,
     pub blame: Option<String>,
     pub blame_key: Option<(PathBuf, u32)>,
     pub blame_at: f64,
+    pub git_marks: Vec<(u32, u8)>,
+    pub git_marks_path: Option<PathBuf>,
+    pub git_marks_at: f64,
     pub diff_title: String,
     pub workspace_symbols: Vec<liditor_lsp::protocol::WorkspaceSymbol>,
     pub edit_stamp_pending: bool,
@@ -282,6 +287,20 @@ pub(crate) struct App {
     pub last_fingerprint: String,
     pub last_edit_at: f64,
     pub pending_command: Option<String>,
+}
+
+/// A pending "discard changes" confirmation: `(path, untracked)` pairs.
+#[derive(Clone, Debug)]
+pub(crate) struct GitDiscard {
+    pub paths: Vec<(PathBuf, bool)>,
+}
+
+/// In-flight pointer drag of a tab: index at press, current index and dx already consumed.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TabDrag {
+    pub orig: usize,
+    pub cur: usize,
+    pub applied: f32,
 }
 
 impl App {
@@ -497,9 +516,14 @@ pub(crate) fn init() -> App {
         },
         git_amend: false,
         git_prompt: false,
+        git_discard: None,
+        tab_drag: None,
         blame: None,
         blame_key: None,
         blame_at: -10.0,
+        git_marks: Vec::new(),
+        git_marks_path: None,
+        git_marks_at: -10.0,
         diff_title: String::new(),
         workspace_symbols: Vec::new(),
         edit_stamp_pending: false,
@@ -728,6 +752,35 @@ impl App {
             }
         }
         self.after_activate();
+    }
+
+    /// Reorder tab `from` to index `to`, keeping the active tab, split pane and preview pointing
+    /// at the same documents.
+    pub(crate) fn move_tab(&mut self, from: usize, to: usize) {
+        let n = self.docs.len();
+        if from >= n || to >= n || from == to {
+            return;
+        }
+        let doc = self.docs.remove(from);
+        self.docs.insert(to, doc);
+        let map = |i: usize| -> usize {
+            if i == from {
+                to
+            } else if from < i && i <= to {
+                i - 1
+            } else if to <= i && i < from {
+                i + 1
+            } else {
+                i
+            }
+        };
+        self.active = map(self.active);
+        if let Some(sp) = self.split {
+            self.split = Some(map(sp));
+        }
+        if self.preview_doc < n {
+            self.preview_doc = map(self.preview_doc);
+        }
     }
 
     /// Close clean tabs other than the active one for which `should_close` holds. Tab indices
@@ -1027,6 +1080,7 @@ pub(crate) fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
         }
     }
     s.refresh_blame(t);
+    changed |= s.refresh_git_marks(t);
     changed |= s.refresh_folds();
     changed |= s.poll_search();
     changed

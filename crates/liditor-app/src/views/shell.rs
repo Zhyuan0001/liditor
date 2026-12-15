@@ -171,6 +171,46 @@ fn tab(s: &App, i: usize, t: &tok::Theme) -> El {
             s.activate(i);
             s.pin_active();
         })
+        .on_drag(move |s: &mut App, d: &mut rune::Drag, _tx: &mut rune::Tx| match d.phase {
+            rune::Phase::Down => {
+                s.activate(i);
+                s.pin_active();
+                s.tab_drag = Some(crate::app::TabDrag { orig: i, cur: i, applied: 0.0 });
+            }
+            rune::Phase::Move => {
+                const STEP: f32 = 88.0;
+                loop {
+                    let Some(drag) = s.tab_drag else { break };
+                    let delta = d.dx - drag.applied;
+                    let cur = drag.cur;
+                    if delta > STEP && cur + 1 < s.docs.len() {
+                        s.move_tab(cur, cur + 1);
+                        if let Some(drag) = s.tab_drag.as_mut() {
+                            drag.cur = cur + 1;
+                            drag.applied += STEP;
+                        }
+                    } else if delta < -STEP && cur > 0 {
+                        s.move_tab(cur, cur - 1);
+                        if let Some(drag) = s.tab_drag.as_mut() {
+                            drag.cur = cur - 1;
+                            drag.applied -= STEP;
+                        }
+                    } else {
+                        break;
+                    }
+                }
+            }
+            rune::Phase::Up => {
+                let drag = s.tab_drag.take();
+                if d.cancelled() {
+                    if let Some(drag) = drag {
+                        if drag.cur != drag.orig {
+                            s.move_tab(drag.cur, drag.orig);
+                        }
+                    }
+                }
+            }
+        })
 }
 
 pub(crate) fn tab_bar(s: &App, t: &tok::Theme) -> El {

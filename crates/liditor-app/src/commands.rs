@@ -229,6 +229,16 @@ impl App {
                 self.persist("font", name);
                 self.note = format!("font: {name}");
             }
+            "move tab left" => {
+                if self.active > 0 {
+                    self.move_tab(self.active, self.active - 1);
+                }
+            }
+            "move tab right" => {
+                if self.active + 1 < self.docs.len() {
+                    self.move_tab(self.active, self.active + 1);
+                }
+            }
             "pin tab" => {
                 if let Some(d) = self.docs.get_mut(self.active) {
                     d.pinned = !d.pinned;
