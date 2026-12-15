@@ -14,7 +14,7 @@ permissions:
 env:
   RUNE_REV: f118ed6f0aa1920ee2f3f773f9ad4f600658bff9
   RUNE_REPO: https://github.com/anomalyco/rune.git
-  VERSION: "0.3.0"
+  VERSION: "0.3.0-alpha"
   CARGO_TERM_COLOR: always
 
 jobs:
@@ -104,53 +104,47 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ env.VERSION }}
-          name: Liditor ${{ env.VERSION }} — portable
+          name: Liditor ${{ env.VERSION }} — portable alpha
+          prerelease: true
           body: |
-            No-install builds of Liditor. Windows and Linux only; there is no Mac artifact.
-            0.2.6 is the 0.2.5 window work plus one hit-test fix: the scrim behind an open menu
-            is painted now, so a click on the editor closes the menu instead of leaving it up.
+            First alpha of the Liditor 0.3 rebuild. Liditor is a native lightweight code editor
+            between Notepad4 and VS Code/Zed without plugins: Rust + Rune, one binary, no
+            Electron, no WebView, no telemetry, Chinese UI by default (English live-switchable).
 
-            File, Edit, View and Help open real drop-down menus that float over the editor: label
-            left, its shortcut right, a hairline between groups, a hover wash on every row. `Esc`
-            or a click elsewhere closes them, pressing another label swaps menus, and sliding
-            along the bar switches menus the way VS Code does. The window icon is no longer a
-            blank page: `build.rs` embeds `assets/icon.ico` into the executable's PE resources,
-            and the window itself is drawn from the PNG.
+            Highlights in 0.3.0-alpha:
+            - Cargo workspace rebuild (`liditor-core/lsp/editor/ui/app`) and the new folded-page
+              "L" icon with four themes: Night (default), Day, Mirage, Gruvbox.
+            - Editor: multi-cursor via keyboard and pointer (Alt+Click adds a caret, Shift+Alt+drag
+              selects a column), clickable fold arrows in the gutter with original line numbers,
+              indent guides, rainbow bracket colouring and jump-to-matching-bracket.
+            - Git workflow MVP: source-control panel with branch badge, stage/unstage files or
+              all, commit/amend message box, built-in diff view for staged/worktree changes and
+              inline blame in the status bar.
+            - Settings persist to `config.toml` on change (theme, language, font, zoom, wrap, Vim,
+              auto save, trim, guides, whitespace, tab width); keybinding editor records new
+              chords into `[keys]`, flags conflicts and can reset.
+            - Workspace polish: file tree path filter, pinned tabs, background project search
+              with include/exclude and replace, local history, compare-with-saved, UTF-16/GBK
+              encodings, Hot Exit session restore.
+            - Full LSP client: diagnostics, hover, completion, signature help, definition/
+              declaration/type/implementation, references, peek, document/workspace symbols,
+              rename, format, code actions and folding ranges.
+            - Rune patches 0001/0002 are applied by CI from `patches/rune/`.
 
-            Markdown preview follows the buffer while you type. Before, `preview_dirty` was
-            never set, so the only refresh path was switching tabs — exactly the "change file to
-            see the preview" behaviour reported on Windows. It now compares the buffer with the
-            rendered text every 180 ms and rebuilds only on a difference. The splitter between
-            editor and preview drags between 20% and 75% of the window, and the left half stays
-            editable while the right half re-renders.
-
-            Smaller things: the command palette is a dimmed overlay pinned near the top with
-            right-aligned shortcuts and a "no match" row, Settings chips answer the pointer, the
-            reset-zoom chip says "Reset" instead of repeating "100%", and the portable archives
-            hold only `liditor.exe`, `README.txt` and `LICENSE.txt`. The smoke suite grows
-            from 31 to 36 cases: menu rows and shortcuts, `Esc`, a coordinate click outside the
-            menu, menu switching, and preview refresh while typing.
+            Known limits in this alpha: Git staging is per file (no hunk/line staging, discard
+            confirmation or gutter change marks yet); tab drag reorder, more than two panes and
+            file tree keyboard/context menus are not in yet; very large files (100k lines) are
+            slow to lay out under the debug build and software Vulkan; Windows builds are made
+            and linked in CI but not yet launched on a physical Windows machine.
 
             - **Windows x64** — `liditor-${{ env.VERSION }}-windows-x64-portable.zip`.
-              Extract and run `liditor.exe`. Static MSVC runtime, so no Visual C++
-              redistributable. Rendering uses Direct3D 12; WARP works when there is no GPU.
-              Built and linked on GitHub's `windows-latest` runner; the icon is in the PE, but
-              this build has not been launched on a physical Windows machine.
+              Extract and run `liditor.exe`. Static MSVC runtime, Direct3D 12 (WARP without a GPU).
             - **Linux x86_64** — `liditor-${{ env.VERSION }}-linux-x86_64-portable.tar.gz`.
-              Built on Ubuntu 22.04 (glibc 2.35+). Needs `libxkbcommon` and a Vulkan loader;
-              on a GPU-less box run the bundled `setup-env.sh` once, then source
-              `~/rune-env/env.sh`.
+              Built on Ubuntu 22.04 (glibc 2.35+). Needs `libxkbcommon` and a Vulkan loader.
             - `SHA256SUMS.txt` covers both archives.
-
-            Still deliberately small: no plugins, extension marketplace, terminal, debugger or
-            Git panel. LSP is read-only: diagnostics, hover, completion and definitions, no
-            rename or code actions. Session restores the cursor but not an exact pixel scroll
-            offset. Vim is a common subset, not registers/macros/visual-block. IME and HiDPI are
-            only verified on Linux/X11.
           files: |
             artifacts/*.zip
             artifacts/*.tar.gz
             artifacts/SHA256SUMS.txt
           fail_on_unmatched_files: true
           draft: false
-          prerelease: false

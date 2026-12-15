@@ -6,9 +6,9 @@ Markdown 实时预览、完整能力的 LSP 客户端（诊断/悬停/补全/签
 内置 Git 工作流（暂存/提交/差异/blame）以及常用 Vim 子集。界面完全由 [Rune](https://github.com/anomalyco/rune) 绘制，没有 Electron、
 没有 WebView、没有 Web 打包产物，单二进制、本地优先、零遥测。
 
-**当前状态：0.3.0 重构版（开发中）** —— 仓库已从单 crate 迁移为 Cargo workspace，界面默认简体中文，
+**当前状态：0.3.0-alpha** —— Cargo workspace 重构后的首个便携 alpha 版，界面默认简体中文，
 新增 4 套新主题与「折角书页 L」图标，远程仓库更名为
-[Zhyuan0001/liditor](https://github.com/Zhyuan0001/liditor)。
+[Zhyuan0001/liditor](https://github.com/Zhyuan0001/liditor)，便携包见 Releases。
 
 ## 定位与边界
 
@@ -140,6 +140,7 @@ cargo build -p liditor-app               # 产物 target/debug/liditor
 cargo test -p liditor-core -p liditor-lsp -p liditor-editor -p liditor-ui -p liditor-app
 python3 tests/smoke.py target/debug/liditor --fast
 python3 tests/smoke.py target/debug/liditor --only=find
+cargo run --release -p liditor-core --example bench   # 10 万行文本 / 1 万文件微基准
 ```
 
 - 无头运行：`LIDITOR_ROOT=/path cargo run -p liditor-app`；
