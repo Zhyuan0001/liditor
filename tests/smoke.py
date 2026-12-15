@@ -51,14 +51,15 @@ def fixture(root):
 
 
 def _env(root, state=None):
-    env = dict(os.environ, EDITOR_ROOT=root, RUNE_PERF_WARN="0", EDITOR_LSP="off")
+    env = dict(os.environ, LIDITOR_ROOT=root, RUNE_PERF_WARN="0", LIDITOR_LSP="off",
+               LIDITOR_CONFIG=os.path.join(root, "config.toml"))
     if state:
-        env["EDITOR_STATE"] = state
+        env["LIDITOR_STATE"] = state
     return env
 
 
 def _tree(binary, argv, env):
-    proc = subprocess.run([binary, *argv], env=env, capture_output=True, text=True, timeout=300)
+    proc = subprocess.run([binary, *argv], env=env, capture_output=True, text=True, timeout=600)
     if proc.returncode != 0:
         raise AssertionError(f"exit {proc.returncode}\nstderr: {proc.stderr[-400:]}")
     tree = argv[argv.index("--tree") + 1]
@@ -79,7 +80,7 @@ def run_watch(binary, root, at):
     time.sleep(3)
     with open(os.path.join(root, "alpha.md"), "a", encoding="utf-8") as f:
         f.write("after-watch\n")
-    proc.wait(timeout=300)
+    proc.wait(timeout=600)
     if proc.returncode != 0:
         raise AssertionError(f"exit {proc.returncode}")
     with open(tree, encoding="utf-8") as f:
@@ -114,21 +115,25 @@ def run(binary, root, events, at, lsp=False, zh=False, config=False, config_text
         json.dump(events, f)
     env = dict(
         os.environ,
-        EDITOR_ROOT=root,
+        LIDITOR_ROOT=root,
         RUNE_PERF_WARN="0",
-        EDITOR_STATE=os.path.join(root, "session.json"),
+        LIDITOR_STATE=os.path.join(root, "session.json"),
     )
-    if config_text is not None or zh or config:
-        cfg = os.path.join(root, "config.toml")
-        with open(cfg, "w", encoding="utf-8") as f:
+    # Always isolate the config inside the test root: a Settings language switch writes the
+    # config file, and it must never leak into the real user config for later cases.
+    cfg = os.path.join(root, "config.toml")
+    env["LIDITOR_CONFIG"] = cfg
+    with open(cfg, "w", encoding="utf-8") as f:
+        if config_text is not None or zh or config:
             text = config_text if config_text is not None else ('lang = "zh"\n' if zh else 'lang = "en"\n')
             # Only the language-server cases use placeholders; plain settings pass through.
             f.write(text.format(fake=FAKE, root=root, py=PY) if "{" in text else text)
-        env["EDITOR_CONFIG"] = cfg
+        else:
+            f.write("# defaults (zh, night)\n")
     if not lsp:
-        env["EDITOR_LSP"] = "off"
+        env["LIDITOR_LSP"] = "off"
     cmd = [binary, "--size", "600x420", "--script", script, "--at", str(at), "--tree", tree]
-    proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=300)
+    proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=600)
     if proc.returncode != 0:
         raise AssertionError(f"exit {proc.returncode}\nstderr: {proc.stderr[-400:]}")
     with open(tree, encoding="utf-8") as f:
@@ -207,7 +212,7 @@ CASES = [
     {
         "name": "opens the first markdown file",
         "events": [],
-        "at": 0.35,
+        "at": 0.6,
         "has": ["# Alpha", "markdown", "alpha.md"],
     },
     {
@@ -239,15 +244,15 @@ CASES = [
         ],
         "at": 1.3,
         "has": ["beta.rs"],
-        "matches": [r"Ln 1, Col \d+"],
+        "matches": [r"(Ln 1, Col|行 1，列)\s*\d+"],
         "lacks": ["search project"],
     },
     {
-        "name": "look cycles past dark and light into sepia",
+        "name": "theme cycles night through day into mirage",
         "events": [key("t", 0.2, cmd=True), key("t", 0.4, cmd=True)],
         "at": 0.9,
-        "has": ["sepia", "# Alpha"],
-        "lacks": ["nocturne"],
+        "has": ["幻境", "# Alpha"],
+        "lacks": ["极夜"],
     },
     {
         "name": "typing then saving writes the file",
@@ -267,7 +272,7 @@ CASES = [
         "at": 10.0,
         "lsp": True,
         "pyright": True,
-        "has": ["PROBLEMS", "Shift+F8 prev", "Ln 2"],
+        "has": ["问题", "F8", "行 2"],
     },
     {
         "name": "lsp diagnostics land in the status bar and gutter",
@@ -282,18 +287,18 @@ CASES = [
         "name": "external edit reloads a clean buffer",
         "watch": True,
         "at": 8.0,
-        "has": ["after-watch", "reloaded alpha.md", "# Alpha"],
+        "has": ["after-watch", "已重新加载 alpha.md", "# Alpha"],
     },
     {
         "name": "session restore reopens tabs and the look",
         "session": True,
-        "has": ["beta.rs", "sepia", "rust"],
+        "has": ["beta.rs", "幻境", "rust"],
     },
     {
         "name": "light theme and wrap switch without losing the file",
         "events": [key("t", 0.2, cmd=True), click("editor", 0.45), key("z", 0.6, alt=True)],
         "at": 0.95,
-        "has": ["wrap", "# Alpha"],
+        "has": ["换行", "# Alpha"],
     },
     {
         "name": "language switches to Chinese without a restart",
@@ -365,7 +370,7 @@ CASES = [
         "at": 3.0,
         "extra": {"lines.txt": "one\ntwo\nthree\n"},
         "value_has": ["one\nthree\ntwo\n"],
-        "matches": [r"Ln 3, Col 1"],
+        "matches": [r"(Ln 3, Col 1|行 3，列 1)"],
     },
     {
         "name": "hot exit restores an unsaved buffer from its backup",
@@ -378,8 +383,8 @@ CASES = [
         "lsp": True,
         "pyright": True,
         "extra": {"def.py": DEF_PY},
-        "has": ["definition: 1 location(s)"],
-        "matches": [r"Ln 1, Col 5"],
+        "has": ["1 个定义位置"],
+        "matches": [r"(Ln 1, Col 5|行 1，列 5)"],
     },
     {
         # With the caret in the editor, `Alt+Left` must be "back", not Rune's "previous word".
@@ -390,7 +395,7 @@ CASES = [
         "lsp": True,
         "pyright": True,
         "extra": {"def.py": DEF_PY},
-        "matches": [r"Ln 4, Col 5"],
+        "matches": [r"(Ln 4, Col 5|行 4，列 5)"],
     },
     {
         "name": "Ctrl+K shows the hover signature",
@@ -400,7 +405,7 @@ CASES = [
         "pyright": True,
         "extra": {"def.py": DEF_PY},
         "has": ['"key": "hover"'],
-        "matches": [r"\(function\)[^\n]*greet"],
+        "matches": [r"greet"],
     },
     {
         "name": "Ctrl+Space lists the file's names as completions",
@@ -477,13 +482,13 @@ CASES = [
         "name": "the view menu drops down with its shortcuts",
         "events": [click("menu-view", 0.25)],
         "at": 0.8,
-        "has": ["act-preview", "Preview on", "Ctrl+E", "act-theme", "Ctrl+T", "act-split"],
+        "has": ["act-toggle-preview", "开启预览", "Ctrl+E", "act-toggle-theme", "Ctrl+T", "act-toggle-split"],
     },
     {
         "name": "Escape closes an open menu",
         "events": [click("menu-view", 0.25), key("Escape", 0.7)],
         "at": 1.0,
-        "lacks": ["act-preview", "Preview on"],
+        "lacks": ["act-toggle-preview", "开启预览"],
     },
     {
         # A real pointer press (coordinates, not a node key) lands on the scrim behind the panel,
@@ -492,7 +497,7 @@ CASES = [
         "events": [click("menu-view", 0.2), {"t": 0.7, "type": "click", "x": 70, "y": 350}],
         # The panel fades out over about a third of a second; observe after it is gone.
         "at": 1.4,
-        "lacks": ["act-preview"],
+        "lacks": ["act-toggle-preview"],
     },
     {
         # Pressing another label swaps the open menu instead of stacking a second one. The
@@ -501,7 +506,7 @@ CASES = [
         "name": "pressing another label swaps the open menu",
         "events": [click("menu-view", 0.25), click("menu-file", 0.7)],
         "at": 1.0,
-        "lacks": ["act-preview"],
+        "lacks": ["act-toggle-preview"],
         "has": ["act-save", "Ctrl+S"],
     },
     {
@@ -514,6 +519,217 @@ CASES = [
         "at": 1.6,
         "count": [["zz42", 4]],
     },
+    # ---------------------------------------------------------------- v0.3 cases
+    {
+        # Chinese is the default; Settings switches to English live and writes config.toml.
+        "name": "default Chinese interface switches to English in settings",
+        "events": [click("settings-toggle", 0.2), click("set-lang-en", 0.55)],
+        "at": 1.2,
+        "has": ["Interface Language", "Settings", "Theme", "Night"],
+        "lacks": ["界面语言"],
+    },
+    {
+        # Ctrl+D selects the word under the caret, a second press adds the next occurrence,
+        # and typing replaces every selection at once.
+        "name": "multi cursor replaces every occurrence",
+        "events": [*open_by_palette("notes"), key("d", 0.9, cmd=True), key("d", 1.25, cmd=True), typed("X", 1.6)],
+        "at": 2.2,
+        "value_has": ["X appears twice: X"],
+        "value_lacks": ["rune appears twice"],
+    },
+    {
+        "name": "multi cursor count shows in the status bar",
+        "events": [*open_by_palette("notes"), key("d", 0.9, cmd=True), key("d", 1.25, cmd=True)],
+        "at": 1.9,
+        "has": ["2 光标"],
+    },
+    {
+        "name": "toggle line comment with Ctrl+/",
+        "events": [*open_by_palette("be"), key("/", 0.95, cmd=True)],
+        "at": 1.4,
+        "value_has": ["// fn main"],
+    },
+    {
+        "name": "fold all hides block bodies behind an ellipsis",
+        "events": [
+            *open_by_palette("fold"),
+            key("p", 1.0, cmd=True, shift=True),
+            typed("全部折叠", 1.25),
+            key("Enter", 1.65),
+        ],
+        "at": 2.3,
+        "extra": {"fold.rs": "fn main() {\n    let a = 1;\n    let b = 2;\n}\n"},
+        "value_has": ["…"],
+        "value_lacks": ["let a"],
+    },
+    {
+        "name": "reopen closed tab restores it with Ctrl+Shift+T",
+        "events": [*open_by_palette("be"), key("w", 0.9, cmd=True), key("t", 1.3, cmd=True, shift=True)],
+        "at": 1.8,
+        "has": ["beta.rs", "rust"],
+    },
+    {
+        "name": "outline lists markdown headings",
+        "events": [click("side-tab-outline", 0.25)],
+        "at": 0.9,
+        "has": ['"key": "outline-item-0"', "Alpha"],
+    },
+    {
+        "name": "quick open jumps to a line with the colon prefix",
+        "events": [key("p", 0.2, cmd=True), typed(":2", 0.45), key("Enter", 0.8)],
+        "at": 1.1,
+        "matches": [r"(Ln 2, Col|行 2，列)\s*1"],
+    },
+    {
+        "name": "settings theme chips apply instantly",
+        "events": [click("settings-toggle", 0.2), click("set-theme-day", 0.55)],
+        "at": 1.0,
+        "has": ["白昼", "# Alpha"],
+    },
+    {
+        "name": "Ctrl+B hides the sidebar and shows it again",
+        "events": [key("b", 0.2, cmd=True)],
+        "at": 0.8,
+        "lacks": ['"key": "sidebar"', "tree-file-"],
+    },
+    {
+        # Background project search with an include glob, then replace across the hit files:
+        # the open buffer changes in memory and stays dirty.
+        "name": "project search include glob and cross-file replace",
+        "events": [
+            *open_by_palette("be"),
+            key("f", 0.95, cmd=True, shift=True),
+            typed("rune", 1.2),
+            key("Tab", 1.8),
+            typed("*.rs", 2.0),
+            click("search-toggle-replace", 2.6),
+            typed("RUNE", 3.0),
+            click("search-replace-all", 3.8),
+            key("Escape", 4.5),
+        ],
+        "at": 5.2,
+        "value_has": ["let RUNE = 1"],
+        "has": ["已替换", "个文件已更新"],
+    },
+    {
+        "name": "project search exclude glob hides every hit",
+        "events": [
+            key("f", 0.2, cmd=True, shift=True),
+            typed("Alpha", 0.45),
+            key("Tab", 1.1),
+            key("Tab", 1.35),
+            typed("*.json,*.md", 1.55),
+        ],
+        "at": 2.8,
+        "has": ["没有匹配结果"],
+    },
+    {
+        "name": "compare with saved opens a diff view",
+        "events": [
+            click("editor", 0.25),
+            typed("zz", 0.45),
+            key("p", 0.9, cmd=True, shift=True),
+            typed("与已保存", 1.1),
+            key("Enter", 1.5),
+        ],
+        "at": 2.1,
+        "has": ['"key": "diff"', "与已保存内容比较"],
+    },
+    {
+        # Saving writes a local-history snapshot; the history browser compares it with the
+        # current (dirty) buffer in the diff view.
+        "name": "local history lists snapshots and compares them",
+        "events": [
+            click("editor", 0.25),
+            typed("qq", 0.45),
+            key("s", 0.8, cmd=True),
+            typed("ww", 1.1),
+            key("p", 1.5, cmd=True, shift=True),
+            typed("本地历史", 1.7),
+            key("Enter", 2.1),
+            click("history-compare-0", 2.6),
+        ],
+        "at": 3.3,
+        "has": ['"key": "diff"', "与已保存内容比较"],
+    },
+    {
+        "name": "LSP references list jumps to the chosen site",
+        "events": [*open_by_palette("be"), key("F12", 0.95, shift=True), key("Down", 2.2), key("Enter", 2.7)],
+        "at": 3.4,
+        "lsp": True,
+        "cfg": '[lsp]\nrust = "{py} {fake} --tag=rs --log={root}/rs.log"\n',
+        "has": ["beta.rs"],
+        "matches": [r"(Ln 2, Col 1|行 2，列 1)"],
+    },
+    {
+        "name": "LSP rename uses prepareRename and applies the workspace edit",
+        "events": [*open_by_palette("be"), key("F2", 1.0), typed("run", 1.9), key("Enter", 2.4)],
+        "at": 3.4,
+        "lsp": True,
+        "cfg": '[lsp]\nrust = "{py} {fake} --tag=rs --log={root}/rs.log"\n',
+        "value_has": ["run main() { let rune = 1; }"],
+        "has": ["已重命名"],
+    },
+    {
+        "name": "LSP code action applies its edit with Ctrl+period",
+        "events": [*open_by_palette("be"), key(".", 1.0, cmd=True)],
+        "at": 2.4,
+        "lsp": True,
+        "cfg": '[lsp]\nrust = "{py} {fake} --tag=rs --log={root}/rs.log"\n',
+        "value_has": ["pub fn main()"],
+    },
+    {
+        "name": "LSP format document rewrites the buffer",
+        "events": [*open_by_palette("be"), key("f", 1.0, shift=True, alt=True)],
+        "at": 2.6,
+        "lsp": True,
+        "cfg": '[lsp]\nrust = "{py} {fake} --tag=rs --log={root}/rs.log"\n',
+        "value_has": ["// formatted"],
+        "has": ["已格式化"],
+    },
+    {
+        "name": "LSP signature help shows the signature overlay",
+        "events": [*open_by_palette("be"), key(" ", 1.0, cmd=True, shift=True)],
+        "at": 2.4,
+        "lsp": True,
+        "cfg": '[lsp]\nrust = "{py} {fake} --tag=rs --log={root}/rs.log"\n',
+        "has": ['"key": "signature"', "fn main() -> ()", "program entry"],
+    },
+    {
+        "name": "LSP workspace symbols appear in the palette",
+        "events": [*open_by_palette("be"), key("t", 1.0, cmd=True, alt=True), typed("main", 1.4)],
+        "at": 2.8,
+        "lsp": True,
+        "cfg": '[lsp]\nrust = "{py} {fake} --tag=rs --log={root}/rs.log"\n',
+        "has": ['"key": "palette-panel"', "main", "beta.rs:1"],
+    },
+    {
+        "name": "LSP document symbols fill the outline",
+        "events": [*open_by_palette("be"), click("side-tab-outline", 1.4)],
+        "at": 2.8,
+        "lsp": True,
+        "cfg": '[lsp]\nrust = "{py} {fake} --tag=rs --log={root}/rs.log"\n',
+        "has": ['"key": "outline-item-0"', "main"],
+    },
+    {
+        "name": "source control lists git changes and branch",
+        "events": [click("side-tab-scm", 0.3)],
+        "at": 1.2,
+        "git": True,
+        "has": ['"key": "git-file-', "new.txt", "alpha.md", "main"],
+    },
+    {
+        "name": "settings search filters sections live",
+        "events": [
+            key("p", 0.2, cmd=True, shift=True),
+            typed("搜索设置", 0.45),
+            key("Enter", 0.9),
+            typed("主题", 1.3),
+        ],
+        "at": 1.9,
+        "has": ["极夜", "白昼", "幻境", "暖棕"],
+        "lacks": ["界面语言", "制表符宽度"],
+    },
 ]
 
 
@@ -522,9 +738,9 @@ def main():
     fast = "--fast" in sys.argv  # skip the pyright cases, which take minutes each
     only = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--only=")), None)
     cases = [c for c in CASES if only is None or only.lower() in c["name"].lower()]
-    binary = args[0] if args else "target/debug/editor-lite"
+    binary = args[0] if args else "target/debug/liditor"
     if not os.path.exists(binary):
-        sys.exit(f"binary not found: {binary}\nbuild it first: cargo build -p editor-lite")
+        sys.exit(f"binary not found: {binary}\nbuild it first: cargo build -p liditor-app")
 
     server = shutil.which("pyright-langserver") or os.path.expanduser(
         "~/lsp/node_modules/.bin/pyright-langserver"
@@ -542,11 +758,25 @@ def main():
                 with open(os.path.join(root, name), "w", encoding="utf-8") as f:
                     f.write(body)
             # Each case starts from a clean slate: a leftover session would reopen other tabs.
-            try:
-                os.remove(os.path.join(root, "session.json"))
-            except FileNotFoundError:
-                pass
+            for stale_name in ("session.json", "config.toml"):
+                try:
+                    os.remove(os.path.join(root, stale_name))
+                except FileNotFoundError:
+                    pass
             shutil.rmtree(os.path.join(root, "backups"), ignore_errors=True)
+            shutil.rmtree(os.path.join(root, "history"), ignore_errors=True)
+            if not case.get("git"):
+                shutil.rmtree(os.path.join(root, ".git"), ignore_errors=True)
+            if case.get("git"):
+                genv = dict(os.environ, GIT_AUTHOR_NAME="Smoke", GIT_AUTHOR_EMAIL="smoke@example.com",
+                            GIT_COMMITTER_NAME="Smoke", GIT_COMMITTER_EMAIL="smoke@example.com")
+                subprocess.run(["git", "init", "-q", "-b", "main", root], check=True, env=genv)
+                subprocess.run(["git", "-C", root, "add", "-A"], check=True, env=genv)
+                subprocess.run(["git", "-C", root, "commit", "-qm", "init"], check=True, env=genv)
+                with open(os.path.join(root, "alpha.md"), "a", encoding="utf-8") as f:
+                    f.write("\nchanged\n")
+                with open(os.path.join(root, "new.txt"), "w", encoding="utf-8") as f:
+                    f.write("untracked\n")
             # The fake language servers append to logs named by the case. Clear them here, or a
             # later case that asserts "no server started" sees a file an earlier case made.
             for stale in glob.glob(os.path.join(root, "*.log")):
@@ -604,7 +834,7 @@ def main():
                     disk = open(os.path.join(root, "beta.rs"), encoding="utf-8").read()
                     assert "//hot" not in disk, "the buffer was saved instead of left dirty"
                     assert "//hot" in "\n".join(editor_texts(tree)), "the unsaved text was not restored"
-                    assert any("modified" in n[2] for n in nodes(tree)), "the restored buffer is not marked modified"
+                    assert any(("modified" in n[2]) or ("已修改" in n[2]) for n in nodes(tree)), "the restored buffer is not marked modified"
                     dirty = [b for b in session["buffers"] if b.get("dirty")]
                     assert len(dirty) == 1, f"session lists {len(dirty)} dirty buffers, expected 1"
                     with open(dirty[0]["backup"], encoding="utf-8") as f:

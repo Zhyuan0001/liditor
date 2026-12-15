@@ -1,106 +1,99 @@
-# editor-lite
+# Liditor
 
-A lightweight native editor that sits between a notepad and an IDE. One window, tabs, a lazy
-file tree, syntax highlighting, find/replace with case/word/regex switches, project search,
-encoding/EOL/BOM handling, a real command palette, four themes, Markdown preview, read-only
-LSP (diagnostics, hover, completion, go-to-definition) and a Vim subset with operators and
-text objects. Everything is drawn by [Rune](https://github.com/anomalyco/rune); there is no
-Electron, no WebView and no web bundle.
+介于记事本与 IDE 之间的原生轻量代码编辑器：一个窗口、多标签、懒加载文件树、语法高亮、
+支持大小写/全词/正则开关的查找替换与项目搜索、编码/EOL/BOM 处理、真正的命令面板、四套主题、
+Markdown 实时预览、完整能力的 LSP 客户端（诊断/悬停/补全/签名/引用/符号/格式化/重命名/代码操作）
+以及常用 Vim 子集。界面完全由 [Rune](https://github.com/anomalyco/rune) 绘制，没有 Electron、
+没有 WebView、没有 Web 打包产物，单二进制、本地优先、零遥测。
 
-**Current version: 0.2.6** — portable Windows and Linux builds are on the
-[Releases](https://github.com/Zhyuan0001/editor-lite/releases) page. There is no Mac build.
+**当前状态：0.3.0 重构版（开发中）** —— 仓库已从单 crate 迁移为 Cargo workspace，界面默认简体中文，
+新增 4 套新主题与「折角书页 L」图标，远程仓库更名为
+[Zhyuan0001/liditor](https://github.com/Zhyuan0001/liditor)。
 
-## What changed in 0.2.0 / 0.2.1 / 0.2.2 / 0.2.3
+## 定位与边界
 
-0.1.1 made the editor visible: menu bar, Settings, native file/folder dialogs and a Windows
-GUI subsystem. 0.2.0 closes the gaps between that prototype and an editor you can use every
-day instead of Notepad or an early VS Code.
+- **做**：无插件状态下的 VS Code / Zed 编辑与查看核心——编辑、多光标、折叠、文件树、标签与分屏、
+  查找/项目搜索、Markdown 预览、Vim 子集、LSP 全能力、主题与中英切换、会话恢复/本地历史。
+- **不做**：扩展/插件市场、AI/Agent、协作、远程开发、调试器、集成终端。
+- **Git 集成**：按 Zed/VS Code 的方式在后续阶段实现（侧栏已预留源代码管理入口）。
+- 仅支持 Windows x64 与 Linux x86_64；不提供 macOS 制品。
 
-- **Files** — Save As (`Ctrl+Shift+S`), Save As for untitled buffers, encoding/EOL/BOM in the
-  status bar, EOL/BOM conversion, non-UTF-8 files open read-only with a clear badge, external
-  modification detection on dirty buffers, and `.gitignore`-aware project search with a 2 MB
-  per-file ceiling.
-- **Search** — `Aa` case, `ab` whole word and `.*` regex switches in both in-file find and
-  project search; invalid regexes fail quietly instead of crashing.
-- **Command palette** — real fuzzy scoring with highlighted matched characters, no 40-item
-  truncation.
-- **File tree** — lazy expansion (only expanded directories are read), `+f` new file, `+d`
-  new directory, rename and delete with a second confirmation. Refresh after every write.
-- **Session** — restore open buffers, cursor, EOL/BOM and dirty buffers from a crash; dirty
-  documents are backed up to `backups/*.bak` and restored marked dirty (Hot Exit).
-- **LSP** — incremental `didChange` ranges, diagnostics for the whole file, a scrollable
-  PROBLEMS panel with no six-item cap, `F12` definition and `Alt+Left/Right` back/forward
-  stack, `Ctrl+K` hover, `Ctrl+Space` completion, and a language-server command map from
-  `~/.config/editor-lite/config.toml` (`[lsp]`).
-- **Markdown** — 180 ms debounced preview, per-heading section render cache and caret-follow
-  scrolling; no full re-render on every keystroke.
-- **Editing** — line move/duplicate (`Alt+Up/Down`, `Shift+Alt+Down`), select-next-occurrence
-  (`Ctrl+D`), left/right split (`Ctrl+\`), soft tabs with a configurable width.
-- **Vim** — operators `d/y/c` with motions and text objects (`ciw`, `da"`, `yi(`, …), `.`
-  repeat, `dd`/`3dd`, `:%s/old/new/g`, `:s/…`, `:e file`, `:bn`/`:bp`, and yanks copied to the
-  system clipboard; `Ctrl+Shift+V` pastes the system clipboard in insert mode.
-- **Configuration** — external `~/.config/editor-lite/config.toml` for language, theme, font,
-  zoom, wrap, Vim, system-clipboard yanks, tab width, `[keys]` shortcut overrides and a `[lsp]`
-  table naming one server per language. `EDITOR_CONFIG=/path/to/config.toml` overrides the
-  location.
-- **Build** — `build.rs` exists only to embed `assets/icon.ico` in the Windows executable; on other platforms it does nothing. `src/main.rs` is a normal, committed source file.
-- **0.2.1** — Settings exposes soft-tab width (2/4/8), the font list wraps to two rows instead of clipping the fifth family, View has a Problems-panel toggle, File has Reload from disk and Edit has Go to line.
-- **0.2.2** — the interface can switch between English and Simplified Chinese in Settings (no restart). Menus, Settings, welcome screen, keyboard-shortcut panel and status bar are translated; the choice is written to `config.toml` as `lang = "zh"` or `lang = "en"`. Code language detection stays automatic.
-- **0.2.3** — command-palette names and search now have Chinese labels/aliases, and `tests/smoke.py` grows from 11 to 13 cases covering the live language switch and Chinese command search.
-- **0.2.4** — one language server per language instead of one for the whole window: a `.py` file
-  gets pyright, a `.c` file gets clangd, and both can run at once. A language is off until its
-  first file opens, `python = "off"` in `[lsp]` turns one off, and the command line there is
-  passed through verbatim (`c = "clangd --compile-commands-dir=build"`). Servers are found on
-  `PATH`, in `~/lsp/node_modules/.bin` and in `~/.local/bin`, and npm's `.cmd` shims are launched
-  through `cmd /c` so they work on Windows. The handshake now announces the opened folder as the
-  workspace, so clangd and rust-analyzer index the project; requests a server sends back
-  (`workspace/configuration`) are answered instead of ignored. **Adds** a `server info` palette
-  command. `src/main.rs` (5,156 lines) is split into topic modules under `src/`: `app`, `config`, `fs`, `keys`, `lsp`, `menu`, `search`, `session`, `ui`, `vim`. Fixes found while writing tests: `vim = true` in `config.toml` now starts in normal mode (it used to be read and ignored); letters typed into the `:` line, the find bar or the palette are no longer also run as normal-mode commands (`:%s/a/b/` used to lose the focus at `/`, and a path containing `dd` deleted a line); with the caret in the editor, `Alt+Left/Right` (back/forward) and `Alt+Up/Down` (move line) now reach the editor's own commands instead of moving the caret one word or one line as the text widget does by default; `Ctrl+Space` (completion) works, since a space press never used to match its shortcut; the caret stays at the start of a line moved down with `Alt+Down`; on Windows, where `HOME` is not set, the config, the session and the backups now fall back to `%USERPROFILE%`. `tests/smoke.py` grows to 26 cases (regex find, Vim config/text objects/`:%s`, split, Hot Exit, F12, back after F12, hover, completion, move line, incremental diagnostics). A Windows desktop checklist is in `docs/windows-verification.md`.
+## 仓库结构（Cargo workspace）
 
-- **0.2.5** — the chrome stops feeling hand-rolled. File/Edit/View/Help open real drop-down
-  menus that float over the editor: label left, shortcut right, a hairline between groups, hover
-  on every row, `Esc` or a click elsewhere closes them, and moving along the bar switches menus
-  the way VS Code does. The binary carries the app icon in its PE resources, so Explorer and the
-  taskbar show the orange "e" instead of a blank page. Markdown preview follows the buffer while
-  you type (180 ms debounce) instead of waiting for a tab switch, and its splitter drags between
-  20% and 75% of the window; the left half stays editable. The command palette is a dimmed
-  overlay pinned near the top with right-aligned shortcuts, the Settings chips answer the
-  pointer, and the portable archives now hold just the binary, `README.txt` and `LICENSE.txt`.
-  `tests/smoke.py` grows to 36 cases (menu rows and shortcuts, `Esc`, a real click outside,
-  menu switching, preview refresh while typing).
-- **0.2.6** — 0.2.5 shipped with the scrim behind an open menu unpainted, and Rune does not
-  hit-test an element with no fill, so a click on the editor left the menu open (and moved the
-  caret under it). The scrim now carries a 0.1% wash; a coordinate click in the editor closes
-  the menu, which is what the new smoke case asserts. Nothing else changes.
+```
+crates/
+  liditor-core/     纯逻辑，无 Rune 依赖：文本/UTF-16 换算、编码、搜索、glob/ignore、折叠、配置、会话、注释（cargo test 快速通过）
+  liditor-lsp/      LSP 协议层与客户端：JSON-RPC 帧、能力探测、全部常用请求与 WorkspaceEdit 解析（无 Rune 依赖）
+  liditor-editor/   Rune CodeEditor 之上的编辑操作、折叠显示与 Span 装饰
+  liditor-ui/       i18n 中英文案表、命令表、4 套主题 token、可复用组件
+  liditor-app/      二进制入口 `liditor`：应用状态、服务编排、视图与按键分发
+assets/             图标源 SVG、多尺寸 PNG/ICO、图标概念稿
+tests/              tests/smoke.py 无头回归 + tests/fake_lsp.py 替身语言服务器
+scripts/            打包（portable/deb）与无 GPU 环境脚本
+docs/               公开文档（Windows 手工验证清单等）
+```
 
-## Download
+## 功能（0.3.0）
 
-| Platform | Archive | Notes |
-| --- | --- | --- |
-| Windows x64 | `editor-lite-0.2.6-windows-x64-portable.zip` | Static MSVC runtime, no redistributable; Direct3D 12 or WARP. |
-| Linux x86_64 | `editor-lite-0.2.6-linux-x86_64-portable.tar.gz` | Ubuntu 22.04/glibc 2.35+, Vulkan loader; `setup-env.sh` for GPU-less boxes. |
+- **文件与工作区** — 打开文件/文件夹、懒加载文件树（`.gitignore` 感知，跳过隐藏与 `target`/`node_modules`）、
+  新建文件/文件夹、重命名、删除（二次确认）、最近文件欢迎页。
+- **编辑** — Tab/Shift+Tab 软制表符、Alt+↑/↓ 移动行、Shift+Alt+Down 复制行、Ctrl+L 选行、
+  Ctrl+/ 切换行注释、清除行尾空白、撤销/重做、多光标（Ctrl+D 下一个匹配、Ctrl+Shift+L 全部匹配、
+  Ctrl+Alt+↑/↓ 增删上下光标、Ctrl+U 撤销上一个光标）、Vim 子集（Normal/Insert/Visual、操作符/文本对象/
+  计数/重复/`:s`、`:e`、`:bn`、`:bp`）。
+- **折叠** — 缩进、Markdown 标题、`#region`/`#endregion` 与 LSP `foldingRange` 合并；
+  折叠/展开/切换/全部折叠/全部展开命令与行内 `…` 省略提示。
+- **查找与搜索** — 文件内查找替换（`Aa` 大小写、`ab` 全词、`.*` 正则、`$1` 捕获替换、全部替换单步撤销）、
+  项目搜索（忽略规则、跳过二进制与 >2 MB 文件、每行首命中、300 条上限）、选区预填。
+- **命令面板与快速打开** — `Ctrl+P` 快速打开（`>` 命令、`:` 行[:列]、`@` 文件符号、`#` 工作区符号、`?` 帮助），
+  中文/英文命令名模糊搜索、最近命令优先、快捷键提示。
+- **导航与语言服务** — 诊断与问题面板（跨已打开文件、F8/Shift+F8）、悬停（Markdown 渲染）、
+  补全（详情/文档/resolve/snippet）、签名帮助、转到定义/声明/类型定义/实现、查找引用、内联 Peek 定义、
+  文件符号 Outline、工作区符号、重命名符号、格式化文档/选区、代码操作、导航后退/前进（Alt+←/→）。
+  按语言按需启动服务器，`[lsp]` 配置命令行或 `off`。
+- **文件安全** — 编码（UTF-8/UTF-16 LE/BE/GBK/Shift-JIS/Latin-1；状态栏可“以编码重新打开/保存”）、
+  LF/CRLF、BOM 切换、外部修改检测（干净缓冲自动重载，脏缓冲冲突提示：重载/覆盖）、
+  非 UTF-8 无指定编码时只读保护、保存时可选清除行尾空白、自动保存（off / afterDelay / onFocusChange）。
+- **恢复与历史** — 会话恢复（缓冲区、光标、外观、语言、Vim、脏缓冲备份 Hot Exit）、最近工作区、本地历史快照浏览器（与当前比较 / 恢复）、与已保存内容比较（差异视图）。
+- **源代码管理（只读）** — 侧栏 Git 页签读取 `git status --porcelain=v2`：分支、暂存的更改 / 更改 / 未跟踪列表与状态徽标，点击打开文件；状态栏显示分支。暂存/提交/diff/blame 属后续阶段。
+- **界面** — 默认简体中文、英文实时切换；可搜索的设置面板；四主题：极夜 Night（默认）、白昼 Day、幻境 Mirage、暖棕 Gruvbox；
+  5 档等宽字体、缩放、平滑、换行；6 个下拉菜单（文件/编辑/选择/视图/转到/帮助）；Markdown 预览可拖分隔条、随输入 180 ms 防抖刷新。
 
-`SHA256SUMS.txt` covers both. Unzip/untar and run `editor-lite.exe` or `editor-lite`; there is
-no installer and no registry write.
+## 键盘（默认，可在 `config.toml` `[keys]` 覆盖）
 
-## Keyboard
+```
+文件     Ctrl+N 新建 · Ctrl+O 打开文件 · Ctrl+Shift+O 打开文件夹 · Ctrl+S 保存 · Ctrl+Shift+S 另存为
+         Ctrl+Shift+R 从磁盘重载 · Ctrl+W 关闭标签 · Ctrl+Shift+T 重开标签 · Ctrl+B 侧栏
+查找     Ctrl+F 查找 · Ctrl+H 替换 · Ctrl+Shift+F 项目搜索 · Ctrl+G 转到行
+面板     Ctrl+P 快速打开 · Ctrl+Shift+P / F1 命令面板 · Ctrl+R 文件符号 · Ctrl+Alt+T 工作区符号
+编辑     Ctrl+D 下一个匹配 · Ctrl+Shift+L 全部匹配 · Ctrl+Alt+↑/↓ 添加光标 · Ctrl+/ 注释
+         Alt+↑/↓ 移动行 · Shift+Alt+Down 复制行 · Ctrl+Shift+K 删除行 · Ctrl+L 选行
+语言     F12 定义 · Alt+F12 Peek · Shift+F12 引用 · Ctrl+F12 实现 · Ctrl+K 悬停 · Ctrl+Space 补全
+         Ctrl+Shift+Space 签名 · F2 重命名 · Shift+Alt+F 格式化 · Ctrl+. 代码操作 · F8/Shift+F8 诊断
+视图     Ctrl+E 预览 · Ctrl+T 下一主题 · Alt+Z 换行 · Ctrl+=/-/0 缩放 · Ctrl+\ 分屏 · Ctrl+Shift+M 问题
+         Ctrl+Alt+V Vim · Ctrl+Alt+F 字体 · Ctrl+Alt+A 平滑
+历史     Alt+←/→ 后退/前进
+```
 
-`Ctrl+P` palette · `Ctrl+O` open file · `Ctrl+Shift+O` open folder · `Ctrl+S` save ·
-`Ctrl+Shift+S` save as · `Ctrl+F` find · `Ctrl+H` replace · `Ctrl+Shift+F` project search ·
-`Ctrl+G` go to line · `F12` definition · `Ctrl+K` hover · `Ctrl+Space` completion ·
-`Alt+Left/Right` back/forward · `Ctrl+\` split · `Ctrl+D` next occurrence ·
-`Alt+Up/Down` move line · `Shift+Alt+Down` duplicate line · `Ctrl+Shift+V` paste.
+## 配置
 
-## Configuration
+`~/.config/liditor/config.toml`（Windows：`%USERPROFILE%\.config\liditor\config.toml`；
+`LIDITOR_CONFIG` 覆盖路径；新文件缺失时回退读取旧 `~/.config/editor-lite/config.toml`）。
 
 ```toml
-theme = "nocturne"      # nocturne | daylight | sepia | ink
-font = "JetBrains Mono"
+theme = "night"          # night | day | mirage | gruvbox（兼容旧名 nocturne/daylight/sepia/ink）
+lang = "zh"              # zh | en（默认 zh）
+font = "system"          # system | dejavu | liberation | noto | lmmono
 zoom = 1.0
 wrap = false
 vim = false
 vim_system_clipboard = true
 tab_width = 4
+auto_save = "off"        # off | afterDelay | onFocusChange
+auto_save_delay_ms = 1000
+trim_on_save = false
+indent_guides = true
+show_whitespace = false
 
 [keys]
 "Ctrl+Alt+S" = "save as"
@@ -112,64 +105,39 @@ rust = "rust-analyzer"
 lua = "off"
 ```
 
-The `[lsp]` key is a language name or one of its extensions (`py` still works). Listed means
-enabled: with no entry the built-in candidates are tried (`pyright-langserver`,
-`basedpyright-langserver`, `pylsp` for Python; `clangd` for C and C++; `rust-analyzer` for Rust;
-`typescript-language-server`, `gopls`, `lua-language-server`, `bash-language-server`,
-`solargraph` for the rest), and `off` turns that language's server off entirely. Only languages
-you open a file for are started. Arguments are passed through unchanged, which is how a large
-project is pointed at its build: clangd reads `compile_commands.json` from the file's folder and
-its parents, or from the directory named by `--compile-commands-dir`; rust-analyzer finds
-`Cargo.toml` on its own. `EDITOR_LSP` still overrides every language, and `EDITOR_LSP=off`
-turns all of them off.
+- `[lsp]` 键可以是语言名或扩展名（`py` 亦可）；写 `off` 停用；不写则按内置候选
+  （Python：pyright/basedpyright/pylsp；C/C++：clangd；Rust：rust-analyzer；JS/TS：typescript-language-server；
+  Go：gopls；Lua：lua-language-server；Shell：bash-language-server；Ruby：solargraph；MATLAB；JSON/YAML/TOML）。
+  只为实际打开的文件的编程语言启动服务器。`LIDITOR_LSP`（或旧 `EDITOR_LSP`）覆盖全部，`LIDITOR_LSP=off` 全关。
+- `[keys]` 的值是命令面板中的命令 id（`save`、`find in file`、`toggle theme`、`problems panel`、`split editor` 等）。
+- 会话、Hot Exit 备份、本地历史位于 `~/.local/state/liditor/`（`LIDITOR_STATE` 指定会话文件路径）。
+- 环境变量：`LIDITOR_ROOT` 打开文件夹；`EDITOR_ROOT` 等旧变量名仍兼容。
 
-Unknown keys are ignored; a missing file means defaults. Editing commands available in
-`[keys]` are the palette command names (`save`, `save as`, `find in file`, `replace in file`,
-`search project`, `go to definition`, `hover info`, `completion`, `toggle theme`,
-`toggle word wrap`, `problems panel`, `go to line`, `split editor`, …).
+## 已知限制（0.3.0 开发版）
 
-The file is read from `~/.config/editor-lite/config.toml` (`%USERPROFILE%\.config\editor-lite\config.toml`
-on Windows). The session and the Hot Exit backups go to `~/.local/state/editor-lite/`, under
-the same home directory.
+- 折叠显示由 `patches/rune/` 的原行号补丁支撑（`scripts/setup-rune.sh` 会自动应用）；未应用补丁时折叠后的 gutter 会按可见行重新编号。gutter 折叠箭头与点击折叠待后续 Rune 补丁。
+- 多光标指针手势（Alt+Click、列选择）待 Rune 编辑器扩展；键盘多光标已可用。
+- Git 写操作（暂存/提交/hunk/diff/blame）、代码片段、Minimap/Sticky Scroll/缩进参考线绘制、键位录制编辑器、跨文件替换 diff 预览在后续阶段。
+- Linux 无硬件 GPU 时使用软件 Vulkan（lavapipe）；`scripts/setup-env.sh` 帮助准备环境。
+- IME 与 HiDPI 仅在 Linux/X11 上验证；Windows 由 CI 构建，真机检查清单见 `docs/windows-verification.md`。
 
-## Limits
+## 构建与测试
 
-- LSP is read-only: diagnostics, hover, completion and definitions; no rename, code actions or
-  workspace edits.
-- No plugins, extension marketplace, terminal, debugger or Git panel.
-- Session restores the cursor but not an exact pixel scroll offset (the text widget exposes no
-  scroll position).
-- Vim covers common normal-mode operators and text objects, not registers, macros or
-  visual-block mode.
-- IME and HiDPI have only been verified on Linux/X11; Windows launch is verified in CI by
-  linking, not by a physical desktop run. `docs/windows-verification.md` lists the checks to
-  make by hand on a Windows desktop before a release.
-
-## Build
-
-The Rune checkout must sit next to this repository at the revision pinned in `Cargo.toml`
-(`../rune`). On Linux with a GPU-less host:
+Rune 检出需位于本仓库同级的 `../rune`（固定 rev 见 `Cargo.toml` 的 `[patch.crates-io]` 与 CI）。
 
 ```sh
-git clone https://github.com/anomalyco/rune.git ../rune
-git -C ../rune checkout f118ed6f0aa1920ee2f3f773f9ad4f600658bff9
-source ~/rune-env/env.sh      # Vulkan loader + lavapipe on a GPU-less box
-cargo build
-python3 tests/smoke.py target/debug/editor-lite          # all 36 cases, about 64 minutes
-python3 tests/smoke.py target/debug/editor-lite --fast   # the 28 cases that run without pyright
+bash scripts/setup-rune.sh               # 检出固定 rev 的 ../rune 并应用 patches/rune 补丁
+source ~/rune-env/env.sh                 # 无 GPU 机器：Vulkan loader + lavapipe
+cargo build -p liditor-app               # 产物 target/debug/liditor
+cargo test -p liditor-core -p liditor-lsp -p liditor-editor -p liditor-ui
+python3 tests/smoke.py target/debug/liditor --fast
+python3 tests/smoke.py target/debug/liditor --only=find
 ```
 
-The eight pyright cases take three to four minutes each on a GPU-less box; the four routing
-cases run against `tests/fake_lsp.py` instead, so `--fast` still covers the multi-language
-code. Use `--fast` while iterating and `--only=split` to run the cases whose name contains a
-word. The
-smoke suite drives the **debug** binary; the release build's headless `--tree` path blocks.
+- 无头运行：`LIDITOR_ROOT=/path cargo run -p liditor-app`；
+  `liditor --tree out.json --at 1.5` 导出无障碍树并退出；冒烟脚本驱动**调试版**二进制。
+- `cargo build --release -p liditor-app` 生成便携二进制；`scripts/package-portable.sh` 打便携归档。
 
-The source is one crate split by topic; `src/main.rs` lists the modules and what each holds.
+## 许可
 
-`EDITOR_ROOT=/path cargo run` opens a folder; `-- --tree out.json --at 1.5` dumps the
-accessibility tree headlessly and exits. `cargo build --release` for a portable binary.
-
-## License
-
-MIT.
+MIT。

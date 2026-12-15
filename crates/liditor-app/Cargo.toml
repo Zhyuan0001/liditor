@@ -1,0 +1,25 @@
+[package]
+name = "liditor-app"
+description = "Liditor: a native lightweight code editor drawn by Rune"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "liditor"
+path = "src/main.rs"
+
+[dependencies]
+rune.workspace = true
+rune-kit.workspace = true
+liditor-core.workspace = true
+liditor-lsp.workspace = true
+liditor-editor.workspace = true
+liditor-ui.workspace = true
+serde_json.workspace = true
+regex.workspace = true
+
+[target."cfg(windows)".build-dependencies]
+embed-resource = "3.0.12"

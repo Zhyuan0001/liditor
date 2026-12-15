@@ -8,9 +8,9 @@ Where the editor keeps its files on Windows:
 
 | What | Path |
 | --- | --- |
-| Settings | `%USERPROFILE%\.config\editor-lite\config.toml` |
-| Session (tabs, carets) | `%USERPROFILE%\.local\state\editor-lite\session.json` |
-| Hot Exit backups | `%USERPROFILE%\.local\state\editor-lite\backups\*.bak` |
+| Settings | `%USERPROFILE%\.config\liditor\config.toml` |
+| Session (tabs, carets) | `%USERPROFILE%\.local\state\liditor\session.json` |
+| Hot Exit backups | `%USERPROFILE%\.local\state\liditor\backups\*.bak` |
 
 Windows does not set `HOME`; the editor falls back to `USERPROFILE`. Before the module split
 these paths resolved against whatever folder the program was started from, so a portable copy
@@ -68,7 +68,7 @@ Pass: the tab and the text you typed are back, caret included.
 3. Look at the folders above.
 
 Pass: `backups\` holds one `.bak` per changed file, and **no** `.local\` or `backups\` folder
-has appeared next to `editor-lite.exe`.
+has appeared next to `liditor.exe`.
 
 4. Quit, delete `session.json`, start again.
 
@@ -114,9 +114,9 @@ decides the fix for the next release.
 
 ## 8. What 0.2.5 added (check these first)
 
-1. **Icon** — the zip's `editor-lite.exe` shows the orange "e" in Explorer, the taskbar and
+1. **Icon** — the zip's `liditor.exe` shows the orange "e" in Explorer, the taskbar and
    Alt+Tab. If it is still a blank page, the PE resource did not link: run
-   `powershell -c "(Get-Item .\editor-lite.exe).VersionInfo"` and look for a FileDescription,
+   `powershell -c "(Get-Item .\liditor.exe).VersionInfo"` and look for a FileDescription,
    then check that `assets/icon.ico` has more than one size with
    `magick identify assets/icon.ico`.
 2. **Menus** — File/Edit/View/Help drop a vertical panel under the label, shortcut on the right,
@@ -126,7 +126,7 @@ decides the fix for the next release.
 3. **Preview** — `Ctrl+E` on a Markdown file, then type in the left half: the right half follows
    within a fifth of a second, no tab switch. Drag the 5 pt divider: the split stays between
    20% and 75%, and the editor keeps the caret.
-4. **Package** — the zip holds `editor-lite.exe`, `README.txt`, `LICENSE.txt` and nothing else.
+4. **Package** — the zip holds `liditor.exe`, `README.txt`, `LICENSE.txt` and nothing else.
 
 ## Recording results
 

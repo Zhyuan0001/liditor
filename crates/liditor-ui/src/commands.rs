@@ -1,0 +1,149 @@
+//! The command table: every inputable action has a stable id (also its i18n key), a group for
+//! the command palette and the default shortcut hints shown in menus and help.
+//!
+//! Key dispatch in `liditor-app` reads the same ids, `[keys]` in `config.toml` overrides them,
+//! and the palette lists them in this order.
+
+/// A command every part of the interface can refer to by id.
+#[derive(Clone, Copy, Debug)]
+pub struct CommandDef {
+    /// Stable id, also the key in the i18n table (`liditor_ui::i18n::tr`).
+    pub id: &'static str,
+    /// Default shortcuts in display form, e.g. `"Ctrl+Shift+P"`.
+    pub keys: &'static [&'static str],
+    /// Palette grouping: `"file"`, `"edit"`, `"selection"`, `"search"`, `"view"`, `"go"`,
+    /// `"language"`, `"help"`.
+    pub group: &'static str,
+}
+
+macro_rules! cmd {
+    ($id:literal, $group:literal) => {
+        CommandDef { id: $id, keys: &[], group: $group }
+    };
+    ($id:literal, $group:literal, $($key:literal),+) => {
+        CommandDef { id: $id, keys: &[$($key),+], group: $group }
+    };
+}
+
+/// All commands in palette order.
+pub const COMMANDS: &[CommandDef] = &[
+    // File
+    cmd!("new file", "file", "Ctrl+N"),
+    cmd!("open file", "file", "Ctrl+O"),
+    cmd!("open folder", "file", "Ctrl+Shift+O"),
+    cmd!("save", "file", "Ctrl+S"),
+    cmd!("save as", "file", "Ctrl+Shift+S"),
+    cmd!("reload from disk", "file", "Ctrl+Shift+R"),
+    cmd!("close tab", "file", "Ctrl+W"),
+    cmd!("reopen closed tab", "file", "Ctrl+Shift+T"),
+    cmd!("close all tabs", "file"),
+    cmd!("close other tabs", "file"),
+    cmd!("close saved tabs", "file"),
+    cmd!("close tabs to the right", "file"),
+    cmd!("reopen with encoding", "file"),
+    cmd!("save with encoding", "file"),
+    cmd!("compare with saved", "file"),
+    cmd!("local history", "file"),
+    // Edit
+    cmd!("undo", "edit", "Ctrl+Z"),
+    cmd!("redo", "edit", "Ctrl+Y", "Ctrl+Shift+Z"),
+    cmd!("toggle comment", "edit", "Ctrl+/"),
+    cmd!("trim trailing whitespace", "edit"),
+    cmd!("duplicate line", "edit", "Shift+Alt+Down"),
+    cmd!("delete line", "edit", "Ctrl+Shift+K"),
+    cmd!("select line", "edit", "Ctrl+L"),
+    cmd!("move line up", "edit", "Alt+Up"),
+    cmd!("move line down", "edit", "Alt+Down"),
+    cmd!("select next occurrence", "edit", "Ctrl+D"),
+    cmd!("select all occurrences", "edit", "Ctrl+Shift+L"),
+    cmd!("add cursor above", "edit", "Ctrl+Alt+Up"),
+    cmd!("add cursor below", "edit", "Ctrl+Alt+Down"),
+    cmd!("undo last cursor", "edit", "Ctrl+U"),
+    // Search
+    cmd!("find in file", "search", "Ctrl+F"),
+    cmd!("replace in file", "search", "Ctrl+H"),
+    cmd!("search project", "search", "Ctrl+Shift+F"),
+    cmd!("replace in files", "search", "Ctrl+Shift+H"),
+    cmd!("command palette", "search", "Ctrl+Shift+P", "F1"),
+    cmd!("go to line", "search", "Ctrl+G"),
+    cmd!("go to symbol", "search", "Ctrl+R"),
+    cmd!("workspace symbol", "search", "Ctrl+Alt+T"),
+    // Go / language
+    cmd!("go to definition", "go", "F12"),
+    cmd!("go to declaration", "go"),
+    cmd!("go to type definition", "go"),
+    cmd!("go to implementation", "go", "Ctrl+F12"),
+    cmd!("go to references", "go", "Shift+F12"),
+    cmd!("peek definition", "go", "Alt+F12"),
+    cmd!("hover info", "language", "Ctrl+K"),
+    cmd!("completion", "language", "Ctrl+Space"),
+    cmd!("signature help", "language", "Ctrl+Shift+Space"),
+    cmd!("rename symbol", "language", "F2"),
+    cmd!("format document", "language", "Shift+Alt+F"),
+    cmd!("format selection", "language"),
+    cmd!("code actions", "language", "Ctrl+."),
+    cmd!("next diagnostic", "language", "F8"),
+    cmd!("previous diagnostic", "language", "Shift+F8"),
+    cmd!("problems panel", "view", "Ctrl+Shift+M"),
+    cmd!("outline panel", "view"),
+    cmd!("server info", "language"),
+    cmd!("restart language server", "language"),
+    // View
+    cmd!("toggle theme", "view", "Ctrl+T"),
+    cmd!("toggle word wrap", "view", "Alt+Z"),
+    cmd!("zoom in", "view", "Ctrl+="),
+    cmd!("zoom out", "view", "Ctrl+-"),
+    cmd!("reset zoom", "view", "Ctrl+0"),
+    cmd!("cycle mono font", "view", "Ctrl+Alt+F"),
+    cmd!("cycle antialiasing", "view", "Ctrl+Alt+A"),
+    cmd!("toggle vim mode", "view", "Ctrl+Alt+V"),
+    cmd!("toggle split", "view", "Ctrl+\\"),
+    cmd!("toggle preview", "view", "Ctrl+E"),
+    cmd!("toggle sidebar", "view", "Ctrl+B"),
+    cmd!("toggle fold", "view"),
+    cmd!("fold", "view"),
+    cmd!("unfold", "view"),
+    cmd!("fold all", "view"),
+    cmd!("unfold all", "view"),
+    cmd!("toggle line endings", "view"),
+    cmd!("toggle bom", "view"),
+    cmd!("toggle autosave", "view"),
+    cmd!("show settings", "view"),
+    cmd!("search settings", "view"),
+    cmd!("source control", "view"),
+    // Help
+    cmd!("keyboard shortcuts", "help"),
+    cmd!("about", "help"),
+];
+
+/// Look up a command definition by id.
+pub fn command(id: &str) -> Option<&'static CommandDef> {
+    COMMANDS.iter().find(|c| c.id == id)
+}
+
+/// The first default shortcut of a command, for menu hints.
+pub fn primary_key(id: &str) -> &'static str {
+    command(id).and_then(|c| c.keys.first().copied()).unwrap_or("")
+}
+
+/// The group label key in the i18n table (`group.<group>`).
+pub fn group_i18n_key(group: &str) -> String {
+    format!("group.{group}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ids_are_unique_and_groups_known() {
+        let mut seen = std::collections::HashSet::new();
+        for c in COMMANDS {
+            assert!(seen.insert(c.id), "duplicate command id {}", c.id);
+            assert!(!c.group.is_empty());
+        }
+        assert_eq!(primary_key("save"), "Ctrl+S");
+        assert_eq!(primary_key("no such command"), "");
+        assert!(command("toggle theme").is_some());
+    }
+}

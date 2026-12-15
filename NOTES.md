@@ -1,125 +1,82 @@
-# editor-lite 开发笔记
+# Liditor 开发笔记
 
 ## 这是什么
 
-Rust + [Rune](https://github.com/anomalyco/rune) 写的轻量原生编辑器，定位在记事本和 IDE 之间。
-公开仓库 <https://github.com/Zhyuan0001/editor-lite>。设计取舍见仓库里的 `README.md`，
-不再重复。
+Rust + [Rune](https://github.com/anomalyco/rune) 写的原生轻量代码编辑器，介于记事本与 IDE 之间。
+仓库 <https://github.com/Zhyuan0001/liditor>（2026-12-15 由 `editor-lite` 改名，旧链接自动重定向）。
+产品信息与快捷键见 `README.md`。
 
-## 现状（2026-12-11）
+## 2026-12-15：v0.3 全面重构（分支 `v0.3-refactor`）
 
-- 远端 `main` 与本地一致，版本 0.2.5；`src/main.rs` 只留模块声明，十个主题模块在 `src/` 下。
-- 冒烟 36 条（28 条不依赖 pyright），菜单、`Esc`、真实坐标点外部关闭、菜单切换、随打字刷新的预览都有用例。
-- 0.2.5 的三件事：菜单改成真正下拉、Windows exe 带图标、预览随输入刷新且分隔条可拖。
-- 0.2.6 只补一处：遮罩没有 fill 就不参与命中测试，于是点编辑区关不掉菜单；加 0.1% 底色后
-  坐标点击用例通过。这也是 0.2.5 发布几分钟后就被 0.2.6 取代的原因。
-- 推送不再用本地 git 凭据（已失效），而是 GitHub 连接器改工作流文件 + 一条临时
-  `bootstrap.yml` 工作流把源码 rsync 进仓库；用完即删。
+### 结构
 
-## 0.2.5 / 0.2.6：菜单、图标、预览
+单 crate（`src/` 10 个模块、`use super::*`）拆为 Cargo workspace：
 
-**菜单。** 原来是 `menu_strip`：38 pt 高的一条横带，每项都是 `control_off` 实心块、文字居中、
-没有快捷键提示。现在是浮在编辑区上的竖向下拉（`menu.rs::menu_panel`）：
+| crate | 依赖 Rune | 内容 |
+|---|---|---|
+| `liditor-core` | 否 | `text`（EOL/行索引/UTF-16 换算/diff/word）、`encoding`、`search`、`glob`、`fold`、`config`、`session`、`comment`；全部带单测 |
+| `liditor-lsp` | 否 | `lang`（14 种语言表）、`protocol`（解析/能力探测/WorkspaceEdit/apply_text_edits）、`client`（JSON-RPC 帧、pending 表、反向请求应答、增量 didChange） |
+| `liditor-editor` | 是 | `ops`（移动/复制/删除行、软 Tab、注释、修剪空白、多光标）、`folding`（折叠→TextEdit replacement）、`decorations`（诊断下划线、Vim 块光标、同词高亮） |
+| `liditor-ui` | 是 | `i18n`（约 400 条 zh/en，命令 id 即 key）、`commands`（命令表+默认快捷键）、`theme`（4 主题 → Palette/Kit/SyntaxTheme/tok::Theme）、`widgets` |
+| `liditor-app` | 是 | 二进制 `liditor`；`app`（状态/启动/poll/watch）、`commands`、`files`、`editor_ops`、`search_ops`、`lsp_ops`、`session_ops`、`vim_ops`、`keys`、`menu`、`views/{shell,sidebar,editor,overlays}` |
 
-- 行 = 左标签（`grow(1)`）+ 右快捷键；`hover_fill` 跟随指针；分组之间 1 px 分隔线；
-  面板 `card` 底色 + `card_border` 描边 + 阴影。
-- 面板用 `absolute(x, 40)` 挂在根列末尾，x 是各自的按钮位置（File 104 / Edit 150 / View 196 / Help 246）。
-- `menu_scrim`：菜单打开时铺一层 40 pt 以下的透明遮罩，点编辑区先关菜单而不是移动光标；
-  顶栏保持可点，所以按另一个标签是切换菜单，`on_hover` 也让滑过标签就切换。
-- `Esc` 在 `keys.rs` 最前面拦下菜单。
+旧的 `src/` 只留在 `main` 分支（0.2.6 可回退）；重构分支上已删除。
 
-**图标。** 新增 `build.rs`，只在 Windows 下 `embed_resource::compile("assets/icon.rc")`；`icon.ico`
-由 `icon.svg` 用 ImageMagick 生成七个尺寸。窗口图标另走 `set_app_icon_choice(AppIcon::Image(icon.png))`。
-本机没有 Windows，PE 里的图标只能靠 CI 的 windows job 构建后目视。
+### 品牌与数据路径
 
-**预览。** `preview_dirty` 从来没被置真，唯一刷新路径是切换标签——这就是"切文件才刷新"的根因。
-现在 `app.rs` 每 0.18 秒比一次 `d.edit.text` 和 `s.preview_text`，不同就重建；`preview_frac`
-（0.38 起）由 `ui.rs::preview_divider` 拖动，钳在 0.2–0.75。用例 `markdown preview follows the
-buffer while typing` 用 `count: [["zz42", 4]]` 卡住：编辑器的 name/value 两次 + 预览两次，
-刷新坏掉就只剩两次。
+- 二进制/包名 `liditor`/`liditor-app`；窗口与关于页 `Liditor`；版本 `0.3.0`。
+- 配置 `~/.config/liditor/config.toml`（缺失时读旧 `~/.config/editor-lite/config.toml`）；状态 `~/.local/state/liditor/session.json`（缺失时读旧路径）；本地历史 `~/.local/state/liditor/history/<hash>/<millis>.txt`。
+- 环境变量 `LIDITOR_ROOT/STATE/CONFIG/LSP` 优先，旧 `EDITOR_*` 仍兼容（冒烟脚本已改用 `LIDITOR_*`）。
+- 图标 B「折角书页 L」：`assets/icon.svg` → `assets/icons/liditor-*.png`（16–512）、`assets/icon.png`/`icon-256.png`、`assets/icon.ico`；Windows 嵌入脚本移到 `crates/liditor-app/build.rs`。
 
-**路径。** 所有日志和产物写 `/home/user/el-work`；`/tmp/user` 会被自动清空（实测跑测试时整个目录消失）。
+### 界面
 
-## 0.2.4：语言服务按语言分开
+- 默认简体中文（`lang = "zh"`），设置面板即时切英文并回写 config。
+- 四主题：极夜 Night、白昼 Day、幻境 Mirage、暖棕 Gruvbox；旧名 nocturne/daylight/sepia/ink 读取时映射。
+- 顶栏：`Liditor` 品牌 + 6 个菜单（文件/编辑/选择/视图/转到/帮助）+ 预览/设置芯片；活动标签顶部 2px 强调线。
+- 侧栏三页签：资源管理器（懒加载树、目录优先、新建/重命名/删除、单击=预览标签）、大纲（Markdown 标题本地 / 其他语言 LSP documentSymbol）、`Git` 占位。
+- 状态栏：行/列、已选、语言、行数、保存状态、换行、主题、字体、平滑、诊断计数+当前消息、多光标数、EOL/BOM/编码/只读芯片、冲突重载/覆盖芯片、提示消息。
+- 覆盖层：查找替换栏、命令面板（`>` 命令 / `:` 行[:列] / `@` 文件符号 / `#` 工作区符号 / `?` 帮助）、项目搜索、转到行、Ex 命令、另存为、文件树提示、编码选择、重命名、代码操作、引用/定义列表、Peek、帮助（按分组自动从命令表生成）、设置（可滚动）。
 
-改之前的限制：整个窗口只有一个语言服务器，按 pyright → clangd → matlab 的顺序找第一个能启动的，
-启动了全用它。装了 pyright 时打开 `.c` 文件，clangd 根本不会启动。
+### LSP
 
-现在的做法（`src/lsp.rs`）：
+- 协议层改用 `lsp-types 0.95` 依赖 + 宽容的 JSON 解析（`protocol.rs`）；`client_capabilities()` 一次声明全部能力。
+- 请求：definition/declaration/typeDefinition/implementation/references/documentHighlight/hover/completion(+resolve)/signatureHelp/documentSymbol/workspaceSymbol/foldingRange/selectionRange/rename(+prepare)/formatting/rangeFormatting/codeAction(+resolve)；同步 didOpen/didChange(增量)/didSave/didClose。
+- 响应统一进 `responses: Vec<Response { kind, result, error }>`，由 `lsp_ops::handle_lsp_response` 分发；导航目标统一进列表面板（`locations`）或 Peek（`peek`）。
+- initialize 响应后重发已打开文档的 `didOpen`，解决早到的 didOpen 被服务器丢弃的问题；`maybe_request_folding_ranges`/`maybe_request_outline_symbols` 在能力到位后按文档只请求一次。
+- 同文件跳转（如 F12 到本文件定义）也会入 `nav_back`，`Alt+Left` 能回到原行。
 
-- `LANGS` 一张表，每行一种语言：语言名、LSP 的 `languageId`、扩展名、候选服务器（按优先级）。
-  加一种语言就是加一行。
-- 打开某种语言的第一个文件时才启动它的服务器；`lsp_tried` 记住启动失败过的语言，不会每帧重试。
-- 服务器怎么找，依次是：`EDITOR_LSP`（调试用，覆盖所有语言）、`config.toml` 的 `[lsp]` 条目
-  （键可以是语言名或扩展名，值是 `off` 或命令行），最后才是表里的候选。
-- 命令行原样传给服务器，所以 `c = "clangd --compile-commands-dir=build"` 这种大型工程用法可行。
-- `resolve()` 会在 `PATH`、`~/lsp/node_modules/.bin`、`~/.local/bin` 里找，并且找 `.exe` / `.cmd` / `.bat`；
-  `.cmd` / `.bat` 通过 `cmd /c` 启动（Windows 上 npm 装的服务器是这种壳）。
-- `initialize` 现在把打开的文件夹作为 workspace 报给服务器（`rootPath` + `workspaceFolders`），
-  clangd 和 rust-analyzer 因此会自己索引整个工程。
-- 服务器反向发来的请求（`workspace/configuration`、进度令牌、能力注册）现在会得到回应，以前是被丢掉，
-  有的服务器会因此一直等。
-- 命令面板多了 `server info` / 「语言服务状态」，在状态栏显示当前跑着哪些服务器。
+### 已知坑 / 写冒烟用例时要知道的事
 
-已知的取舍：表里 `c` 和 `cpp` 是两行，一个同时有 `.c` 和 `.cpp` 的工程会起两个 clangd，
-各自索引一遍。想省内存就在 `[lsp]` 里把不用的那行 `off` 掉。javascript/typescript 同理。
+- 冒烟驱动**调试版**二进制（release 的 `--tree` 路径会阻塞）；每条约 15–110 秒（软件 Vulkan，帧耗时 ~200ms），一次只跑一个编辑器进程。
+- 脚本按键名是键不是快捷键名：空格 `" "`；Ctrl 组合要 `cmd=True`；`type` 不产生换行（换行发 `Enter`）；括号/引号自动闭合，用未定义名字造语法错误。
+- 新视图里 `multiline-text-input` 的 name 是文件名（`alpha.md`），正文在 value 里；旧测试的计数断言要按新树调整。
+- `CodeEditor` 会吞掉部分组合键：Alt+Left/Right/Up/Down 在 `keys::editor_key` 里优先拦截；app 级 `on_key` 先于文本控件拿到快捷键。
+- 全局快捷键在 `overlays` 输入框聚焦时仍会触发（如 Ctrl+S），但单字符/ Tab 不会；Vim 普通模式命令只在 `!typing_in_overlay` 时运行。
+- `folds_dirty` → `refresh_folds()` 在 poll 里重算缩进/Markdown/region/LSP 折叠并调用 `apply_fold_display`（`TextEdit::set_replacements`）。折叠后行号由 Rune 按可见行编号，保持原始行号需 Rune 侧补丁。
+- 编码：`encoding_rs` 没有 UTF-16 编码器（输出编码总是 UTF-8），UTF-16LE/BE 的 `encode` 是手写 code unit 循环；解码仍走 encoding_rs。
+- `TextEdit::insert` 在多光标时走 `multi_insert`；`Ctrl+D` 先选词再加下一处，`Ctrl+U` 仅在有多光标时接管。
+- `GlobSet` 不实现 `PartialEq`；`ignore::WalkBuilder` 默认要求 `.git`，需 `require_git(false)` 才能在非 git 目录读取 `.gitignore`。
 
-## 这轮修掉的缺陷
+### 本机构建与测试
 
-| 现象 | 原因 | 改动位置 |
-| --- | --- | --- |
-| `config.toml` 里写 `vim = true` 不生效 | 启动时读到了配置但没应用到状态 | `app.rs` 的 `init` |
-| Vim 模式下在 `:` 命令行、查找框、快速打开里打字，字符同时被当成普通模式命令（`:%s/a/b/` 输到 `/` 焦点被抢走，路径里的 `dd` 删掉一行） | 没有区分“正在浮层里输入” | `app.rs` 新增 `typing_in_overlay`，`keys.rs` 加判断 |
-| 光标在编辑框里时，`Alt+Left/Right`（后退/前进）和 `Alt+Up/Down`（移动行）都不触发 | Rune 编辑框自带的光标移动先处理了这些组合键（按“上一个词”“上一行”理解），不往下传 | `vim.rs` 的编辑框按键入口里优先处理这四个组合键 |
-| `Ctrl+Space` 补全没有反应 | 空格键在事件里是字符 `" "`，快捷键匹配只认名字 `space` | `keys.rs` 的 `key_matches` |
-| 向下移动一行后光标停在行中间 | 新行首位置算错了（用了不相干的两个长度相加） | `app.rs` 的 `move_current_line` |
-| Windows 上配置、会话、备份文件的位置取决于程序从哪个目录启动 | 这三个路径都从 `HOME` 推算，而 Windows 默认没有 `HOME` | `config.rs` 新增 `home_dir`，没有 `HOME` 时用 `USERPROFILE` |
-
-Windows 那一条是读代码得出的结论，没有在 Windows 上运行过，其余五条都有冒烟用例覆盖。
-
-## 构建与测试
-
-```bash
-. ~/rune-env/env.sh                       # 每个新 shell 都要先执行，否则报 no GPU adapter
-cd /home/user/Doubao/chats/38458445834855170/editor-lite
-CARGO_TARGET_DIR=../rune/target cargo build        # 增量约 6 分半，冷启动约 16 分钟
-python3 tests/smoke.py ../rune/target/debug/editor-lite            # 36 条，约 65 分钟
-python3 tests/smoke.py ../rune/target/debug/editor-lite --fast     # 19 条不需要语言服务器的
-python3 tests/smoke.py ../rune/target/debug/editor-lite --only=split
+```sh
+export PATH="$HOME/.cargo/bin:$PATH"
+export CARGO_PROFILE_DEV_DEBUG=0 CARGO_BUILD_JOBS=2
+export CARGO_TARGET_DIR="$PWD/../rune-target"   # 任意缓存目录
+export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json
+export VK_DRIVER_FILES=$VK_ICD_FILENAMES
+cargo test -p liditor-core -p liditor-lsp -p liditor-editor -p liditor-ui
+cargo build -p liditor-app          # 产物 $CARGO_TARGET_DIR/debug/liditor
+python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --fast
+python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 ```
 
-## 写冒烟用例时要知道的事
+### 下一步
 
-每一条都是这轮实际踩过的：
-
-- **一次只跑一个编辑器进程。** 这台机器只有 2 核，两个带语言服务器的用例并行会超过脚本
-  300 秒的超时，报成失败。
-- **必须用调试版二进制。** 发布版的无界面导出（`--tree`）会卡住。
-- **带语言服务器的用例每条约 3 分钟**，所以观察时间 `--at` 能小就小。
-- **脚本里的按键名是键，不是快捷键名。** 空格要写 `" "`；`"space"` 会被拒绝。
-- **脚本里的 Ctrl 快捷键要写 `cmd=True`。** 在 macOS 之外，Rune 把 Ctrl 同时报告为 Ctrl 和
-  主修饰键，只设 `ctrl` 的事件会在文本输入那一层被拦下。
-- **`type` 事件不会产生换行。** 字符串里的 `\n` 会被丢掉，换行要单独发 `Enter`。
-- **括号和引号会被自动补全。** 想造出有语法错误的代码，用未定义的名字，不要用单个 `(` 或 `"`。
-- **光标一动，状态栏提示就被清空。** 断言提示文字要放在移动光标之前的时间点。
-- **观察时间要晚于最后一个事件。** 事件设在第 7 秒而观察在第 3 秒，什么都不会发生。
-
-## 文件放在哪里
-
-这台云主机只有 `/home/user` 是持久盘。本项目相关的都在持久盘上：
-
-| 内容 | 路径 |
-| --- | --- |
-| 编辑器源码 | 本目录 |
-| Rune 源码与构建产物 | 同级 `../rune`（`target/` 约 44 GB，可删除后重建） |
-| Rust 工具链 | `~/.cargo`、`~/.rustup` |
-| 软件渲染环境 | `~/rune-env` |
-
-`/tmp` 下的探测脚本和日志都是一次性的，没有保留价值。
-
-## 下一步
-
-1. Windows 真机复核 0.2.5：exe 图标、下拉菜单在 125%/150% 缩放下的位置、预览分隔条手感。
-2. 预览面板目前整块替换正文（不是浮层）；要像 VS Code 那样"编辑区仍在、预览浮在右侧"需要
-   把 `palette_view` 那类整屏分支改成绝对定位叠加。
-3. Vim 的括号类文本对象：光标在括号前时，还不会像真正的 Vim 那样跳到行内下一对括号。
+1. 折叠 gutter 原行号/箭头与语法高亮映射：Rune `CodeEditor` 小补丁（`patches/rune/`）+ 验证。
+2. 多光标指针手势/列选择（Rune `TextEdit` 已有底层 API，接通 `CodeEditor` 事件）。
+3. 项目搜索后台线程 + 进度取消 + include/exclude + 替换预览；本地历史 UI；Compare Files。
+4. Breadcrumbs、设置搜索、键位录制、标签拖拽与多分栏、文件树键盘/右键/过滤。
+5. Git 集成（变更列表、diff、gutter、inline blame、暂存/提交）。
+6. 文档：README/NOTES 随实现同步更新。

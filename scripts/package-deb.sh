@@ -8,34 +8,34 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$HERE/.."
 
-BIN="${1:-target/release/editor-lite}"
+BIN="${1:-target/release/liditor}"
 [ -x "$BIN" ] || { echo "binary not found: $BIN (build it first: cargo build --release)"; exit 1; }
 
 VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
 ARCH="${ARCH:-$(dpkg --print-architecture)}"
-NAME="editor-lite_${VERSION}_${ARCH}"
+NAME="liditor_${VERSION}_${ARCH}"
 ROOT="dist/$NAME"
 
 rm -rf "$ROOT"
 mkdir -p "$ROOT/DEBIAN" "$ROOT/usr/bin" \
          "$ROOT/usr/share/applications" \
          "$ROOT/usr/share/icons/hicolor/scalable/apps" \
-         "$ROOT/usr/share/doc/editor-lite"
+         "$ROOT/usr/share/doc/liditor"
 
-install -m 0755 "$BIN" "$ROOT/usr/bin/editor-lite"
+install -m 0755 "$BIN" "$ROOT/usr/bin/liditor"
 # release 二进制带 debuginfo 时约 400 MB；装包前剥掉，最终 deb 约 16 MB。
-command -v strip >/dev/null 2>&1 && strip -s "$ROOT/usr/bin/editor-lite" || true
-install -m 0644 assets/icon.svg "$ROOT/usr/share/icons/hicolor/scalable/apps/editor-lite.svg"
-install -m 0644 README.md "$ROOT/usr/share/doc/editor-lite/README.md"
+command -v strip >/dev/null 2>&1 && strip -s "$ROOT/usr/bin/liditor" || true
+install -m 0644 assets/icon.svg "$ROOT/usr/share/icons/hicolor/scalable/apps/liditor.svg"
+install -m 0644 README.md "$ROOT/usr/share/doc/liditor/README.md"
 
-cat > "$ROOT/usr/share/applications/editor-lite.desktop" <<EOF
+cat > "$ROOT/usr/share/applications/liditor.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=Rune Edit
 GenericName=Text Editor
 Comment=A native editor drawn by Rune; opens a folder from the command line
-Exec=editor-lite %F
-Icon=editor-lite
+Exec=liditor %F
+Icon=liditor
 Terminal=false
 Categories=TextEditor;Development;
 MimeType=text/plain;text/markdown;text/x-rust;
@@ -43,10 +43,10 @@ EOF
 
 SIZE="$(du -sk "$ROOT" | cut -f1)"
 cat > "$ROOT/DEBIAN/control" <<EOF
-Package: editor-lite
+Package: liditor
 Version: $VERSION
 Architecture: $ARCH
-Maintainer: editor-lite maintainers <maintainers@editor-lite.invalid>
+Maintainer: Liditor maintainers <maintainers@liditor.invalid>
 Installed-Size: $SIZE
 Depends: libxkbcommon0, libvulkan1 | vulkan-loader
 Section: editors

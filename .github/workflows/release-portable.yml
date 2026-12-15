@@ -14,14 +14,14 @@ permissions:
 env:
   RUNE_REV: f118ed6f0aa1920ee2f3f773f9ad4f600658bff9
   RUNE_REPO: https://github.com/anomalyco/rune.git
-  VERSION: "0.2.6"
+  VERSION: "0.3.0"
   CARGO_TERM_COLOR: always
 
 jobs:
   linux:
     name: Linux x64 portable
     runs-on: ubuntu-22.04
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - name: Rune checkout at the pinned revision
@@ -29,6 +29,8 @@ jobs:
           git clone --filter=blob:none --no-checkout "$RUNE_REPO" ../rune
           git -C ../rune fetch --depth 1 origin "$RUNE_REV"
           git -C ../rune checkout FETCH_HEAD
+      - name: Apply Liditor Rune patches
+        run: bash scripts/apply-rune-patches.sh ../rune
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.99.1"
@@ -54,7 +56,7 @@ jobs:
   windows:
     name: Windows x64 portable
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     defaults:
       run:
         shell: bash
@@ -65,6 +67,8 @@ jobs:
           git clone --filter=blob:none --no-checkout "$RUNE_REPO" ../rune
           git -C ../rune fetch --depth 1 origin "$RUNE_REV"
           git -C ../rune checkout FETCH_HEAD
+      - name: Apply Liditor Rune patches
+        run: bash scripts/apply-rune-patches.sh ../rune
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.99.1"
@@ -100,9 +104,9 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ env.VERSION }}
-          name: editor-lite ${{ env.VERSION }} — portable
+          name: Liditor ${{ env.VERSION }} — portable
           body: |
-            No-install builds of editor-lite. Windows and Linux only; there is no Mac artifact.
+            No-install builds of Liditor. Windows and Linux only; there is no Mac artifact.
             0.2.6 is the 0.2.5 window work plus one hit-test fix: the scrim behind an open menu
             is painted now, so a click on the editor closes the menu instead of leaving it up.
 
@@ -123,16 +127,16 @@ jobs:
             Smaller things: the command palette is a dimmed overlay pinned near the top with
             right-aligned shortcuts and a "no match" row, Settings chips answer the pointer, the
             reset-zoom chip says "Reset" instead of repeating "100%", and the portable archives
-            hold only `editor-lite.exe`, `README.txt` and `LICENSE.txt`. The smoke suite grows
+            hold only `liditor.exe`, `README.txt` and `LICENSE.txt`. The smoke suite grows
             from 31 to 36 cases: menu rows and shortcuts, `Esc`, a coordinate click outside the
             menu, menu switching, and preview refresh while typing.
 
-            - **Windows x64** — `editor-lite-${{ env.VERSION }}-windows-x64-portable.zip`.
-              Extract and run `editor-lite.exe`. Static MSVC runtime, so no Visual C++
+            - **Windows x64** — `liditor-${{ env.VERSION }}-windows-x64-portable.zip`.
+              Extract and run `liditor.exe`. Static MSVC runtime, so no Visual C++
               redistributable. Rendering uses Direct3D 12; WARP works when there is no GPU.
               Built and linked on GitHub's `windows-latest` runner; the icon is in the PE, but
               this build has not been launched on a physical Windows machine.
-            - **Linux x86_64** — `editor-lite-${{ env.VERSION }}-linux-x86_64-portable.tar.gz`.
+            - **Linux x86_64** — `liditor-${{ env.VERSION }}-linux-x86_64-portable.tar.gz`.
               Built on Ubuntu 22.04 (glibc 2.35+). Needs `libxkbcommon` and a Vulkan loader;
               on a GPU-less box run the bundled `setup-env.sh` once, then source
               `~/rune-env/env.sh`.

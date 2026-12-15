@@ -1,0 +1,1595 @@
+//! Overlay panels: find/replace bar, command palette, project search, prompts, encoding picker,
+//! code actions, locations/peek, help, settings and the problems panel.
+
+use liditor_core::config::{Language, ThemeChoice};
+use liditor_core::encoding::TextEncoding;
+use liditor_ui::commands::{group_i18n_key, COMMANDS};
+use liditor_ui::i18n::tr;
+use liditor_ui::theme;
+use liditor_ui::widgets;
+use rune::tok::{self, type_};
+use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, el, row, text, text_input};
+
+use crate::app::App;
+use crate::files::{self, fs_prompt_title};
+use crate::search_ops::PaletteMode;
+use crate::views::{PROBLEMS_H, SETTINGS_W, modal_card};
+
+// ---------------------------------------------------------------- find bar
+
+pub(crate) fn find_bar(s: &App, t: &tok::Theme) -> El {
+    let Some(f) = &s.find else { return el().w_full().h(0.0) };
+    let p = s.palette_colors();
+    let note = s.find_note();
+    let has_replace = f.replace.is_some();
+
+    let find_input = text_input(&f.input, type_::MONO_CAPTION)
+        .key("find-input")
+        .single_line()
+        .grow(1.0)
+        .h(26.0)
+        .color(t.text)
+        .placeholder(s.t("find.placeholder"), t.text_secondary)
+        .on_edit(|s: &mut App| &mut s.find.as_mut().unwrap().input)
+        .on_input_change(|s: &mut App, _tx: &mut Tx| {
+            s.recompute_find();
+            s.jump_to_match();
+        })
+        .on_input_key(|s: &mut App, ev: &KeyEvent, tx: &mut Tx| match ev.key {
+            Key::Tab if s.find.as_ref().is_some_and(|f| f.replace.is_some()) => {
+                tx.focus("replace-input", false);
+                true
+            }
+            Key::Enter if s.find.as_ref().is_some_and(|f| f.replace.is_some()) && ev.mods.shift => {
+                tx.focus("replace-input", false);
+                true
+            }
+            Key::Enter => {
+                s.remember_find_query();
+                let delta = if ev.mods.shift { -1 } else { 1 };
+                s.step_find(delta);
+                true
+            }
+            Key::Up => {
+                s.find_history_step(1);
+                true
+            }
+            Key::Down => {
+                s.find_history_step(-1);
+                true
+            }
+            Key::Escape => {
+                s.remember_find_query();
+                if s.vim {
+                    if let Some(q) = s.find.as_ref().map(|f| f.input.text.clone()) {
+                        if !q.is_empty() {
+                            s.vim_search = Some(q);
+                        }
+                    }
+                }
+                s.find = None;
+                tx.focus("editor", false);
+                true
+            }
+            _ => false,
+        });
+
+    let row1 = row()
+        .key("find-bar")
+        .w_full()
+        .h(38.0)
+        .items_center()
+        .gap(10.0)
+        .padding(10.0)
+        .fill(t.card)
+        .child(text(s.t("find.title")).font(type_::SECTION).color(t.text_secondary))
+        .child(find_input)
+        .child(text(&note).font(type_::SECTION).color(t.text_secondary))
+        .child(widgets::chip::<App>("find-case", "Aa", f.case, &p, |s: &mut App| {
+            if let Some(f) = &mut s.find {
+                f.case = !f.case;
+            }
+            s.recompute_find();
+            s.jump_to_match();
+        }))
+        .child(widgets::chip::<App>("find-word", "ab", f.word, &p, |s: &mut App| {
+            if let Some(f) = &mut s.find {
+                f.word = !f.word;
+            }
+            s.recompute_find();
+            s.jump_to_match();
+        }))
+        .child(widgets::chip::<App>("find-regex", ".*", f.regex, &p, |s: &mut App| {
+            if let Some(f) = &mut s.find {
+                f.regex = !f.regex;
+            }
+            s.recompute_find();
+            s.jump_to_match();
+        }))
+        .child(widgets::chip::<App>("find-selection", s.t("find.selection_chip"), f.selection.is_some(), &p, |s: &mut App| {
+            let range = s.docs.get(s.active).map(|d| d.edit.range()).unwrap_or((0, 0));
+            if let Some(f) = &mut s.find {
+                if f.selection.is_some() {
+                    f.selection = None;
+                } else if range.0 != range.1 {
+                    f.selection = Some(range);
+                }
+            }
+            s.recompute_find();
+            s.jump_to_match();
+        }))
+        .child(
+            el()
+                .key("find-prev")
+                .role("button")
+                .label("↑")
+                .size(24.0, 20.0)
+                .radius(4.0)
+                .center()
+                .child(text("↑").color(t.text_secondary))
+                .on_press(|s: &mut App| s.step_find(-1)),
+        )
+        .child(
+            el()
+                .key("find-next")
+                .role("button")
+                .label("↓")
+                .size(24.0, 20.0)
+                .radius(4.0)
+                .center()
+                .child(text("↓").color(t.text_secondary))
+                .on_press(|s: &mut App| s.step_find(1)),
+        )
+        .child(text("esc").font(type_::SECTION).color(t.text_secondary));
+
+    if !has_replace {
+        return col().w_full().child(row1);
+    }
+    let repl = f.replace.as_ref().unwrap();
+    let row2 = row()
+        .w_full()
+        .h(38.0)
+        .items_center()
+        .gap(10.0)
+        .padding(10.0)
+        .fill(t.card)
+        .child(text("↳").font(type_::SECTION).color(t.text_secondary))
+        .child(
+            text_input(repl, type_::MONO_CAPTION)
+                .key("replace-input")
+                .single_line()
+                .grow(1.0)
+                .h(26.0)
+                .color(t.text)
+                .placeholder(s.t("find.replace_placeholder"), t.text_secondary)
+                .on_edit(|s: &mut App| s.find.as_mut().unwrap().replace.as_mut().unwrap())
+                .on_input_key(|s: &mut App, ev: &KeyEvent, tx: &mut Tx| match ev.key {
+                    Key::Enter if ev.mods.shift => {
+                        s.replace_all();
+                        true
+                    }
+                    Key::Enter => {
+                        s.replace_one();
+                        true
+                    }
+                    Key::Escape => {
+                        s.find = None;
+                        tx.focus("editor", false);
+                        true
+                    }
+                    _ => false,
+                }),
+        )
+        .child(
+            el()
+                .key("replace-one")
+                .role("button")
+                .label(s.t("find.replace"))
+                .h(22.0)
+                .padding(8.0)
+                .radius(4.0)
+                .center()
+                .fill(t.control_off)
+                .child(text(s.t("find.replace")).font(type_::SECTION).color(t.text))
+                .on_press(|s: &mut App| s.replace_one()),
+        )
+        .child(
+            el()
+                .key("replace-all")
+                .role("button")
+                .label(s.t("find.replace_all"))
+                .h(22.0)
+                .padding(8.0)
+                .radius(4.0)
+                .center()
+                .fill(t.control_off)
+                .child(text(s.t("find.replace_all")).font(type_::SECTION).color(t.text))
+                .on_press(|s: &mut App| s.replace_all()),
+        )
+        .child(text(s.t("find.hint_all")).font(type_::SECTION).color(t.text_secondary));
+    col().w_full().child(row1).child(row2)
+}
+
+// ---------------------------------------------------------------- palette
+
+fn palette_row(s: &App, index: usize, label: &str, sub: &str, active: bool, t: &tok::Theme) -> El {
+    let p = s.palette_colors();
+    row()
+        .key(format!("palette-row-{index}"))
+        .role("button")
+        .label(label)
+        .w_full()
+        .h(22.0)
+        .items_center()
+        .gap(10.0)
+        .padding(5.0)
+        .radius(4.0)
+        .fill(if active { p.accent.alpha(0.18) } else { t.card })
+        .child(text(label).font(type_::LABEL).color(if active { t.text } else { t.text_secondary }).grow(1.0))
+        .child(text(sub).font(type_::SECTION).color(t.text_secondary))
+}
+
+pub(crate) fn palette_view(s: &App, t: &tok::Theme) -> El {
+    let Some(pal) = &s.palette else { return el() };
+    let mode = pal.mode();
+    let idx = pal.index;
+    let title_key: &'static str = match mode {
+        PaletteMode::Files => "palette.file",
+        PaletteMode::Commands => "palette.command",
+        PaletteMode::Line => "palette.line",
+        PaletteMode::FileSymbols => "palette.symbol",
+        PaletteMode::WorkspaceSymbols => "palette.workspace_symbol",
+        PaletteMode::Help => "palette.help",
+    };
+    let placeholder = match mode {
+        PaletteMode::Commands => s.t("palette.placeholder_command"),
+        _ => s.t("palette.placeholder_file"),
+    };
+    const VISIBLE: usize = 40;
+    let mut list = col().w_full().gap(2.0);
+    match mode {
+        PaletteMode::Commands => {
+            let hits = s.palette_command_hits();
+            if hits.is_empty() {
+                list = list.child(no_match_row(s, t));
+            }
+            for (i, cmd) in hits.iter().take(VISIBLE).enumerate() {
+                let on = i == idx;
+                let group_key = group_i18n_key(cmd.group);
+                let group_label = tr(s.lang, &group_key);
+                let label = tr(s.lang, cmd.id);
+                let sub = if cmd.keys.is_empty() { group_label.to_string() } else { format!("{group_label}  ·  {}", cmd.keys.join(" ")) };
+                let id = cmd.id.to_string();
+                list = list.child(
+                    palette_row(s, i, label, &sub, on, t).on_press(move |s: &mut App| {
+                        let id = id.clone();
+                        s.palette = None;
+                        s.pending_command = Some(id);
+                    }),
+                );
+            }
+        }
+        PaletteMode::Files => {
+            let hits = s.palette_file_hits();
+            if hits.is_empty() {
+                list = list.child(no_match_row(s, t));
+            }
+            for (i, (path, _, _)) in hits.iter().take(VISIBLE).enumerate() {
+                let on = i == idx;
+                let label = files::name_of(path);
+                let sub = path.parent().map(|d| files::pretty(d, &s.root)).unwrap_or_default();
+                let pth = path.clone();
+                list = list.child(palette_row(s, i, &label, &sub, on, t).on_press(move |s: &mut App| {
+                    let pth = pth.clone();
+                    s.palette = None;
+                    s.open(&pth);
+                    s.request_focus("editor");
+                }));
+            }
+        }
+        PaletteMode::Line => {
+            if s.palette_line_target().is_none() {
+                list = list.child(no_match_row(s, t));
+            }
+        }
+        PaletteMode::FileSymbols => {
+            let hits = s.palette_symbol_hits();
+            if hits.is_empty() {
+                list = list.child(no_match_row(s, t));
+            }
+            for (i, item) in hits.iter().take(VISIBLE).enumerate() {
+                let on = i == idx;
+                let sub = format!("L{}", item.line + 1);
+                let line = item.line as usize + 1;
+                list = list.child(palette_row(s, i, &item.name, &sub, on, t).on_press(move |s: &mut App| {
+                    s.palette = None;
+                    s.goto_line_col(line, 1);
+                    s.request_focus("editor");
+                }));
+            }
+        }
+        PaletteMode::WorkspaceSymbols => {
+            let hits = s.palette_workspace_symbol_hits();
+            if hits.is_empty() {
+                list = list.child(no_match_row(s, t));
+            }
+            for (i, ws) in hits.iter().take(VISIBLE).enumerate() {
+                let on = i == idx;
+                let path = liditor_lsp::protocol::uri_to_path(&ws.location.uri);
+                let sub = format!("{}:{}", files::name_of(&path), ws.location.range.start.line + 1);
+                let loc = crate::app::Loc { path, line: ws.location.range.start.line, col: ws.location.range.start.character };
+                list = list.child(palette_row(s, i, &ws.name, &sub, on, t).on_press(move |s: &mut App| {
+                    let loc = loc.clone();
+                    s.palette = None;
+                    s.open_location(&loc);
+                    s.request_focus("editor");
+                }));
+            }
+        }
+        PaletteMode::Help => {
+            list = list.child(
+                col().w_full().gap(6.0).padding(8.0)
+                    .child(text(s.t("palette.mode_hint")).font(type_::LABEL).color(t.text_secondary))
+                    .child(text(s.t("help.subtitle")).font(type_::SECTION).color(t.text_secondary)),
+            );
+        }
+    }
+
+    let body = match mode {
+        PaletteMode::Line => {
+            let target = s.palette_line_target().map(|(l, c)| format!("→ {} {l}  {} {c}", s.t("status.ln"), s.t("status.col"))).unwrap_or_default();
+            col().w_full().gap(4.0).child(palette_row(s, 0, &target, "Enter", true, t).on_press(|s: &mut App| {
+                if let Some((line, col)) = s.palette_line_target() {
+                    s.palette = None;
+                    s.goto_line_col(line, col);
+                }
+            }))
+        }
+        _ => list,
+    };
+
+    let panel = modal_card(540.0, t)
+        .key("palette-panel")
+        .padding(10.0)
+        .gap(6.0)
+        .child(text(s.t(title_key)).font(type_::SECTION).color(t.text_secondary))
+        .child(
+            text_input(&pal.input, type_::BODY)
+                .key("palette-input")
+                .single_line()
+                .grow(1.0)
+                .h(26.0)
+                .color(t.text)
+                .placeholder(placeholder, t.text_secondary)
+                .on_edit(|s: &mut App| &mut s.palette.as_mut().unwrap().input)
+                .on_input_change(|s: &mut App, _tx: &mut Tx| s.palette_changed())
+                .on_input_key(|s: &mut App, ev: &KeyEvent, tx: &mut Tx| match ev.key {
+                    Key::Enter => {
+                        let idx = s.palette.as_ref().map(|p| p.index).unwrap_or(0);
+                        s.palette_accept(idx, tx);
+                        true
+                    }
+                    Key::Escape => {
+                        s.palette = None;
+                        tx.focus("editor", false);
+                        true
+                    }
+                    Key::Down => {
+                        let last = s.palette_rows().min(VISIBLE).saturating_sub(1);
+                        if let Some(p) = &mut s.palette {
+                            p.index = (p.index + 1).min(last);
+                        }
+                        true
+                    }
+                    Key::Up => {
+                        if let Some(p) = &mut s.palette {
+                            p.index = p.index.saturating_sub(1);
+                        }
+                        true
+                    }
+                    _ => false,
+                }),
+        )
+        .child(el().w_full().h(1.0).fill(t.card_border))
+        .child(col().key("palette-list").w_full().h(300.0).scroll(ScrollSpec { stick_bottom: false }).child(body));
+
+    col()
+        .grow(1.0)
+        .h_full()
+        .fill(rune::oklcha(0.0, 0.0, 0.0, 0.45))
+        .padding(12.0)
+        .items_center()
+        .justify_start()
+        .child(panel)
+}
+
+fn no_match_row(s: &App, t: &tok::Theme) -> El {
+    row()
+        .w_full()
+        .h(30.0)
+        .items_center()
+        .padding(7.0)
+        .child(text(s.t("palette.no_match")).font(type_::LABEL).color(t.text_secondary))
+}
+
+// ---------------------------------------------------------------- project search
+
+pub(crate) fn search_view(s: &App, t: &tok::Theme) -> El {
+    let Some(sr) = &s.search else { return el() };
+    let p = s.palette_colors();
+    let idx = sr.index;
+    let mut list = col().w_full().gap(1.0);
+    if sr.hits.is_empty() && !sr.input.text.trim().is_empty() && !sr.searching {
+        list = list.child(text(s.t("search.no_hits")).font(type_::SECTION).color(t.text_secondary).padding(6.0));
+    }
+    for (i, h) in sr.hits.iter().take(300).enumerate() {
+        let on = i == idx;
+        let name = files::name_of(&h.path);
+        let dir = h.path.parent().map(|d| files::pretty(d, &s.root)).unwrap_or_default();
+        list = list.child(
+            row()
+                .key(format!("hit-{i}"))
+                .role("button")
+                .label(&name)
+                .w_full()
+                .h(26.0)
+                .items_center()
+                .gap(8.0)
+                .padding(6.0)
+                .radius(5.0)
+                .fill(if on { p.accent.alpha(0.18) } else { t.bg })
+                .child(text(&name).font(type_::LABEL).color(if on { t.text } else { t.text_secondary }))
+                .child(text(format!("L{}", h.line)).font(type_::SECTION).color(p.accent))
+                .child(text(&dir).font(type_::SECTION).color(t.text_secondary.alpha(0.7)))
+                .child(text(&h.text).font(type_::SECTION).color(t.text_secondary))
+                .on_press(move |s: &mut App| {
+                    s.open_hit(i);
+                    s.cancel_project_search();
+                    s.search = None;
+                    s.request_focus("editor");
+                }),
+        );
+    }
+    let total = sr.hits.len();
+    let note = if sr.input.text.trim().is_empty() {
+        String::new()
+    } else if sr.searching {
+        format!("{} ({})", s.t("search.searching"), sr.files_scanned)
+    } else {
+        format!("{total} {}", s.t("search.hits"))
+    };
+    let main_input = text_input(&sr.input, type_::BODY)
+        .key("search-input")
+        .single_line()
+        .grow(1.0)
+        .h(28.0)
+        .color(t.text)
+        .placeholder(s.t("search.placeholder"), t.text_secondary)
+        .on_edit(|s: &mut App| &mut s.search.as_mut().unwrap().input)
+        .on_input_change(|s: &mut App, _tx: &mut Tx| s.start_project_search())
+        .on_input_key(|s: &mut App, ev: &KeyEvent, tx: &mut Tx| match ev.key {
+            Key::Enter => {
+                let idx = s.search.as_ref().map(|x| x.index).unwrap_or(0);
+                let has = s.search.as_ref().is_some_and(|x| !x.hits.is_empty());
+                if has {
+                    s.open_hit(idx);
+                }
+                s.cancel_project_search();
+                s.search = None;
+                tx.focus("editor", false);
+                true
+            }
+            Key::Escape => {
+                s.cancel_project_search();
+                s.search = None;
+                tx.focus("editor", false);
+                true
+            }
+            Key::Down => {
+                if let Some(x) = &mut s.search {
+                    x.index = (x.index + 1).min(x.hits.len().saturating_sub(1));
+                }
+                true
+            }
+            Key::Up => {
+                if let Some(x) = &mut s.search {
+                    x.index = x.index.saturating_sub(1);
+                }
+                true
+            }
+            Key::Tab => {
+                tx.focus("search-include", false);
+                true
+            }
+            _ => false,
+        });
+
+    let include = text_input(&sr.include, type_::MONO_CAPTION)
+        .key("search-include")
+        .single_line()
+        .grow(1.0)
+        .h(24.0)
+        .color(t.text)
+        .placeholder(s.t("search.include_placeholder"), t.text_secondary)
+        .on_edit(|s: &mut App| &mut s.search.as_mut().unwrap().include)
+        .on_input_change(|s: &mut App, _tx: &mut Tx| s.start_project_search())
+        .on_input_key(|s: &mut App, ev: &KeyEvent, tx: &mut Tx| match ev.key {
+            Key::Tab => {
+                if ev.mods.shift {
+                    tx.focus("search-input", false);
+                } else {
+                    tx.focus("search-exclude", false);
+                }
+                true
+            }
+            Key::Escape => {
+                s.cancel_project_search();
+                s.search = None;
+                tx.focus("editor", false);
+                true
+            }
+            _ => false,
+        });
+    let exclude = text_input(&sr.exclude, type_::MONO_CAPTION)
+        .key("search-exclude")
+        .single_line()
+        .grow(1.0)
+        .h(24.0)
+        .color(t.text)
+        .placeholder(s.t("search.exclude_placeholder"), t.text_secondary)
+        .on_edit(|s: &mut App| &mut s.search.as_mut().unwrap().exclude)
+        .on_input_change(|s: &mut App, _tx: &mut Tx| s.start_project_search())
+        .on_input_key(|s: &mut App, ev: &KeyEvent, tx: &mut Tx| match ev.key {
+            Key::Tab => {
+                if ev.mods.shift {
+                    tx.focus("search-include", false);
+                } else if s.search.as_ref().is_some_and(|x| x.replace.is_some()) {
+                    tx.focus("search-replace-input", false);
+                } else {
+                    tx.focus("search-input", false);
+                }
+                true
+            }
+            Key::Escape => {
+                s.cancel_project_search();
+                s.search = None;
+                tx.focus("editor", false);
+                true
+            }
+            _ => false,
+        });
+
+    let mut panel = modal_card(560.0, t)
+        .padding(10.0)
+        .gap(6.0)
+        .child(
+            row()
+                .w_full()
+                .justify_between()
+                .items_center()
+                .child(text(s.t("search.title")).font(type_::SECTION).color(t.text_secondary))
+                .child(text(&note).font(type_::SECTION).color(t.text_secondary)),
+        )
+        .child(main_input)
+        .child(
+            row()
+                .w_full()
+                .gap(4.0)
+                .child(widgets::chip::<App>("search-case", "Aa", sr.case, &p, |s: &mut App| {
+                    if let Some(x) = &mut s.search {
+                        x.case = !x.case;
+                    }
+                    s.start_project_search();
+                }))
+                .child(widgets::chip::<App>("search-word", "ab", sr.word, &p, |s: &mut App| {
+                    if let Some(x) = &mut s.search {
+                        x.word = !x.word;
+                    }
+                    s.start_project_search();
+                }))
+                .child(widgets::chip::<App>("search-regex", ".*", sr.regex, &p, |s: &mut App| {
+                    if let Some(x) = &mut s.search {
+                        x.regex = !x.regex;
+                    }
+                    s.start_project_search();
+                }))
+                .child(widgets::chip::<App>("search-toggle-replace", s.t("search.replace_toggle"), sr.replace.is_some(), &p, |s: &mut App| {
+                    if let Some(x) = &mut s.search {
+                        if x.replace.is_some() {
+                            x.replace = None;
+                        } else {
+                            let mut e = rune::TextEdit::new(String::new());
+                            e.set_single_line(true);
+                            x.replace = Some(e);
+                            s.request_focus("search-replace-input");
+                        }
+                    }
+                }))
+                .child(text("esc").font(type_::SECTION).color(t.text_secondary)),
+        )
+        .child(row().w_full().gap(6.0).child(include).child(exclude));
+
+    if let Some(repl) = &sr.replace {
+        panel = panel.child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .items_center()
+                .child(
+                    text_input(repl, type_::MONO_CAPTION)
+                        .key("search-replace-input")
+                        .single_line()
+                        .grow(1.0)
+                        .h(26.0)
+                        .color(t.text)
+                        .placeholder(s.t("search.replace_placeholder"), t.text_secondary)
+                        .on_edit(|s: &mut App| s.search.as_mut().unwrap().replace.as_mut().unwrap())
+                        .on_input_key(|s: &mut App, ev: &KeyEvent, tx: &mut Tx| match ev.key {
+                            Key::Enter => {
+                                let (m, f) = s.replace_in_project();
+                                if m > 0 {
+                                    let note = format!("{} {m} {} · {f} {}", s.t("search.replaced"), s.t("search.affected"), s.t("search.files_replaced"));
+                                    s.note = note;
+                                }
+                                true
+                            }
+                            Key::Tab => {
+                                if ev.mods.shift {
+                                    tx.focus("search-exclude", false);
+                                } else {
+                                    tx.focus("search-input", false);
+                                }
+                                true
+                            }
+                            Key::Escape => {
+                                s.cancel_project_search();
+                                s.search = None;
+                                tx.focus("editor", false);
+                                true
+                            }
+                            _ => false,
+                        }),
+                )
+                .child(
+                    el()
+                        .key("search-replace-all")
+                        .role("button")
+                        .label(s.t("search.replace_all"))
+                        .h(24.0)
+                        .padding(9.0)
+                        .radius(5.0)
+                        .center()
+                        .fill(p.accent)
+                        .child(text(s.t("search.replace_all")).font(type_::SECTION).color(p.bg))
+                        .on_press(|s: &mut App| {
+                            let (m, f) = s.replace_in_project();
+                            if m > 0 {
+                                let note = format!("{} {m} {} · {f} {}", s.t("search.replaced"), s.t("search.affected"), s.t("search.files_replaced"));
+                                s.note = note;
+                            }
+                        }),
+                ),
+        );
+    }
+
+    panel = panel.child(col().key("search-results").w_full().h(150.0).scroll(ScrollSpec { stick_bottom: false }).child(list));
+    col().grow(1.0).h_full().fill(t.bg).padding(12.0).items_center().child(panel)
+}
+
+// ---------------------------------------------------------------- small prompts
+
+fn centered_panel(s: &App, t: &tok::Theme, width: f32, child: El) -> El {
+    let _ = s;
+    col().grow(1.0).h_full().fill(t.bg).padding(24.0).items_center().child(modal_card(width, t).child(child))
+}
+
+pub(crate) fn goto_view(s: &App, t: &tok::Theme) -> El {
+    let Some(input) = &s.goto else { return el() };
+    centered_panel(
+        s,
+        t,
+        360.0,
+        col()
+            .w_full()
+            .gap(8.0)
+            .child(text(s.t("goto.title")).font(type_::SECTION).color(t.text_secondary))
+            .child(
+                text_input(input, type_::BODY)
+                    .key("goto-input")
+                    .single_line()
+                    .grow(1.0)
+                    .h(28.0)
+                    .color(t.text)
+                    .placeholder(s.t("goto.placeholder"), t.text_secondary)
+                    .on_edit(|s: &mut App| s.goto.as_mut().unwrap())
+                    .on_input_key(|s: &mut App, ev: &KeyEvent, tx: &mut Tx| match ev.key {
+                        Key::Enter => {
+                            let raw = s.goto.as_ref().map(|g| g.text.trim().to_string()).unwrap_or_default();
+                            let mut parts = raw.split(':');
+                            let line: usize = parts.next().and_then(|v| v.trim().parse().ok()).unwrap_or(1);
+                            let col: usize = parts.next().and_then(|v| v.trim().parse().ok()).unwrap_or(1);
+                            s.goto = None;
+                            s.goto_line_col(line.max(1), col.max(1));
+                            tx.focus("editor", false);
+                            true
+                        }
+                        Key::Escape => {
+                            s.goto = None;
+                            tx.focus("editor", false);
+                            true
+                        }
+                        _ => false,
+                    }),
+            ),
+    )
+}
+
+pub(crate) fn ex_view(s: &App, t: &tok::Theme) -> El {
+    let Some(input) = &s.ex else { return el() };
+    centered_panel(
+        s,
+        t,
+        460.0,
+        col()
+            .w_full()
+            .gap(8.0)
+            .child(text(s.t("ex.title")).font(type_::SECTION).color(t.text_secondary))
+            .child(
+                text_input(input, type_::MONO_CAPTION)
+                    .key("ex-input")
+                    .single_line()
+                    .grow(1.0)
+                    .h(28.0)
+                    .color(t.text)
+                    .placeholder(s.t("ex.placeholder"), t.text_secondary)
+                    .on_edit(|s: &mut App| s.ex.as_mut().unwrap())
+                    .on_input_key(|s: &mut App, ev: &KeyEvent, tx: &mut Tx| match ev.key {
+                        Key::Enter => {
+                            let cmd = s.ex.as_ref().map(|e| e.text.trim().to_string()).unwrap_or_default();
+                            s.ex = None;
+                            s.run_ex_line(&cmd, tx);
+                            true
+                        }
+                        Key::Escape => {
+                            s.ex = None;
+                            tx.focus("editor", false);
+                            true
+                        }
+                        _ => false,
+                    }),
+            )
+            .child(text(s.t("ex.hint")).font(type_::SECTION).color(t.text_secondary)),
+    )
+}
+
+pub(crate) fn save_as_view(s: &App, t: &tok::Theme) -> El {
+    let Some(input) = &s.save_as else { return el() };
+    centered_panel(
+        s,
+        t,
+        520.0,
+        col()
+            .w_full()
+            .gap(8.0)
+            .child(text(s.t("save_as.title")).font(type_::SECTION).color(t.text_secondary))
+            .child(
+                text_input(input, type_::MONO_CAPTION)
+                    .key("save-as-input")
+                    .single_line()
+                    .grow(1.0)
+                    .h(28.0)
+                    .color(t.text)
+                    .placeholder(s.t("save_as.placeholder"), t.text_secondary)
+                    .on_edit(|s: &mut App| s.save_as.as_mut().unwrap())
+                    .on_input_key(|s: &mut App, ev: &KeyEvent, tx: &mut Tx| match ev.key {
+                        Key::Enter => {
+                            let raw = s.save_as.as_ref().map(|i| i.text.trim().to_string()).unwrap_or_default();
+                            let path = if std::path::Path::new(&raw).is_absolute() { std::path::PathBuf::from(&raw) } else { s.root.join(&raw) };
+                            s.save_as = None;
+                            s.save_path(path);
+                            tx.focus("editor", false);
+                            true
+                        }
+                        Key::Escape => {
+                            s.save_as = None;
+                            tx.focus("editor", false);
+                            true
+                        }
+                        _ => false,
+                    }),
+            )
+            .child(text(s.t("save_as.hint")).font(type_::SECTION).color(t.text_secondary)),
+    )
+}
+
+pub(crate) fn fs_prompt_view(s: &App, t: &tok::Theme) -> El {
+    let Some(p) = &s.fs_prompt else { return el() };
+    let title = fs_prompt_title(s.lang, p.kind);
+    let target = p.target.to_string_lossy().to_string();
+    let mut body = col()
+        .w(520.0)
+        .gap(8.0)
+        .child(text(title).font(type_::SECTION).color(t.text_secondary))
+        .child(
+            text(if p.kind == files::FsKind::Delete { format!("{} {target}?", s.t("fs.delete_confirm")) } else { format!("{title}: {target}") })
+                .font(type_::LABEL)
+                .color(t.text),
+        )
+        .child(
+            text(if p.kind == files::FsKind::Delete { s.t("fs.delete_warning") } else if p.kind == files::FsKind::Rename { s.t("fs.new_name_hint") } else { s.t("fs.name_hint") })
+                .font(type_::SECTION)
+                .color(t.text_secondary),
+        );
+    body = if p.kind == files::FsKind::Delete {
+        body.child(
+            row()
+                .gap(8.0)
+                .justify_end()
+                .child(
+                    el()
+                        .key("fs-confirm")
+                        .role("button")
+                        .label(s.t("common.delete"))
+                        .h(26.0)
+                        .padding(9.0)
+                        .radius(5.0)
+                        .center()
+                        .fill(t.control_off)
+                        .child(text(s.t("common.delete")).font(type_::SECTION).color(t.text))
+                        .on_press_tx(|s: &mut App, tx: &mut Tx| s.apply_fs_prompt(tx)),
+                )
+                .child(
+                    el()
+                        .key("fs-cancel")
+                        .role("button")
+                        .label(s.t("common.cancel"))
+                        .h(26.0)
+                        .padding(9.0)
+                        .radius(5.0)
+                        .center()
+                        .fill(t.control_off)
+                        .child(text(s.t("common.cancel")).font(type_::SECTION).color(t.text_secondary))
+                        .on_press_tx(|s: &mut App, tx: &mut Tx| s.close_fs_prompt(tx)),
+                ),
+        )
+    } else {
+        body.child(
+            text_input(&p.input, type_::MONO_CAPTION)
+                .key("fs-input")
+                .single_line()
+                .grow(1.0)
+                .h(28.0)
+                .color(t.text)
+                .placeholder(s.t("fs.placeholder_name"), t.text_secondary)
+                .on_edit(|s: &mut App| &mut s.fs_prompt.as_mut().unwrap().input)
+                .on_input_key(|s: &mut App, ev: &KeyEvent, tx: &mut Tx| match ev.key {
+                    Key::Enter => {
+                        s.apply_fs_prompt(tx);
+                        true
+                    }
+                    Key::Escape => {
+                        s.close_fs_prompt(tx);
+                        true
+                    }
+                    _ => false,
+                }),
+        )
+    };
+    col().grow(1.0).h_full().fill(t.bg).padding(24.0).items_center().child(body)
+}
+
+pub(crate) fn rename_prompt_view(s: &App, t: &tok::Theme) -> El {
+    let Some(p) = &s.rename_prompt else { return el() };
+    centered_panel(
+        s,
+        t,
+        460.0,
+        col()
+            .w_full()
+            .gap(8.0)
+            .child(text(s.t("lsp.rename_title")).font(type_::SECTION).color(t.text_secondary))
+            .child(
+                text_input(&p.input, type_::MONO_CAPTION)
+                    .key("rename-input")
+                    .single_line()
+                    .grow(1.0)
+                    .h(28.0)
+                    .color(t.text)
+                    .placeholder(s.t("lsp.rename_placeholder"), t.text_secondary)
+                    .on_edit(|s: &mut App| &mut s.rename_prompt.as_mut().unwrap().input)
+                    .on_input_key(|s: &mut App, ev: &KeyEvent, tx: &mut Tx| match ev.key {
+                        Key::Enter => {
+                            s.submit_rename(tx);
+                            true
+                        }
+                        Key::Escape => {
+                            s.rename_prompt = None;
+                            tx.focus("editor", false);
+                            true
+                        }
+                        _ => false,
+                    }),
+            )
+            .child(text(s.t("save_as.hint")).font(type_::SECTION).color(t.text_secondary)),
+    )
+}
+
+pub(crate) fn encoding_view(s: &App, t: &tok::Theme) -> El {
+    let Some(prompt) = &s.encoding_prompt else { return el() };
+    let encodings = [
+        TextEncoding::Utf8,
+        TextEncoding::Utf16Le,
+        TextEncoding::Utf16Be,
+        TextEncoding::Gbk,
+        TextEncoding::ShiftJis,
+        TextEncoding::Latin1,
+    ];
+    let current = s.docs.get(s.active).map(|d| d.encoding);
+    let mut list = col().w_full().gap(3.0);
+    for enc in encodings {
+        let on = current == Some(enc);
+        let label = enc.label().to_string();
+        list = list.child(
+            el()
+                .key(format!("enc-{}", enc.label()))
+                .role("button")
+                .label(&label)
+                .w_full()
+                .h(26.0)
+                .padding(8.0)
+                .radius(5.0)
+                .center()
+                .fill(if on { s.palette_colors().accent } else { t.control_off })
+                .child(text(&label).font(type_::SECTION).color(if on { s.palette_colors().bg } else { t.text }))
+                .on_press(move |s: &mut App| {
+                    if let Some(p) = s.encoding_prompt.take() {
+                        if p.reopen {
+                            s.reopen_with_encoding(enc);
+                        } else {
+                            s.set_save_encoding(enc);
+                        }
+                    }
+                    s.request_focus("editor");
+                }),
+        );
+    }
+    let hint = if prompt.reopen { s.t("encoding.reopen_hint") } else { s.t("encoding.save_hint") };
+    centered_panel(
+        s,
+        t,
+        380.0,
+        col()
+            .w_full()
+            .gap(8.0)
+            .child(text(s.t("encoding.title")).font(type_::SECTION).color(t.text_secondary))
+            .child(text(hint).font(type_::SECTION).color(t.text_secondary))
+            .child(list),
+    )
+}
+
+// ---------------------------------------------------------------- lists over the editor
+
+pub(crate) fn locations_view(s: &App, t: &tok::Theme) -> El {
+    let Some(list) = &s.locations else { return el() };
+    let p = s.palette_colors();
+    let mut rows = col().w_full().gap(1.0);
+    for (i, loc) in list.items.iter().take(200).enumerate() {
+        let on = i == list.index;
+        let name = files::name_of(&loc.path);
+        let dir = loc.path.parent().map(|d| files::pretty(d, &s.root)).unwrap_or_default();
+        let position = format!("{}:{}", loc.line + 1, loc.col + 1);
+        rows = rows.child(
+            row()
+                .key(format!("loc-{i}"))
+                .role("button")
+                .label(&name)
+                .w_full()
+                .h(26.0)
+                .items_center()
+                .gap(8.0)
+                .padding(6.0)
+                .radius(4.0)
+                .fill(if on { p.accent.alpha(0.18) } else { t.card })
+                .child(text(&name).font(type_::LABEL).color(t.text))
+                .child(text(&dir).font(type_::SECTION).color(t.text_secondary).grow(1.0))
+                .child(text(&position).font(type_::SECTION).color(p.accent))
+                .on_press(move |s: &mut App| {
+                    s.accept_location(i);
+                    s.request_focus("editor");
+                }),
+        );
+    }
+    let panel = modal_card(520.0, t)
+        .key("locations-panel")
+        .child(
+            row().w_full().justify_between().items_center()
+                .child(text(s.t(list.title_key)).font(type_::SECTION).color(t.text_secondary))
+                .child(text(format!("{}  ·  Esc", list.items.len())).font(type_::SECTION).color(t.text_secondary)),
+        )
+        .child(col().key("locations-list").w_full().h(360.0).scroll(ScrollSpec { stick_bottom: false }).child(rows));
+    col().grow(1.0).h_full().fill(rune::oklcha(0.0, 0.0, 0.0, 0.4)).padding(16.0).items_center().child(panel)
+}
+
+pub(crate) fn peek_view(s: &App, t: &tok::Theme) -> El {
+    let Some(peek) = &s.peek else { return el() };
+    let p = s.palette_colors();
+    let mut lines = col().w_full().gap(1.0);
+    for (i, line) in peek.lines.iter().enumerate() {
+        let on = i == peek.focus;
+        lines = lines.child(
+            el()
+                .w_full()
+                .padding(2.0)
+                .radius(3.0)
+                .fill(if on { p.accent.alpha(0.18) } else { t.card })
+                .child(text(line).font(type_::MONO_CAPTION).color(if on { t.text } else { t.text_secondary })),
+        );
+    }
+    let title = format!(
+        "{} — {}:{}",
+        s.t("lsp.peek_title"),
+        files::name_of(&peek.loc.path),
+        peek.loc.line + 1
+    );
+    let panel = modal_card(520.0, t)
+        .key("peek-panel")
+        .child(
+            row().w_full().justify_between().items_center()
+                .child(text(&title).font(type_::SECTION).color(p.accent))
+                .child(
+                    el()
+                        .key("peek-close")
+                        .role("button")
+                        .label(s.t("common.close"))
+                        .h(22.0)
+                        .padding(8.0)
+                        .radius(4.0)
+                        .center()
+                        .fill(t.control_off)
+                        .child(text(s.t("common.close")).font(type_::SECTION).color(t.text))
+                        .on_press(|s: &mut App| s.peek = None),
+                ),
+        )
+        .child(col().key("peek-lines").w_full().h(340.0).scroll(ScrollSpec { stick_bottom: false }).child(lines))
+        .child(text(format!("{}  ·  Esc", files::pretty(&peek.loc.path, &s.root))).font(type_::SECTION).color(t.text_secondary));
+    col().grow(1.0).h_full().fill(rune::oklcha(0.0, 0.0, 0.0, 0.4)).padding(16.0).items_center().child(panel)
+}
+
+pub(crate) fn code_actions_view(s: &App, t: &tok::Theme) -> El {
+    let Some(actions) = &s.code_actions else { return el() };
+    let mut rows = col().w_full().gap(2.0);
+    for (i, a) in actions.iter().enumerate() {
+        let label = if a.is_preferred { format!("★ {}", a.title) } else { a.title.clone() };
+        let sub = a.kind.clone().unwrap_or_default();
+        rows = rows.child(
+            row()
+                .key(format!("action-{i}"))
+                .role("button")
+                .label(&a.title)
+                .w_full()
+                .h(28.0)
+                .items_center()
+                .gap(8.0)
+                .padding(7.0)
+                .radius(5.0)
+                .fill(t.card)
+                .hover_fill(t.control_off)
+                .child(text(&label).font(type_::LABEL).color(t.text).grow(1.0))
+                .child(text(sub).font(type_::SECTION).color(t.text_secondary))
+                .on_press(move |s: &mut App| {
+                    s.apply_code_action_at(i);
+                    s.request_focus("editor");
+                }),
+        );
+    }
+    let panel = modal_card(520.0, t)
+        .key("code-actions-panel")
+        .child(
+            row().w_full().justify_between().items_center()
+                .child(text(s.t("lsp.actions")).font(type_::SECTION).color(t.text_secondary))
+                .child(text("Esc").font(type_::SECTION).color(t.text_secondary)),
+        )
+        .child(rows);
+    col().grow(1.0).h_full().fill(rune::oklcha(0.0, 0.0, 0.0, 0.4)).padding(16.0).items_center().child(panel)
+}
+
+pub(crate) fn diff_view(s: &App, k: &rune_kit::Kit, t: &tok::Theme) -> El {
+    let p = s.palette_colors();
+    let view = rune_kit::diff::DiffView::new(|s: &App| &s.diff, |s: &mut App| &mut s.diff).build(s, k);
+    col()
+        .key("diff")
+        .w_full()
+        .h_full()
+        .fill(t.bg)
+        .gap(4.0)
+        .padding(16.0)
+        .child(
+            row()
+                .w_full()
+                .justify_between()
+                .items_center()
+                .child(text(s.t("diff.title")).font(type_::TITLE).color(t.text))
+                .child(
+                    el()
+                        .key("diff-close")
+                        .role("button")
+                        .label(s.t("diff.close"))
+                        .h(24.0)
+                        .padding(9.0)
+                        .radius(5.0)
+                        .center()
+                        .fill(p.accent)
+                        .child(text(s.t("diff.close")).font(type_::SECTION).color(p.bg))
+                        .on_press(|s: &mut App| s.diff_open = false),
+                ),
+        )
+        .child(col().key("diff-body").w_full().grow(1.0).scroll(ScrollSpec { stick_bottom: false }).child(view))
+}
+
+pub(crate) fn history_view(s: &App, t: &tok::Theme) -> El {
+    let Some(view) = &s.history else { return el() };
+    let p = s.palette_colors();
+    let mut rows = col().w_full().gap(2.0);
+    for (i, (label, _file)) in view.entries.iter().enumerate() {
+        rows = rows.child(
+            row()
+                .w_full()
+                .h(30.0)
+                .items_center()
+                .gap(8.0)
+                .padding(6.0)
+                .radius(5.0)
+                .fill(t.card)
+                .child(text(format!("{} {label}", s.t("history.time"))).font(type_::MONO_CAPTION).color(t.text).grow(1.0))
+                .child(
+                    el()
+                        .key(format!("history-compare-{i}"))
+                        .role("button")
+                        .label(s.t("history.compare"))
+                        .h(22.0)
+                        .padding(8.0)
+                        .radius(4.0)
+                        .center()
+                        .fill(t.control_off)
+                        .child(text(s.t("history.compare")).font(type_::SECTION).color(t.text))
+                        .on_press(move |s: &mut App| s.history_compare(i)),
+                )
+                .child(
+                    el()
+                        .key(format!("history-restore-{i}"))
+                        .role("button")
+                        .label(s.t("history.restore"))
+                        .h(22.0)
+                        .padding(8.0)
+                        .radius(4.0)
+                        .center()
+                        .fill(p.accent)
+                        .child(text(s.t("history.restore")).font(type_::SECTION).color(p.bg))
+                        .on_press(move |s: &mut App| s.history_restore(i)),
+                ),
+        );
+    }
+    let title = format!("{} — {}", s.t("history.title"), files::name_of(&view.path));
+    let panel = modal_card(520.0, t)
+        .key("history-panel")
+        .child(
+            row().w_full().justify_between().items_center()
+                .child(text(&title).font(type_::SECTION).color(t.text_secondary))
+                .child(text("Esc").font(type_::SECTION).color(t.text_secondary)),
+        )
+        .child(col().key("history-list").w_full().h(360.0).scroll(ScrollSpec { stick_bottom: false }).child(rows));
+    col().grow(1.0).h_full().fill(rune::oklcha(0.0, 0.0, 0.0, 0.4)).padding(16.0).items_center().child(panel)
+}
+
+// ---------------------------------------------------------------- problems
+
+pub(crate) fn problems_panel(s: &App, t: &tok::Theme) -> El {
+    let p = s.palette_colors();
+    let list = s.all_diags();
+    let caret_line = s
+        .docs
+        .get(s.active)
+        .map(|d| d.edit.text[..d.edit.focus.min(d.edit.text.len())].bytes().filter(|b| *b == b'\n').count() as u32)
+        .unwrap_or(0);
+    let active_path = s.docs.get(s.active).and_then(|d| d.path.clone());
+    let mut rows = col().w_full().gap(1.0);
+    if list.is_empty() {
+        rows = rows.child(text(s.t("sidebar.outline_empty")).font(type_::SECTION).color(t.text_secondary).padding(6.0));
+    }
+    for (i, (path, _server, d)) in list.iter().enumerate().take(300) {
+        let on = Some(path) == active_path.as_ref() && d.line == caret_line;
+        let color = match d.severity {
+            1 => p.error,
+            2 => p.warning,
+            _ => t.text_secondary,
+        };
+        let marker = if on { "▸" } else { " " };
+        let name = files::name_of(path);
+        let label = format!("{marker} {:>4}  {}  {}", d.line + 1, name, d.message.lines().next().unwrap_or(""));
+        let path_c = path.clone();
+        let line = d.line;
+        let col = d.col;
+        rows = rows.child(
+            el()
+                .key(format!("prob-{i}"))
+                .role("button")
+                .label(&label)
+                .w_full()
+                .h(22.0)
+                .items_center()
+                .padding(6.0)
+                .radius(4.0)
+                .fill(if on { p.accent.alpha(0.14) } else { t.card })
+                .child(text(label).font(type_::SECTION).color(color))
+                .on_press(move |s: &mut App| {
+                    let loc = crate::app::Loc { path: path_c.clone(), line, col };
+                    s.open_location(&loc);
+                    s.problem_at = Some(0);
+                }),
+        );
+    }
+    col()
+        .key("problems")
+        .w_full()
+        .h(PROBLEMS_H)
+        .gap(4.0)
+        .padding(8.0)
+        .fill(t.card)
+        .child(
+            row()
+                .w_full()
+                .justify_between()
+                .child(text(format!("{}  {}", s.t("status.problems"), list.len())).font(type_::SECTION).color(t.text_secondary))
+                .child(
+                    text(format!("F8 / Shift+F8  ·  {}", s.t("common.close")))
+                        .font(type_::SECTION)
+                        .color(t.text_secondary),
+                ),
+        )
+        .child(col().key("problems-scroll").w_full().grow(1.0).scroll(ScrollSpec { stick_bottom: false }).child(rows))
+}
+
+// ---------------------------------------------------------------- help panel
+
+pub(crate) fn help_panel(s: &App, t: &tok::Theme) -> El {
+    let p = s.palette_colors();
+    let groups = ["file", "edit", "selection", "search", "view", "go", "language", "help"];
+    let mut list = col().w_full().gap(4.0);
+    for g in groups {
+        let group_key = format!("group.{g}");
+        let group_label = tr(s.lang, &group_key);
+        let mut any = false;
+        let mut rows = col().w_full().gap(2.0);
+        for cmd in COMMANDS.iter().filter(|c| c.group == g && !c.keys.is_empty()) {
+            any = true;
+            rows = rows.child(
+                row()
+                    .w_full()
+                    .h(24.0)
+                    .items_center()
+                    .justify_between()
+                    .child(text(cmd.keys.join("  /  ")).font(type_::MONO_CAPTION).color(t.text))
+                    .child(text(tr(s.lang, cmd.id)).font(type_::SECTION).color(t.text_secondary)),
+            );
+        }
+        if any {
+            list = list.child(
+                col()
+                    .w_full()
+                    .gap(2.0)
+                    .child(text(group_label).font(type_::SECTION).color(p.accent).padding(4.0))
+                    .child(rows),
+            );
+        }
+    }
+
+    col()
+        .key("help")
+        .w_full()
+        .grow(1.0)
+        .h_full()
+        .padding(28.0)
+        .gap(8.0)
+        .fill(t.bg)
+        .child(
+            row()
+                .w_full()
+                .justify_between()
+                .items_center()
+                .child(text(s.t("help.title")).font(type_::TITLE).color(t.text))
+                .child(
+                    el()
+                        .key("help-close")
+                        .role("button")
+                        .label(s.t("common.close"))
+                        .size(24.0, 24.0)
+                        .radius(5.0)
+                        .center()
+                        .child(text("×").font(type_::LABEL).color(t.text_secondary))
+                        .on_press(|s: &mut App| s.help_open = false),
+                ),
+        )
+        .child(text(s.t("help.subtitle")).font(type_::SECTION).color(t.text_secondary))
+        .child(col().key("help-scroll").w_full().grow(1.0).scroll(ScrollSpec { stick_bottom: false }).child(list))
+}
+
+// ---------------------------------------------------------------- settings
+
+pub(crate) fn settings_panel(s: &App, t: &tok::Theme) -> El {
+    let p = s.palette_colors();
+    let q = s.settings_search.text.trim().to_lowercase();
+    let matches = |keys: &[&'static str]| -> bool {
+        if q.is_empty() {
+            return true;
+        }
+        keys.iter().any(|k| tr(s.lang, k).to_lowercase().contains(&q) || k.to_lowercase().contains(&q))
+    };
+    let mut body = col().w_full().gap(6.0).padding(12.0);
+    let mut shown_any = false;
+
+    if matches(&["settings.language", "中文", "english"]) {
+        shown_any = true;
+        body = body.child(widgets::caption(s.t("settings.language"), &p)).child(
+            row()
+                .w_full()
+                .gap(3.0)
+                .child(widgets::segment::<App>("set-lang-en", "English", s.lang == Language::En, &p, |s: &mut App| s.set_language(Language::En)))
+                .child(widgets::segment::<App>("set-lang-zh", "中文", s.lang == Language::Zh, &p, |s: &mut App| s.set_language(Language::Zh))),
+        );
+    }
+
+    if matches(&["settings.theme", "theme.night", "theme.day", "theme.mirage", "theme.gruvbox"]) {
+        shown_any = true;
+        let mut chips = row().w_full().gap(3.0);
+        for th in ThemeChoice::ALL {
+            let active = s.theme == th;
+            let label = theme::theme_label(s.lang, th);
+            chips = chips.child(widgets::segment::<App>(&format!("set-theme-{}", th.name()), label, active, &p, move |s: &mut App| s.theme = th));
+        }
+        body = body.child(widgets::caption(s.t("settings.theme"), &p)).child(chips);
+    }
+
+    if matches(&["settings.font", "system", "dejavu", "liberation", "noto", "lmmono"]) {
+        shown_any = true;
+        let mut fonts = col().w_full().gap(3.0);
+        let names: Vec<usize> = (0..liditor_core::config::MONO_NAMES.len()).collect();
+        for chunk in names.chunks(3) {
+            let mut row_fonts = row().w_full().gap(3.0);
+            for &i in chunk {
+                let label = liditor_core::config::MONO_NAMES[i];
+                row_fonts = row_fonts.child(
+                    el()
+                        .key(format!("set-font-{label}"))
+                        .role("button")
+                        .label(label)
+                        .h(24.0)
+                        .grow(1.0)
+                        .radius(5.0)
+                        .center()
+                        .fill(if s.mono == i { p.accent } else { t.control_off })
+                        .child(text(label).font(type_::SECTION).color(if s.mono == i { p.bg } else { t.text_secondary }))
+                        .on_press_tx(move |s: &mut App, tx: &mut Tx| {
+                            s.mono = i;
+                            tx.set_font_families(crate::files::SANS_FONTS, crate::files::mono_family(i));
+                        }),
+                );
+            }
+            fonts = fonts.child(row_fonts);
+        }
+        body = body.child(widgets::caption(s.t("settings.font"), &p)).child(fonts);
+    }
+
+    if matches(&["settings.zoom"]) {
+        shown_any = true;
+        body = body.child(widgets::caption(s.t("settings.zoom"), &p)).child(
+            row()
+                .w_full()
+                .gap(3.0)
+                .items_center()
+                .child(
+                    el()
+                        .key("set-zoom-out")
+                        .role("button")
+                        .label("-")
+                        .size(30.0, 24.0)
+                        .radius(5.0)
+                        .center()
+                        .fill(t.control_off)
+                        .child(text("−").color(t.text))
+                        .on_press(|s: &mut App| s.zoom = (s.zoom - 0.1).clamp(0.7, 2.0)),
+                )
+                .child(text(format!("{:.0}%", s.zoom * 100.0)).font(type_::SECTION).color(t.text).grow(1.0).center())
+                .child(
+                    el()
+                        .key("set-zoom-in")
+                        .role("button")
+                        .label("+")
+                        .size(30.0, 24.0)
+                        .radius(5.0)
+                        .center()
+                        .fill(t.control_off)
+                        .child(text("+").color(t.text))
+                        .on_press(|s: &mut App| s.zoom = (s.zoom + 0.1).clamp(0.7, 2.0)),
+                )
+                .child(
+                    el()
+                        .key("set-zoom-reset")
+                        .role("button")
+                        .label(s.t("common.reset"))
+                        .h(24.0)
+                        .padding(8.0)
+                        .radius(5.0)
+                        .center()
+                        .fill(t.control_off)
+                        .child(text(s.t("common.reset")).font(type_::SECTION).color(t.text_secondary))
+                        .on_press(|s: &mut App| s.zoom = 1.0),
+                ),
+        );
+    }
+
+    let toggle = |key: &str, label: String, on: bool, p: &theme::Palette, f: fn(&mut App)| {
+        el()
+            .key(key)
+            .role("button")
+            .label(&label)
+            .h(26.0)
+            .grow(1.0)
+            .radius(5.0)
+            .center()
+            .fill(if on { p.accent } else { p.text.alpha(0.10) })
+            .child(text(&label).font(type_::SECTION).color(if on { p.bg } else { p.muted }))
+            .on_press(move |s: &mut App| f(s))
+    };
+
+    if matches(&[
+        "settings.behavior",
+        "settings.autosave",
+        "settings.autosave.off",
+        "settings.autosave.afterDelay",
+        "settings.autosave.onFocusChange",
+        "settings.trim_on_save",
+        "settings.indent_guides",
+        "settings.show_whitespace",
+        "Vim",
+    ]) {
+        shown_any = true;
+        let wrap_label = format!("{}: {}", s.t("settings.behavior"), s.t(if s.wrap { "settings.on" } else { "settings.off" }));
+        let vim_label = format!("Vim: {}", s.t(if s.vim { "settings.on" } else { "settings.off" }));
+        let autosave_label = format!(
+            "{}: {}",
+            s.t("settings.autosave"),
+            s.t(match s.config.auto_save {
+                liditor_core::config::AutoSaveMode::Off => "settings.autosave.off",
+                liditor_core::config::AutoSaveMode::AfterDelay => "settings.autosave.afterDelay",
+                liditor_core::config::AutoSaveMode::OnFocusChange => "settings.autosave.onFocusChange",
+            })
+        );
+        let trim_label = format!("{}: {}", s.t("settings.trim_on_save"), s.t(if s.config.trim_on_save { "settings.on" } else { "settings.off" }));
+        let guides_label = format!("{}: {}", s.t("settings.indent_guides"), s.t(if s.config.indent_guides { "settings.on" } else { "settings.off" }));
+        let ws_label = format!("{}: {}", s.t("settings.show_whitespace"), s.t(if s.config.show_whitespace { "settings.on" } else { "settings.off" }));
+        body = body
+            .child(widgets::caption(s.t("settings.behavior"), &p))
+            .child(
+                row()
+                    .w_full()
+                    .gap(3.0)
+                    .child(toggle("set-wrap", wrap_label, s.wrap, &p, |s: &mut App| s.wrap = !s.wrap))
+                    .child(toggle("set-vim", vim_label, s.vim, &p, |s: &mut App| {
+                        s.vim = !s.vim;
+                        s.vim_mode = if s.vim { crate::vim_ops::VimMode::Normal } else { crate::vim_ops::VimMode::Insert };
+                    })),
+            )
+            .child(toggle("set-autosave", autosave_label, s.config.auto_save != liditor_core::config::AutoSaveMode::Off, &p, |s: &mut App| {
+                s.config.auto_save = match s.config.auto_save {
+                    liditor_core::config::AutoSaveMode::Off => liditor_core::config::AutoSaveMode::AfterDelay,
+                    liditor_core::config::AutoSaveMode::AfterDelay => liditor_core::config::AutoSaveMode::OnFocusChange,
+                    liditor_core::config::AutoSaveMode::OnFocusChange => liditor_core::config::AutoSaveMode::Off,
+                };
+            }))
+            .child(toggle("set-trim", trim_label, s.config.trim_on_save, &p, |s: &mut App| s.config.trim_on_save = !s.config.trim_on_save))
+            .child(
+                row()
+                    .w_full()
+                    .gap(3.0)
+                    .child(toggle("set-guides", guides_label, s.config.indent_guides, &p, |s: &mut App| s.config.indent_guides = !s.config.indent_guides))
+                    .child(toggle("set-whitespace", ws_label, s.config.show_whitespace, &p, |s: &mut App| s.config.show_whitespace = !s.config.show_whitespace)),
+            );
+    }
+
+    if matches(&["settings.tab_width"]) {
+        shown_any = true;
+        body = body.child(widgets::caption(s.t("settings.tab_width"), &p)).child(
+            row()
+                .w_full()
+                .gap(3.0)
+                .children([2usize, 4, 8].into_iter().map(|w| {
+                    el()
+                        .key(format!("set-tab-{w}"))
+                        .role("button")
+                        .label(&format!("{w}"))
+                        .h(24.0)
+                        .grow(1.0)
+                        .radius(5.0)
+                        .center()
+                        .fill(if s.config.tab_width == w { p.accent } else { t.control_off })
+                        .child(text(format!("{w}")).font(type_::SECTION).color(if s.config.tab_width == w { p.bg } else { t.text_secondary }))
+                        .on_press(move |s: &mut App| s.config.tab_width = w)
+                })),
+        );
+    }
+
+    if matches(&["settings.font_smoothing"]) {
+        shown_any = true;
+        body = body.child(widgets::caption(s.t("settings.font_smoothing"), &p)).child(
+            el()
+                .key("set-aa")
+                .role("button")
+                .label(s.current_smoothing().1)
+                .w_full()
+                .h(26.0)
+                .radius(5.0)
+                .center()
+                .fill(t.control_off)
+                .child(text(s.current_smoothing().1).font(type_::SECTION).color(t.text))
+                .on_press(|s: &mut App| s.cycle_aa()),
+        );
+    }
+
+    if matches(&["settings.keyboard", "keyboard shortcuts"]) {
+        shown_any = true;
+        body = body.child(
+            el()
+                .key("set-help")
+                .role("button")
+                .label(s.t("settings.keyboard"))
+                .w_full()
+                .h(26.0)
+                .radius(5.0)
+                .center()
+                .fill(t.control_off)
+                .child(text(s.t("settings.keyboard")).font(type_::SECTION).color(t.text))
+                .on_press(|s: &mut App| s.help_open = true),
+        );
+    }
+
+    if !q.is_empty() && !shown_any {
+        body = body.child(text(s.t("settings.no_match")).font(type_::SECTION).color(t.text_secondary).padding(8.0));
+    }
+
+    let search = text_input(&s.settings_search, type_::MONO_CAPTION)
+        .key("settings-search")
+        .single_line()
+        .grow(1.0)
+        .h(24.0)
+        .color(t.text)
+        .placeholder(s.t("settings.search_placeholder"), t.text_secondary)
+        .on_edit(|s: &mut App| &mut s.settings_search);
+
+    col()
+        .key("settings")
+        .w(SETTINGS_W)
+        .h_full()
+        .gap(4.0)
+        .padding(10.0)
+        .fill(t.card)
+        .child(
+            row()
+                .w_full()
+                .justify_between()
+                .items_center()
+                .child(text(s.t("settings.title")).font(type_::SECTION).color(t.text_secondary))
+                .child(
+                    el()
+                        .key("settings-close")
+                        .role("button")
+                        .label(s.t("common.close"))
+                        .size(22.0, 22.0)
+                        .radius(5.0)
+                        .center()
+                        .child(text("×").font(type_::LABEL).color(t.text_secondary))
+                        .on_press(|s: &mut App| s.settings_open = false),
+                ),
+        )
+        .child(search)
+        .child(col().key("settings-scroll").w_full().grow(1.0).scroll(ScrollSpec { stick_bottom: false }).child(body))
+}

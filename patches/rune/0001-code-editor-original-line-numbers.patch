@@ -1,0 +1,96 @@
+diff --git a/crates/rune-kit/src/code_editor/gutter.rs b/crates/rune-kit/src/code_editor/gutter.rs
+index 575ab3bca..6b8163ece 100644
+--- a/crates/rune-kit/src/code_editor/gutter.rs
++++ b/crates/rune-kit/src/code_editor/gutter.rs
+@@ -103,6 +103,7 @@ impl GutterPlan {
+         active_line: usize,
+         wrap_width: Option<f32>,
+         format_numbers: bool,
++        numbers: Option<&[u32]>,
+     ) -> GutterPlan {
+         let line_count = line_count.max(1);
+         let active_line = active_line.min(line_count - 1);
+@@ -129,8 +130,10 @@ impl GutterPlan {
+             };
+         }
+ 
+-        let digits = digit_count(line_count).max(2);
+-        let gutter_width = gutter_width_for_lines(line_count, style);
++        // Folded documents show model line numbers; size the gutter for the largest number shown.
++        let max_number = numbers.and_then(|n| n.iter().copied().max()).map(|m| m as usize).unwrap_or(line_count).max(line_count);
++        let digits = digit_count(max_number).max(2);
++        let gutter_width = gutter_width_for_lines(max_number, style);
+         let mut gutter_text = String::with_capacity(line_count * (digits + 1));
+         let mut active_num_range = 0..0;
+         let mut visual_row = 0usize;
+@@ -144,7 +147,8 @@ impl GutterPlan {
+                 active_h = rows as f32 * line_px;
+             }
+             let num_start = gutter_text.len();
+-            write!(&mut gutter_text, "{}", i + 1).ok();
++            let shown = numbers.and_then(|n| n.get(i)).copied().unwrap_or((i + 1) as u32);
++            write!(&mut gutter_text, "{shown}").ok();
+             let num_end = gutter_text.len();
+             if i == active_line {
+                 active_num_range = num_start..num_end;
+diff --git a/crates/rune-kit/src/code_editor/tests.rs b/crates/rune-kit/src/code_editor/tests.rs
+index f660590a3..9810a46ae 100644
+--- a/crates/rune-kit/src/code_editor/tests.rs
++++ b/crates/rune-kit/src/code_editor/tests.rs
+@@ -773,8 +773,8 @@ fn plain_display_borrows_zero_copy_and_active_line_tracks_concealed_and_preedit_
+ 
+     // GutterPlan with format_numbers=false skips string formatting while matching active geometry.
+     let style = k.ty.mono;
+-    let p_num = gutter::GutterPlan::build("a\nb\nc", 3, style, 2, None, true);
+-    let p_no_num = gutter::GutterPlan::build("a\nb\nc", 3, style, 2, None, false);
++    let p_num = gutter::GutterPlan::build("a\nb\nc", 3, style, 2, None, true, None);
++    let p_no_num = gutter::GutterPlan::build("a\nb\nc", 3, style, 2, None, false, None);
+     assert!(p_no_num.gutter_text.is_empty());
+     assert_eq!(p_no_num.active_y, p_num.active_y);
+     assert_eq!(p_no_num.active_h, p_num.active_h);
+diff --git a/crates/rune-kit/src/code_editor/view.rs b/crates/rune-kit/src/code_editor/view.rs
+index 725427053..19be01017 100644
+--- a/crates/rune-kit/src/code_editor/view.rs
++++ b/crates/rune-kit/src/code_editor/view.rs
+@@ -69,10 +69,32 @@ impl CodeEditor {
+             let active_line = bytes[..caret_clamped].iter().filter(|&&b| b == b'\n').count();
+             let tail_newlines = bytes[caret_clamped..].iter().filter(|&&b| b == b'\n').count();
+             let line_count = active_line + tail_newlines + 1;
++            // With display transforms (folded blocks, range replacements) the display text has
++            // fewer lines than the model. Map each display line back to the model line it starts
++            // on so the gutter keeps the document's original line numbers.
++            let numbers: Option<Vec<u32>> = if self.line_numbers && edit.has_display_transforms() {
++                let mut nums = Vec::with_capacity(line_count);
++                let mut start = 0usize;
++                for part in display_text.split('\n') {
++                    let model = edit.model_index(start);
++                    let line = 1 + edit.text[..model.min(edit.text.len())].bytes().filter(|b| *b == b'\n').count();
++                    nums.push(line as u32);
++                    start += part.len() + 1;
++                }
++                (nums.len() == line_count).then_some(nums)
++            } else {
++                None
++            };
++            let gutter_lines = numbers
++                .as_ref()
++                .and_then(|n| n.iter().copied().max())
++                .map(|m| m as usize)
++                .unwrap_or(line_count)
++                .max(line_count);
+             let wrap_width = if self.wrap {
+                 cached_wrap_width(runtime_id, site_key).or_else(|| {
+                     let estimated_gutter = if self.line_numbers {
+-                        gutter_width_for_lines(line_count, style)
++                        gutter_width_for_lines(gutter_lines, style)
+                     } else {
+                         0.0
+                     };
+@@ -88,6 +110,7 @@ impl CodeEditor {
+                 active_line,
+                 wrap_width,
+                 self.line_numbers,
++                numbers.as_deref(),
+             )
+         } else {
+             GutterPlan::default()

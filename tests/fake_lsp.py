@@ -56,6 +56,8 @@ def main():
             },
         })
 
+    opened = {"uri": ""}
+
     while True:
         length = 0
         while True:
@@ -82,7 +84,15 @@ def main():
                     "textDocumentSync": 1,
                     "definitionProvider": True,
                     "hoverProvider": True,
-                    "completionProvider": {"triggerCharacters": []},
+                    "completionProvider": {"triggerCharacters": [], "resolveProvider": True},
+                    "referencesProvider": True,
+                    "documentSymbolProvider": True,
+                    "foldingRangeProvider": True,
+                    "documentFormattingProvider": True,
+                    "signatureHelpProvider": {"triggerCharacters": ["(", ","]},
+                    "renameProvider": {"prepareProvider": True},
+                    "codeActionProvider": {"resolveProvider": True},
+                    "workspaceSymbolProvider": True,
                 }}})
             elif method == "textDocument/definition":
                 uri = msg["params"]["textDocument"]["uri"]
@@ -97,6 +107,63 @@ def main():
             elif method == "textDocument/completion":
                 send({"jsonrpc": "2.0", "id": mid, "result": {
                     "items": [{"label": f"fakelsp_item_{tag}"}]}})
+            elif method == "completionItem/resolve":
+                label = msg["params"].get("label", "")
+                send({"jsonrpc": "2.0", "id": mid, "result": {
+                    "label": label, "detail": "resolved detail", "documentation": "resolved docs"}})
+            elif method == "textDocument/references":
+                uri = msg["params"]["textDocument"]["uri"]
+                send({"jsonrpc": "2.0", "id": mid, "result": [
+                    {"uri": uri, "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 2}}},
+                    {"uri": uri, "range": {"start": {"line": 1, "character": 0}, "end": {"line": 1, "character": 2}}},
+                ]})
+            elif method == "textDocument/documentSymbol":
+                send({"jsonrpc": "2.0", "id": mid, "result": [{
+                    "name": "main", "kind": 12,
+                    "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 9}},
+                    "selectionRange": {"start": {"line": 0, "character": 3}, "end": {"line": 0, "character": 7}},
+                }]})
+            elif method == "textDocument/foldingRange":
+                send({"jsonrpc": "2.0", "id": mid, "result": [{"startLine": 1, "endLine": 3, "kind": "region"}]})
+            elif method == "textDocument/formatting":
+                send({"jsonrpc": "2.0", "id": mid, "result": [{
+                    "range": {"start": {"line": 0, "character": 0}, "end": {"line": 999, "character": 0}},
+                    "newText": "fn main() { let rune = 1; } // formatted\n",
+                }]})
+            elif method == "textDocument/signatureHelp":
+                send({"jsonrpc": "2.0", "id": mid, "result": {
+                    "signatures": [{
+                        "label": "fn main() -> ()",
+                        "documentation": "program entry",
+                        "parameters": [{"label": "()"}],
+                    }],
+                    "activeSignature": 0, "activeParameter": 0}})
+            elif method == "textDocument/prepareRename":
+                send({"jsonrpc": "2.0", "id": mid, "result": {
+                    "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 2}},
+                    "placeholder": ""}})
+            elif method == "textDocument/rename":
+                uri = msg["params"]["textDocument"]["uri"]
+                new_name = msg["params"].get("newName", "")
+                send({"jsonrpc": "2.0", "id": mid, "result": {"changes": {uri: [{
+                    "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 2}},
+                    "newText": new_name,
+                }]}}})
+            elif method == "textDocument/codeAction":
+                uri = msg["params"]["textDocument"]["uri"]
+                send({"jsonrpc": "2.0", "id": mid, "result": [{
+                    "title": "Make fn public", "kind": "quickfix", "isPreferred": True,
+                    "edit": {"changes": {uri: [{
+                        "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 2}},
+                        "newText": "pub fn",
+                    }]}},
+                }]})
+            elif method == "workspace/symbol":
+                send({"jsonrpc": "2.0", "id": mid, "result": [{
+                    "name": "main", "kind": 12, "containerName": "crate",
+                    "location": {"uri": opened["uri"], "range": {
+                        "start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 4}}},
+                }]})
             else:
                 send({"jsonrpc": "2.0", "id": mid, "result": None})
             continue
@@ -107,7 +174,8 @@ def main():
             send({"jsonrpc": "2.0", "id": 900, "method": "workspace/configuration",
                   "params": {"items": [{"section": "editor-lite"}]}})
         elif method == "textDocument/didOpen":
-            diag(msg["params"]["textDocument"]["uri"])
+            opened["uri"] = msg["params"]["textDocument"]["uri"]
+            diag(opened["uri"])
         elif method == "textDocument/didChange":
             diag(msg["params"]["textDocument"]["uri"])
         elif method == "exit":

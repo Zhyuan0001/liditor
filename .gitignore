@@ -2,5 +2,13 @@
 /dist
 /shots
 # This text-only mirror does not carry Cargo.lock; CI resolves it from the pinned Rune rev.
-/Cargo.lock
 __pycache__/
+
+# Local-only documents, submissions and build artifacts stay out of the public repo
+/submission/
+/build/
+/docs/images/
+/docs/*.md
+!/docs/windows-verification.md
+/docs/*.docx
+/docs/*.pdf

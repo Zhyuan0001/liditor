@@ -1,0 +1,296 @@
+//! The four Liditor themes: semantic colours, Rune component kit and syntax palette.
+//!
+//! Colour values follow the Liditor v0.3 theme spec (VS Code Dark+/Light+ structure with
+//! Zed One Dark / Ayu Mirage / Gruvbox accents). One [`Palette`] feeds both our own rows
+//! and the `Kit` / `SyntaxTheme` handed to Rune components, so chrome and code never drift apart.
+
+use liditor_core::config::{Language, ThemeChoice};
+use rune::color::hex;
+use rune::{Color, tok};
+use rune_kit::syntax::{Syntax, SyntaxTheme};
+use rune_kit::{Kit, PaletteSeed, PaletteFocus};
+
+use crate::i18n::tr;
+
+fn c(hex_code: &str) -> Color {
+    hex(hex_code).unwrap_or(Color::WHITE)
+}
+
+/// Semantic colour set for one theme.
+#[derive(Clone, Copy, Debug)]
+pub struct Palette {
+    pub dark: bool,
+    pub bg: Color,
+    pub surface: Color,
+    pub raised: Color,
+    pub tab_bar: Color,
+    pub border: Color,
+    pub text: Color,
+    pub muted: Color,
+    pub accent: Color,
+    pub selection: Color,
+    pub line_highlight: Color,
+    pub error: Color,
+    pub warning: Color,
+    pub info: Color,
+    pub success: Color,
+    // Syntax roles
+    pub keyword: Color,
+    pub control: Color,
+    pub string: Color,
+    pub number: Color,
+    pub comment: Color,
+    pub function: Color,
+    pub type_: Color,
+    pub variable: Color,
+    pub constant: Color,
+}
+
+impl Palette {
+    /// Accent at low opacity, for selection washes and active row backgrounds.
+    pub fn accent_soft(&self, alpha: f32) -> Color {
+        self.accent.alpha(alpha)
+    }
+}
+
+pub fn palette(choice: ThemeChoice) -> Palette {
+    match choice {
+        ThemeChoice::Night => Palette {
+            dark: true,
+            bg: c("#1E1E1E"),
+            surface: c("#252526"),
+            raised: c("#2D2D30"),
+            tab_bar: c("#252526"),
+            border: c("#3E3E42"),
+            text: c("#D4D4D4"),
+            muted: c("#9D9D9D"),
+            accent: c("#0A84FF"),
+            selection: c("#264F78"),
+            line_highlight: c("#2A2D2E"),
+            error: c("#F44747"),
+            warning: c("#CCA700"),
+            info: c("#4FC1FF"),
+            success: c("#89D185"),
+            keyword: c("#569CD6"),
+            control: c("#C586C0"),
+            string: c("#CE9178"),
+            number: c("#B5CEA8"),
+            comment: c("#6A9955"),
+            function: c("#DCDCAA"),
+            type_: c("#4EC9B0"),
+            variable: c("#9CDCFE"),
+            constant: c("#4FC1FF"),
+        },
+        ThemeChoice::Day => Palette {
+            dark: false,
+            bg: c("#FFFFFF"),
+            surface: c("#F3F3F3"),
+            raised: c("#E8E8E8"),
+            tab_bar: c("#F3F3F3"),
+            border: c("#D4D4D4"),
+            text: c("#1F1F1F"),
+            muted: c("#6A6A6A"),
+            accent: c("#005FB8"),
+            selection: c("#ADD6FF"),
+            line_highlight: c("#F5F5F5"),
+            error: c("#E51400"),
+            warning: c("#BF8803"),
+            info: c("#1A85FF"),
+            success: c("#388A34"),
+            keyword: c("#0000FF"),
+            control: c("#AF00DB"),
+            string: c("#A31515"),
+            number: c("#098658"),
+            comment: c("#008000"),
+            function: c("#795E26"),
+            type_: c("#267F99"),
+            variable: c("#001080"),
+            constant: c("#0070C1"),
+        },
+        ThemeChoice::Mirage => Palette {
+            dark: true,
+            bg: c("#242835"),
+            surface: c("#1F2430"),
+            raised: c("#464A52"),
+            tab_bar: c("#353944"),
+            border: c("#53565D"),
+            text: c("#CCCAC2"),
+            muted: c("#9A9A98"),
+            accent: c("#72CFFE"),
+            selection: c("#72CFFE").alpha(0.22),
+            line_highlight: c("#2B3040"),
+            error: c("#F18779"),
+            warning: c("#FECF72"),
+            info: c("#72CFFE"),
+            success: c("#D5FE80"),
+            keyword: c("#FFAD65"),
+            control: c("#FFAD65"),
+            string: c("#D4FE7F"),
+            number: c("#DFBFFF"),
+            comment: c("#5C6773"),
+            function: c("#FFD173"),
+            type_: c("#73CFFF"),
+            variable: c("#CCCAC2"),
+            constant: c("#DFBFFF"),
+        },
+        ThemeChoice::Gruvbox => Palette {
+            dark: true,
+            bg: c("#282828"),
+            surface: c("#32302F"),
+            raised: c("#4C4642"),
+            tab_bar: c("#3A3735"),
+            border: c("#5B534D"),
+            text: c("#EBDBB2"),
+            muted: c("#C5B597"),
+            accent: c("#83A598"),
+            selection: c("#83A598").alpha(0.24),
+            line_highlight: c("#32302F"),
+            error: c("#FB4A35"),
+            warning: c("#F9BD2F"),
+            info: c("#83A598"),
+            success: c("#B7BB26"),
+            keyword: c("#FB4833"),
+            control: c("#FB4833"),
+            string: c("#B8BB25"),
+            number: c("#D3869B"),
+            comment: c("#A89984"),
+            function: c("#B8BB25"),
+            type_: c("#FABD2E"),
+            variable: c("#83A598"),
+            constant: c("#FABD2E"),
+        },
+    }
+}
+
+fn choice_index(choice: ThemeChoice) -> usize {
+    match choice {
+        ThemeChoice::Night => 0,
+        ThemeChoice::Day => 1,
+        ThemeChoice::Mirage => 2,
+        ThemeChoice::Gruvbox => 3,
+    }
+}
+
+// Deriving a Kit and its syntax palette runs contrast searches; cache them per UI thread so a
+// repaint (every keystroke, every hover) never pays for the derivation again.
+thread_local! {
+    static KITS: std::cell::RefCell<[Option<Kit>; 4]> = const { std::cell::RefCell::new([None, None, None, None]) };
+    static SYNTAX: std::cell::RefCell<[Option<SyntaxTheme>; 4]> = const { std::cell::RefCell::new([None, None, None, None]) };
+}
+
+/// The component kit derived from a theme's background, text and accent.
+pub fn kit(choice: ThemeChoice) -> Kit {
+    KITS.with(|cache| {
+        let mut slots = cache.borrow_mut();
+        let slot = &mut slots[choice_index(choice)];
+        if slot.is_none() {
+            let p = palette(choice);
+            *slot = Some(Kit::from_palette_focus(PaletteSeed { bg: p.bg, fg: p.text, accent: p.accent }, PaletteFocus::Accent));
+        }
+        slot.as_ref().unwrap().clone()
+    })
+}
+
+/// Our own chrome tokens (top bar, tabs, sidebar, status bar, overlays). Starts from Rune's
+/// neutral theme so every derivable alpha stays sane, then applies the theme's colours.
+pub fn tokens(choice: ThemeChoice) -> tok::Theme {
+    let p = palette(choice);
+    let mut t = tok::theme(p.dark);
+    t.bg = p.bg;
+    t.card = p.surface;
+    t.card_border = p.border;
+    t.text = p.text;
+    t.text_secondary = p.muted;
+    t.separator = p.border;
+    t.control_track = p.text.alpha(0.10);
+    t.control_off = p.text.alpha(0.10);
+    t.indicator = p.accent;
+    t.knob = p.text;
+    t.hover = p.text.alpha(0.06);
+    t.press = p.text.alpha(0.12);
+    t.shadow = p.bg.alpha(0.5);
+    t.shadow_soft = p.bg.alpha(0.3);
+    t.edge = p.border;
+    t.knob_shadow = p.bg.alpha(0.35);
+    t
+}
+
+/// Syntax colours for `CodeEditor`, mapped from the theme's syntax roles.
+pub fn syntax_theme(choice: ThemeChoice) -> SyntaxTheme {
+    SYNTAX.with(|cache| {
+        let mut slots = cache.borrow_mut();
+        let slot = &mut slots[choice_index(choice)];
+        *slot.get_or_insert_with(|| {
+            let p = palette(choice);
+            let k = kit(choice);
+            SyntaxTheme::from_kit(&k)
+                .with(Syntax::Keyword, p.keyword)
+                .with(Syntax::String, p.string)
+                .with(Syntax::Number, p.number)
+                .with(Syntax::Comment, p.comment)
+                .with(Syntax::Type, p.type_)
+                .with(Syntax::Function, p.function)
+                .with(Syntax::Variable, p.variable)
+                .with(Syntax::Property, p.control)
+                .with(Syntax::Attribute, p.constant)
+                .with(Syntax::Heading, p.accent)
+                .with(Syntax::Link, p.accent)
+                .with(Syntax::Operator, p.muted)
+                .with(Syntax::Punctuation, p.muted)
+        })
+    })
+}
+
+/// Localized theme name for settings chips and the status bar.
+pub fn theme_label(lang: Language, choice: ThemeChoice) -> &'static str {
+    let key = match choice {
+        ThemeChoice::Night => "theme.night",
+        ThemeChoice::Day => "theme.day",
+        ThemeChoice::Mirage => "theme.mirage",
+        ThemeChoice::Gruvbox => "theme.gruvbox",
+    };
+    tr(lang, key)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn palettes_follow_their_appearance() {
+        assert!(palette(ThemeChoice::Night).dark);
+        assert!(!palette(ThemeChoice::Day).dark);
+        assert!(palette(ThemeChoice::Mirage).dark);
+        assert!(palette(ThemeChoice::Gruvbox).dark);
+        // Distinct editor backgrounds per theme.
+        let bgs: Vec<String> = ThemeChoice::ALL.iter().map(|t| palette(*t).bg.hex()).collect();
+        for (i, a) in bgs.iter().enumerate() {
+            for b in bgs.iter().skip(i + 1) {
+                assert_ne!(a, b);
+            }
+        }
+        // Text is readable against the editor background (WCAG-ish contrast over 4.5 for body).
+        for t in ThemeChoice::ALL {
+            let p = palette(t);
+            let l1 = p.bg.luminance();
+            let l2 = p.text.luminance();
+            let ratio = (l1.max(l2) + 0.05) / (l1.min(l2) + 0.05);
+            assert!(ratio >= 4.5, "{t:?} body contrast {ratio}");
+        }
+    }
+
+    #[test]
+    fn syntax_roles_use_theme_colours() {
+        let p = palette(ThemeChoice::Mirage);
+        let st = syntax_theme(ThemeChoice::Mirage);
+        assert_eq!(st.color(Syntax::Keyword), p.keyword);
+        assert_eq!(st.color(Syntax::String), p.string);
+        assert_eq!(st.color(Syntax::Type), p.type_);
+    }
+
+    #[test]
+    fn labels_exist_in_both_languages() {
+        assert_eq!(theme_label(Language::Zh, ThemeChoice::Night), "极夜");
+        assert_eq!(theme_label(Language::En, ThemeChoice::Gruvbox), "Gruvbox");
+    }
+}
