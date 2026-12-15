@@ -121,10 +121,18 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 - **LSP/语法**：`liditor-lsp::lang` 测试新增 JSON/YAML/TOML 扩展名、`languageId` 与默认服务器断言；`liditor-app::language_tests` 确认 `doc_language` 对 `.json/.toml/.yaml/.rs/.md/.m` 的映射（Rune 内建语法含 TOML/JSON/YAML）；`tests/fake_lsp.py` 记录 `didOpen<TAB>languageId uri`；新增冒烟 3 条：提交历史打开 patch、JSON 文件以 `languageId=json` 启动 fake server、`打开配置文件` 按 toml 语言编辑 `config.toml`。
 - **测试**：单测 89 条全部通过（core 47、lsp 14、editor 14、ui 8、app 6）；冒烟 83 条（75 fast + 8 pyright 标记）。CI 首轮发现新增 `open config file` 命令使 `save as` 在命令表中后移一位，键位录制冒烟原固定点击 `keymap-record-4` 记到了 `save`；改为 `keymap-record-5`（更稳妥的做法后续可按命令 id 定位）并复测通过。
 
+### 第十批：大型工程 LSP 细化 + 个性化（强调色/字体/文件图标）
+
+- **C/C++ 工程体验**：`lsp_for`/`lsp_for_path_mut` 在 `.h` 等映射到 c 的头文件上复用已运行的 C/C++ 服务器，并从当前服务器已发布诊断的 URI 反查归属（`all_diags` 已把各服务器 `publishDiagnostics` 全部 URI 汇总进问题面板，含未打开头文件）；`ensure_lsp` 对 c/cpp 共享服务器，不再为 `.h` 单独拉起 clangd；新增 `clangd_args`：根目录无 `compile_commands.json` 时自动探测 `build`、`cmake-build-debug`、`cmake-build-release`、`cmake-build-relwithdebinfo`、`out` 并追加 `--compile-commands-dir`（用户显式参数优先，非 clangd 不变）。单测 `clangd_gets_build_compile_commands_automatically`；冒烟 `C++ headers reuse the running C++ language server`（main.cpp 拉起 cpp fake server，打开 util.h 复用且 `c.log` 不存在）。
+- **澄清**：JSON/TOML/YAML LSP 只服务这些格式本身的编辑；大型工程的跨文件语义由 clangd/rust-analyzer/pyright/ts-server 负责（C++ 通过 compile_commands / include，Rust 通过 Cargo.toml，TS 通过 tsconfig）。
+- **个性化第一批**：`accent` 配置（`palette_with_accent` 覆盖强调色与深色选中色，7 个预设色 + 默认，设置里色点按钮 `set-accent-*`）；等宽字体栈从 5 扩到 9（新增 JetBrains Mono/Fira Code/Cascadia Code/SF Mono 栈，缺失回退 DejaVu）；文件类型彩色图标 `file_badge`（资源管理器树、过滤列表、标签页，`file_icons` 开关可关）；设置“外观”新增强调色与文件图标开关，搜索“强调色/图标”可过滤。
+- **测试**：单测 91 条全部通过（core 47、lsp 14、editor 14、ui 9、app 7）；冒烟 86 条（新增 accent、file icons、C++ headers 三条，均单独通过）。后续主题扩展（更多内置主题、自定义主题文件）、Git hunk/分支切换，见下一步。
+
 ### 下一步
 
-1. LSP/配置体验细化（设置内服务器列表/可用性状态、真实 taplo/vscode-json-language-server 测试、更多单文件高亮抽查）。
-2. Git：hunk/行暂存、本地分支列表与切换；体验细节（菜单状态、反馈提示、空状态）。
+1. 个性化第二批：更多内置主题（Nord/Tokyo Night/Catppuccin 等）与自定义主题 TOML、字号/自定义字体族、图标风格选项。
+2. 设置内 LSP 服务器列表/可用性状态、真实 taplo/vscode-json 与 clangd 端到端测试（本机未装）。
+3. Git：hunk/行暂存、本地分支列表与切换；体验细节（菜单状态、反馈提示、空状态）。
 2. 余下 Git 打磨：按 hunk/行暂存、提交历史/分支切换。
 2. 多于两栏分屏、文件树键盘导航与右键菜单、SCM 行操作按钮布局优化。
 3. 大文件性能：发布版/真实窗口测量与 Rune 文本布局可视区虚拟化；12/29 v0.4 里程碑文档与测试补齐。

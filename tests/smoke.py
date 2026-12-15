@@ -770,6 +770,23 @@ CASES = [
         "value_has": ["Author: Smoke", "init"],
     },
     {
+        "name": "C++ headers reuse the running C++ language server",
+        "events": [
+            *open_by_palette("main", 0.2),
+            *open_by_palette("util", 1.8),
+        ],
+        "at": 4.2,
+        "lsp": True,
+        "extra": {
+            "main.cpp": '#include "util.h"\nint main() { return helper(); }\n',
+            "util.h": "int helper();\n",
+        },
+        "cfg": '[lsp]\ncpp = "{py} {fake} --tag=cpp --log={root}/cpp.log"\nc = "{py} {fake} --tag=c --log={root}/c.log"\n',
+        "log_has": [["cpp.log", "recv\tinitialize"], ["cpp.log", "didOpen\tcpp "]],
+        "log_absent": ["c.log"],
+        "has": ["fakelsp:cpp"],
+    },
+    {
         "name": "JSON files start the configured language server with id json",
         "events": [*open_by_palette("data", 0.2)],
         "at": 3.2,
@@ -970,6 +987,32 @@ CASES = [
         "config_written": ['markdown_mode = "preview"'],
         "has": ["preview-scroll", "preview-sec-0"],
         "lacks": ['"role": "multiline-text-input"'],
+    },
+    {
+        "name": "accent colour swatch applies and persists",
+        "events": [
+            key("p", 0.2, cmd=True, shift=True),
+            typed("搜索设置", 0.45),
+            key("Enter", 0.85),
+            typed("强调色", 1.15),
+            click("set-accent-purple", 1.6),
+        ],
+        "at": 2.2,
+        "config_written": ['accent = "#BF5AF2"'],
+        "has": ["强调色", "默认"],
+    },
+    {
+        "name": "file icons toggle filters settings and persists off",
+        "events": [
+            key("p", 0.2, cmd=True, shift=True),
+            typed("搜索设置", 0.45),
+            key("Enter", 0.85),
+            typed("文件图标", 1.15),
+            click("set-file-icons", 1.6),
+        ],
+        "at": 2.2,
+        "config_written": ['file_icons = "false"'],
+        "has": ["文件图标: 关"],
     },
     {
         "name": "glass effects toggle filters settings and persists off",

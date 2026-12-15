@@ -11,15 +11,35 @@ use rune::TextEdit;
 use crate::app::{App, CompletionState, Loc, LocationList, PeekState, RenamePrompt};
 
 impl App {
-    /// The server serving this file's language, if one is running.
+    /// The server serving this file's language, if one is running. Headers (`.h`) share a C/C++
+    /// server, and a file another server already reported diagnostics for resolves to it even if
+    /// its extension maps to a different language id.
     pub(crate) fn lsp_for(&self, path: &Path) -> Option<&LspClient> {
         let lang = lang::lang_of_path(path)?;
-        self.lsp.iter().find(|c| c.lang == lang)
+        if let Some(c) = self.lsp.iter().find(|c| c.lang == lang) {
+            return Some(c);
+        }
+        if matches!(lang, "c" | "cpp")
+            && let Some(c) = self.lsp.iter().find(|c| matches!(c.lang.as_str(), "c" | "cpp"))
+        {
+            return Some(c);
+        }
+        let uri = protocol::path_to_uri(path);
+        self.lsp.iter().find(|c| c.diagnostics.contains_key(&uri))
     }
 
     pub(crate) fn lsp_for_path_mut(&mut self, path: &Path) -> Option<&mut LspClient> {
         let lang = lang::lang_of_path(path)?;
-        self.lsp.iter_mut().find(|c| c.lang == lang)
+        if self.lsp.iter().any(|c| c.lang == lang) {
+            return self.lsp.iter_mut().find(|c| c.lang == lang);
+        }
+        if matches!(lang, "c" | "cpp")
+            && self.lsp.iter().any(|c| matches!(c.lang.as_str(), "c" | "cpp"))
+        {
+            return self.lsp.iter_mut().find(|c| matches!(c.lang.as_str(), "c" | "cpp"));
+        }
+        let uri = protocol::path_to_uri(path);
+        self.lsp.iter_mut().find(|c| c.diagnostics.contains_key(&uri))
     }
 
     pub(crate) fn lsp_for_active(&self) -> Option<&LspClient> {
@@ -42,7 +62,8 @@ impl App {
         let Some(doc) = self.docs.get(self.active) else { return };
         let Some(path) = doc.path.clone() else { return };
         let Some(lang_name) = lang::lang_of_path(&path) else { return };
-        if self.lsp.iter().any(|c| c.lang == lang_name) || self.lsp_tried.iter().any(|l| l == lang_name) {
+        let shared_c = matches!(lang_name, "c" | "cpp") && self.lsp.iter().any(|c| matches!(c.lang.as_str(), "c" | "cpp"));
+        if self.lsp.iter().any(|c| c.lang == lang_name) || shared_c || self.lsp_tried.iter().any(|l| l == lang_name) {
             return;
         }
         let Some(wake) = self.wake.clone() else { return };
@@ -67,6 +88,7 @@ impl App {
         let root_path = self.root.to_string_lossy().to_string();
         let wake_cb: liditor_lsp::Wake = Arc::new(move || wake());
         for (prog, args) in cands {
+            let args = clangd_args(&self.root, &prog, &args);
             let Some(bin) = lang::resolve(&prog) else { continue };
             let name = bin.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| prog.clone());
             if let Some(mut client) = LspClient::spawn(wake_cb.clone(), root_uri.clone(), lang_name, &name, &bin, &args) {
@@ -903,6 +925,27 @@ impl App {
     }
 }
 
+/// clangd searches the workspace root for `compile_commands.json`; many CMake layouts put it in
+/// a build directory, so point clangd at the first common one unless the user already did.
+fn clangd_args(root: &Path, prog: &str, args: &[String]) -> Vec<String> {
+    let is_clangd = Path::new(prog).file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("clangd"));
+    if !is_clangd || args.iter().any(|a| a.starts_with("--compile-commands-dir")) {
+        return args.to_vec();
+    }
+    if root.join("compile_commands.json").is_file() {
+        return args.to_vec();
+    }
+    for sub in ["build", "cmake-build-debug", "cmake-build-release", "cmake-build-relwithdebinfo", "out"] {
+        let dir = root.join(sub);
+        if dir.join("compile_commands.json").is_file() {
+            let mut out = args.to_vec();
+            out.push(format!("--compile-commands-dir={}", dir.display()));
+            return out;
+        }
+    }
+    args.to_vec()
+}
+
 /// Strip `$1`, `${1:default}` and `$0` snippet syntax down to plain text.
 pub(crate) fn strip_snippet(text: &str) -> String {
     let mut out = String::new();
@@ -960,4 +1003,26 @@ pub(crate) fn strip_snippet(text: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod project_tests {
+    use super::*;
+
+    #[test]
+    fn clangd_gets_build_compile_commands_automatically() {
+        let dir = std::env::temp_dir().join(format!("liditor-clangd-args-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("build")).unwrap();
+        std::fs::write(dir.join("build/compile_commands.json"), "[]").unwrap();
+        let args = clangd_args(&dir, "clangd", &[]);
+        assert_eq!(args, vec![format!("--compile-commands-dir={}", dir.join("build").display())]);
+        // Explicit user flags win, and non-clangd programs are untouched.
+        let custom = vec!["--compile-commands-dir=custom".to_string()];
+        assert_eq!(clangd_args(&dir, "clangd", &custom), custom);
+        assert!(clangd_args(&dir, "pyright-langserver", &[]).is_empty());
+        std::fs::write(dir.join("compile_commands.json"), "[]").unwrap();
+        assert!(clangd_args(&dir, "clangd", &[]).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
