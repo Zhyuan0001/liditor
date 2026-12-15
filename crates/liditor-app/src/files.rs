@@ -37,6 +37,111 @@ pub(crate) fn mono_family(i: usize) -> &'static str {
     MONO_FAMILIES[i % MONO_FAMILIES.len()].1
 }
 
+fn push_font_list(parts: &mut Vec<String>, raw: &str) {
+    for name in raw.split(',') {
+        let n = name.trim().trim_matches('"').trim_matches('\'');
+        if !n.is_empty() {
+            parts.push(format!("\"{}\"", n.replace('"', "")));
+        }
+    }
+}
+
+/// Compose the editor font stack: a custom primary list (Latin/monospace first), then a custom
+/// CJK/fallback list (or a sensible platform default), then generic `monospace`. With neither
+/// custom field set the preset stack is returned unchanged.
+pub(crate) fn mono_stack(preset: usize, primary: Option<&str>, fallback: Option<&str>) -> String {
+    let primary = primary.map(str::trim).filter(|s| !s.is_empty());
+    let fallback = fallback.map(str::trim).filter(|s| !s.is_empty());
+    if primary.is_none() && fallback.is_none() {
+        return mono_family(preset).to_string();
+    }
+    let mut parts: Vec<String> = Vec::new();
+    match primary {
+        Some(p) => push_font_list(&mut parts, p),
+        None => parts.push(mono_family(preset).trim_end_matches(", monospace").to_string()),
+    }
+    match fallback {
+        Some(f) => push_font_list(&mut parts, f),
+        None if cfg!(windows) => {
+            parts.push("\"Microsoft YaHei UI\", \"Microsoft YaHei\"".to_string());
+        }
+        None => {
+            parts.push("\"Noto Sans CJK SC\", \"Noto Sans CJK TC\"".to_string());
+        }
+    }
+    parts.push("monospace".to_string());
+    parts.join(", ")
+}
+
+/// Local font families offered in Settings: `fc-list` on Unix, the Registry on Windows, with a
+/// curated fallback list when neither is available.
+pub(crate) fn discover_local_fonts() -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    #[cfg(windows)]
+    {
+        if let Ok(out) = liditor_core::process::hidden_command("reg")
+            .args(["query", "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts"])
+            .output()
+        {
+            for line in String::from_utf8_lossy(&out.stdout).lines() {
+                if let Some((name, _)) = line.split_once("REG_SZ") {
+                    let mut n = name.trim().to_string();
+                    for suffix in [" (TrueType)", " (OpenType)", " (All res)", " (TrueType Collection)"] {
+                        if let Some(stripped) = n.strip_suffix(suffix) {
+                            n = stripped.trim().to_string();
+                        }
+                    }
+                    if !n.is_empty() && n.len() < 80 {
+                        names.push(n);
+                    }
+                }
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        if let Ok(out) = liditor_core::process::hidden_command("fc-list").args([":", "family"]).output() {
+            if out.status.success() {
+                for line in String::from_utf8_lossy(&out.stdout).lines() {
+                    if let Some(first) = line.split(',').next() {
+                        let n = first.trim();
+                        if !n.is_empty() && n.len() < 80 {
+                            names.push(n.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    names.sort_by(|a, b| a.to_ascii_lowercase().cmp(&b.to_ascii_lowercase()));
+    names.dedup();
+    if names.is_empty() {
+        names = ["Cascadia Code", "Consolas", "JetBrains Mono", "Fira Code", "DejaVu Sans Mono", "Liberation Mono",
+            "Noto Sans Mono", "Noto Sans CJK SC", "Microsoft YaHei UI", "SF Mono", "Menlo", "Source Code Pro"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+    }
+    names.truncate(160);
+    names
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mono_stack_composes_primary_fallback_and_preset() {
+        assert_eq!(mono_stack(0, None, None), mono_family(0));
+        let s = mono_stack(0, Some("JetBrains Mono, Fira Code"), Some("Microsoft YaHei UI"));
+        assert!(s.starts_with("\"JetBrains Mono\", \"Fira Code\", \"Microsoft YaHei UI\""));
+        assert!(s.ends_with(", monospace"));
+        let only_primary = mono_stack(1, Some("Fira Code"), None);
+        assert!(only_primary.starts_with("\"Fira Code\""));
+        assert!(only_primary.contains("Noto Sans CJK") || only_primary.contains("Microsoft YaHei"));
+    }
+}
+
 /// Which files the explorer lists: every language the highlighter knows, plus common plain-text
 /// extensions. `.m` is read to tell MATLAB from Objective-C; `.mat` is binary data.
 pub(crate) fn is_text_file(p: &Path) -> bool {

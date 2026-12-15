@@ -201,6 +201,9 @@ pub(crate) struct App {
     pub settings_open: bool,
     pub settings_cat: SettingsCat,
     pub settings_search: TextEdit,
+    pub font_primary_input: TextEdit,
+    pub font_fallback_input: TextEdit,
+    pub local_fonts: Vec<String>,
     pub help_open: bool,
     pub key_map_open: bool,
     pub key_record: Option<usize>,
@@ -488,6 +491,48 @@ impl App {
         theme::palette_with_accent(self.theme, self.config.accent.as_deref())
     }
 
+    /// Apply the editor font stack (custom primary/fallback lists over the preset) to Rune.
+    pub(crate) fn apply_editor_fonts(&self, tx: &mut rune::Tx) {
+        let stack = crate::files::mono_stack(self.mono, self.config.font_primary.as_deref(), self.config.font_fallback.as_deref());
+        tx.set_font_families(crate::files::SANS_FONTS, &stack);
+    }
+
+    fn set_input_text(input: &mut rune::TextEdit, text: &str) {
+        input.set_selection(0, input.text.len());
+        input.insert(text);
+    }
+
+    /// Choose a primary (Latin/mono) editor font family; empty clears the custom list.
+    pub(crate) fn set_font_primary(&mut self, name: &str, tx: &mut rune::Tx) {
+        let name = name.trim();
+        self.config.font_primary = (!name.is_empty()).then(|| name.to_string());
+        Self::set_input_text(&mut self.font_primary_input, name);
+        self.persist("font_primary", name);
+        self.apply_editor_fonts(tx);
+    }
+
+    /// Choose the CJK/fallback editor font family; empty clears it.
+    pub(crate) fn set_font_fallback(&mut self, name: &str, tx: &mut rune::Tx) {
+        let name = name.trim();
+        self.config.font_fallback = (!name.is_empty()).then(|| name.to_string());
+        Self::set_input_text(&mut self.font_fallback_input, name);
+        self.persist("font_fallback", name);
+        self.apply_editor_fonts(tx);
+    }
+
+    /// Choose a preset stack and drop custom font lists.
+    pub(crate) fn set_font_preset(&mut self, i: usize, tx: &mut rune::Tx) {
+        self.mono = i.min(liditor_core::config::MONO_NAMES.len() - 1);
+        self.config.font = self.mono;
+        self.config.font_primary = None;
+        self.config.font_fallback = None;
+        Self::set_input_text(&mut self.font_primary_input, "");
+        Self::set_input_text(&mut self.font_fallback_input, "");
+        self.persist("font_primary", "");
+        self.persist("font_fallback", "");
+        self.apply_editor_fonts(tx);
+    }
+
     /// Switch the overall interface density and persist it.
     pub(crate) fn set_ui_density(&mut self, density: liditor_core::config::UiDensity) {
         self.config.ui_density = density;
@@ -606,6 +651,17 @@ pub(crate) fn init() -> App {
             e.set_single_line(true);
             e
         },
+        font_primary_input: {
+            let mut e = TextEdit::new(config.font_primary.clone().unwrap_or_default());
+            e.set_single_line(true);
+            e
+        },
+        font_fallback_input: {
+            let mut e = TextEdit::new(config.font_fallback.clone().unwrap_or_default());
+            e.set_single_line(true);
+            e
+        },
+        local_fonts: crate::files::discover_local_fonts(),
         help_open: false,
         key_map_open: false,
         key_record: None,
@@ -676,7 +732,7 @@ pub(crate) fn init() -> App {
         pending_completion_item: None,
         pending_format_save: false,
         pending_focus: None,
-        pending_font: None,
+        pending_font: Some(config.font),
         pending_peek: false,
         pending_rename_pos: None,
         recent_workspaces: Vec::new(),
@@ -1097,6 +1153,8 @@ impl App {
             self.pending_font = Some(cfg.font);
         }
         let md = cfg.markdown_mode;
+        Self::set_input_text(&mut self.font_primary_input, cfg.font_primary.as_deref().unwrap_or(""));
+        Self::set_input_text(&mut self.font_fallback_input, cfg.font_fallback.as_deref().unwrap_or(""));
         let aa = cfg.font_smoothing.as_deref().map(aa_from_name).unwrap_or(0);
         if aa != self.aa {
             self.aa = aa;
@@ -1281,7 +1339,7 @@ pub(crate) fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     }
     if let Some(i) = s.pending_font.take() {
         s.mono = i.min(liditor_core::config::MONO_NAMES.len() - 1);
-        tx.set_font_families(crate::files::SANS_FONTS, crate::files::mono_family(s.mono));
+        s.apply_editor_fonts(tx);
         changed = true;
     }
     if s.edit_stamp_pending {

@@ -182,6 +182,13 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
   - 真实窗口 + computer-use：`--diag` 显示 `glass_on=true forced=true`；点击“预览”切换分栏、点击“设置”打开抽屉。17s 后截屏确认预览排版正确、设置抽屉（分类胶囊/主题色卡/风格卡/磨砂开关/强调色/图标开关/字体 3×3/缩放/界面尺寸）完整清晰；早先 4s 截图看到的文字重叠是 Rune Markdown 入场动画在 1.7s/帧下仅过了 2–3 帧，属于虚拟机软件渲染慢导致的中间态，非渲染缺陷（真 GPU 60fps 下 <0.5s 收敛）。
 - **说明**：玻璃/现代风格的所有交互需 `LIDITOR_GLASS=on` 固定开启并等待数帧后截图，避免自动降级或动画中间态误判。
 
+### 第十七批：自定义字体列表（主字体 + 中文回退 + 本机字体列表）
+
+- 配置：`font_primary` / `font_fallback`（逗号分隔字符串；空或 `default` 视为未设置）。`files::mono_stack(preset, primary, fallback)`：无自定义返回预设栈；有自定义时主字体（或预设去掉 `monospace`）+ 回退（缺省追加平台 CJK：Windows `Microsoft YaHei UI/YaHei`，其他 `Noto Sans CJK SC/TC`）+ `monospace`。`files::discover_local_fonts()`：Unix 用 `fc-list : family`、Windows 用 `reg query ...Fonts` 解析字体名，去重排序截断 160，空时回退常用字体清单。
+- 界面：设置外观“等宽字体预设”下新增两个输入框 `font-primary-input`（主字体）/`font-fallback-input`（中文/回退字体）和一个可滚动“本机字体 (N)”列表（每行“主/回退”按钮 `font-local-primary-{i}` / `font-local-fallback-{i}`），以及“使用预设字体（清除自定义）”按钮；输入变化即持久化并 `tx.set_font_families` 即时应用；预设芯片/循环字体会清除自定义；搜索“字体列表/本机字体/font_primary”可定位。
+- 启动/重载：`pending_font` 初始为 `Some(config.font)`，首次 poll 应用自定义字体栈；`reload_config_from_disk` 同步更新两个输入框。修复了此前启动时仅设置 `mono` 预设但未应用字体族的问题。
+- 测试：单测 **96 条**（app 9 含 `mono_stack_composes_primary_fallback_and_preset`、core 48、lsp 15、editor 14、ui 10）；冒烟 **94 条**（新增 `font settings show custom primary fallback and local fonts` 通过）。
+
 ### 下一步
 
 1. 批次 C：拆分 overlays.rs、补 ARCHITECTURE.md 复盘、Windows 真机 `--diag` 30 秒验证（等 CI windows job 与便携包实跑）。

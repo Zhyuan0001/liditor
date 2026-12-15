@@ -1616,7 +1616,7 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme) -> El {
     let show_accent = hit(SettingsCat::Appearance, &["settings.accent", "accent", "强调色", "配色", "颜色", "color"]);
     let show_file_icons = hit(SettingsCat::Appearance, &["settings.file_icons", "图标", "icon", "icons", "文件图标"]);
     let show_lang = hit(SettingsCat::Appearance, &["settings.language", "language", "语言", "中文", "english"]);
-    let show_font = hit(SettingsCat::Appearance, &["settings.font", "font", "字体", "system", "dejavu", "liberation", "noto", "lmmono"]);
+    let show_font = hit(SettingsCat::Appearance, &["settings.font", "font", "字体", "system", "dejavu", "liberation", "noto", "lmmono", "font_primary", "font_fallback", "本机字体", "字体列表", "mono"]);
     let show_zoom = hit(SettingsCat::Appearance, &["settings.zoom", "zoom", "缩放", "settings.ui_density", "density", "密度", "尺寸", "大小", "scale"]);
     let show_aa = hit(SettingsCat::Appearance, &["settings.font_smoothing", "smoothing", "平滑", "抗锯齿", "antialias", "aa"]);
     if show_theme || show_style || show_glass || show_accent || show_file_icons || show_lang || show_font || show_zoom || show_aa {
@@ -1781,13 +1781,104 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme) -> El {
                         .border(1.0, if active { p.accent } else { p.accent.alpha(0.0) })
                         .child(text(label).font(type_::SECTION).color(if active { p.bg } else { t.text_secondary }))
                         .on_press_tx(move |s: &mut App, tx: &mut Tx| {
-                            s.mono = i;
-                            tx.set_font_families(crate::files::SANS_FONTS, crate::files::mono_family(i));
+                            s.set_font_preset(i, tx);
                             s.persist("font", label);
                         }),
                 );
             }
             parts.push(row_fonts);
+        }
+        // Custom font list: primary (Latin/monospace first) + CJK fallback, VS Code style.
+        parts.push(text(s.t("settings.font_primary")).font(type_::SECTION).color(t.text).padding(2.0));
+        parts.push(
+            text_input(&s.font_primary_input, type_::MONO_CAPTION)
+                .key("font-primary-input")
+                .single_line()
+                .w_full()
+                .h(26.0)
+                .color(t.text)
+                .placeholder(s.t("settings.font_primary_ph"), t.text_secondary)
+                .on_edit(|s: &mut App| &mut s.font_primary_input)
+                .on_input_change(|s: &mut App, tx: &mut Tx| {
+                    let v = s.font_primary_input.text.trim().to_string();
+                    s.config.font_primary = (!v.is_empty()).then(|| v.clone());
+                    s.persist("font_primary", &v);
+                    s.apply_editor_fonts(tx);
+                }),
+        );
+        parts.push(text(s.t("settings.font_fallback")).font(type_::SECTION).color(t.text).padding(2.0));
+        parts.push(
+            text_input(&s.font_fallback_input, type_::MONO_CAPTION)
+                .key("font-fallback-input")
+                .single_line()
+                .w_full()
+                .h(26.0)
+                .color(t.text)
+                .placeholder(s.t("settings.font_fallback_ph"), t.text_secondary)
+                .on_edit(|s: &mut App| &mut s.font_fallback_input)
+                .on_input_change(|s: &mut App, tx: &mut Tx| {
+                    let v = s.font_fallback_input.text.trim().to_string();
+                    s.config.font_fallback = (!v.is_empty()).then(|| v.clone());
+                    s.persist("font_fallback", &v);
+                    s.apply_editor_fonts(tx);
+                }),
+        );
+        if !s.local_fonts.is_empty() {
+            parts.push(text(format!("{} ({})", s.t("settings.local_fonts"), s.local_fonts.len())).font(type_::SECTION).color(t.text).padding(2.0));
+            let mut fonts_list = col().w_full().gap(2.0);
+            for (fi, font) in s.local_fonts.iter().take(120).enumerate() {
+                let name = font.clone();
+                let name_b = font.clone();
+                fonts_list = fonts_list.child(
+                    row()
+                        .key(format!("font-local-{fi}"))
+                        .w_full()
+                        .h(22.0)
+                        .items_center()
+                        .gap(4.0)
+                        .child(text(font).font(type_::SECTION).color(t.text).grow(1.0))
+                        .child(
+                            el()
+                                .key(format!("font-local-primary-{fi}"))
+                                .role("button")
+                                .label(s.t("settings.font_use_primary"))
+                                .h(18.0)
+                                .padding(5.0)
+                                .radius(3.0)
+                                .center()
+                                .fill(t.control_off)
+                                .child(text(s.t("settings.font_use_primary")).font(type_::SECTION).color(t.text_secondary))
+                                .on_press_tx(move |s: &mut App, tx: &mut Tx| s.set_font_primary(&name, tx)),
+                        )
+                        .child(
+                            el()
+                                .key(format!("font-local-fallback-{fi}"))
+                                .role("button")
+                                .label(s.t("settings.font_use_fallback"))
+                                .h(18.0)
+                                .padding(5.0)
+                                .radius(3.0)
+                                .center()
+                                .fill(t.control_off)
+                                .child(text(s.t("settings.font_use_fallback")).font(type_::SECTION).color(t.text_secondary))
+                                .on_press_tx(move |s: &mut App, tx: &mut Tx| s.set_font_fallback(&name_b, tx)),
+                        ),
+                );
+            }
+            parts.push(col().w_full().h(112.0).scroll(ScrollSpec { stick_bottom: false }).child(fonts_list));
+            parts.push(
+                el()
+                    .key("font-clear-custom")
+                    .role("button")
+                    .label(s.t("settings.font_clear"))
+                    .w_full()
+                    .h(24.0)
+                    .radius(if sf.modern { sf.radius_xs } else { 4.0 })
+                    .center()
+                    .fill(if sf.modern { p.text.alpha(0.07) } else { t.control_off })
+                    .child(text(s.t("settings.font_clear")).font(type_::SECTION).color(t.text_secondary))
+                    .on_press_tx(|s: &mut App, tx: &mut Tx| s.set_font_preset(s.mono, tx)),
+            );
         }
 
         }

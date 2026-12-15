@@ -1060,6 +1060,17 @@ CASES = [
         "has": ["字体抗锯齿与平滑"],
     },
     {
+        "name": "font settings show custom primary fallback and local fonts",
+        "events": [
+            key("p", 0.2, cmd=True, shift=True),
+            typed("搜索设置", 0.45),
+            key("Enter", 0.85),
+            typed("字体列表", 1.1),
+        ],
+        "at": 1.8,
+        "has": ['"key": "font-primary-input"', '"key": "font-fallback-input"', "本机字体", "中文/回退字体"],
+    },
+    {
         "name": "ui density chips apply and persist",
         "events": [
             key("p", 0.2, cmd=True, shift=True),
