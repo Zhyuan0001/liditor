@@ -300,9 +300,15 @@ pub(crate) fn preview_pane(s: &App, k: &Kit, t: &tok::Theme, height: f32, frac: 
         );
     }
     let mut pane = col().grow(frac).shrink().h_full();
-    pane = if sf.modern {
+    pane = if sf.modern && s.glass_on() {
         pane.fill(p.surface.alpha(0.62))
             .backdrop_blur(sf.blur)
+            .radius(sf.radius)
+            .border(1.0, p.text.alpha(0.08))
+            .continuous_corners()
+            .padding(6.0)
+    } else if sf.modern {
+        pane.fill(p.surface)
             .radius(sf.radius)
             .border(1.0, p.text.alpha(0.08))
             .continuous_corners()

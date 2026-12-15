@@ -98,9 +98,12 @@ pub(crate) fn top_bar(s: &App, t: &tok::Theme) -> El {
     };
     let chip_radius = if sf.modern { sf.radius_sm } else { 6.0 };
 
+    let glass = s.glass_on();
     let mut bar = row().w_full().h(TOP_H).items_center().justify_between().padding(12.0);
-    bar = if sf.modern {
+    bar = if sf.modern && glass {
         bar.fill(p.bg.alpha(0.60)).backdrop_blur(sf.blur).border_sides([0.0, 0.0, 1.0, 0.0], p.text.alpha(0.07))
+    } else if sf.modern {
+        bar.fill(p.surface).border_sides([0.0, 0.0, 1.0, 0.0], p.text.alpha(0.08))
     } else {
         bar.fill(t.card)
     };
@@ -173,8 +176,13 @@ fn tab(s: &App, i: usize, t: &tok::Theme) -> El {
     if !sf.modern {
         tab_col = tab_col.child(el().w_full().h(if on { 2.0 } else { 0.0 }).fill(p.accent));
     }
+    let glass = s.glass_on();
     let tab_fill = if sf.modern {
-        if on { p.surface.alpha(0.88) } else { p.text.alpha(0.0) }
+        if on {
+            if glass { p.surface.alpha(0.88) } else { p.surface }
+        } else {
+            p.text.alpha(0.0)
+        }
     } else if on {
         t.bg
     } else {
@@ -247,8 +255,10 @@ pub(crate) fn tab_bar(s: &App, t: &tok::Theme) -> El {
     let p = s.palette_colors();
     let sf = s.surface_style();
     let mut bar = row().w_full().h(TAB_H).items_center().gap(2.0).padding(6.0);
-    bar = if sf.modern {
+    bar = if sf.modern && s.glass_on() {
         bar.fill(p.bg.alpha(0.35)).backdrop_blur(sf.blur * 0.7).border_sides([0.0, 0.0, 1.0, 0.0], p.text.alpha(0.05))
+    } else if sf.modern {
+        bar.fill(p.surface).border_sides([0.0, 0.0, 1.0, 0.0], p.text.alpha(0.06))
     } else {
         bar.fill(p.tab_bar)
     };
@@ -383,8 +393,10 @@ pub(crate) fn status_bar(s: &App, t: &tok::Theme, line: usize, column: usize, se
 
     let _ = oklcha(0.0, 0.0, 0.0, 0.0);
     let mut bar = row().w_full().h(STATUS_H).items_center().justify_between().padding(8.0);
-    bar = if sf.modern {
+    bar = if sf.modern && s.glass_on() {
         bar.fill(p.bg.alpha(0.60)).backdrop_blur(sf.blur).border_sides([1.0, 0.0, 0.0, 0.0], p.text.alpha(0.06))
+    } else if sf.modern {
+        bar.fill(p.surface).border_sides([1.0, 0.0, 0.0, 0.0], p.text.alpha(0.06))
     } else {
         bar.fill(t.card)
     };
@@ -425,11 +437,14 @@ fn menu_panel(s: &App, t: &tok::Theme) -> El {
         .w(252.0)
         .padding(if sf.modern { 7.0 } else { 5.0 })
         .radius(if sf.modern { sf.radius } else { 8.0 })
-        .fill(if sf.modern { p.surface.alpha(0.86) } else { t.card })
+        .fill(if sf.modern && s.glass_on() { p.surface.alpha(0.86) } else if sf.modern { p.surface } else { t.card })
         .border(1.0, if sf.modern { p.text.alpha(0.10) } else { t.card_border })
         .shadow(12.0, 28.0, oklcha(0.0, 0.0, 0.0, 0.45));
     if sf.modern {
-        panel = panel.backdrop_blur(sf.blur).continuous_corners();
+        panel = panel.continuous_corners();
+        if s.glass_on() {
+            panel = panel.backdrop_blur(sf.blur);
+        }
     }
     for row_item in menu::rows(menu) {
         match row_item {

@@ -190,6 +190,8 @@ pub struct Config {
     pub git_blame: bool,
     pub git_gutter_marks: bool,
     pub lsp_enabled: bool,
+    /// Frosted-glass panels, ambient gradients and other modern surface effects.
+    pub glass_effects: bool,
     pub font: usize,
     pub zoom: f32,
     pub wrap: bool,
@@ -217,6 +219,7 @@ impl Default for Config {
             git_blame: true,
             git_gutter_marks: true,
             lsp_enabled: true,
+            glass_effects: true,
             font: 0,
             zoom: 1.0,
             wrap: false,
@@ -302,6 +305,7 @@ impl Config {
                 ("", "git_blame") => c.git_blame = parse_bool(val, true),
                 ("", "git_gutter_marks") => c.git_gutter_marks = parse_bool(val, true),
                 ("", "lsp_enabled") => c.lsp_enabled = parse_bool(val, true),
+                ("", "glass_effects") => c.glass_effects = parse_bool(val, true),
                 ("", "font") => {
                     c.font = MONO_NAMES.iter().position(|n| n.eq_ignore_ascii_case(val)).unwrap_or_else(|| val.parse().unwrap_or(0)).min(MONO_NAMES.len() - 1);
                 }
@@ -683,6 +687,9 @@ lua = "off"
         assert!(!cfg.git_blame);
         assert!(cfg.git_gutter_marks);
         assert!(!cfg.lsp_enabled);
+        assert!(cfg.glass_effects);
+        let cfg2 = Config::parse("glass_effects = false\n");
+        assert!(!cfg2.glass_effects);
         assert_eq!(StyleChoice::parse("square"), StyleChoice::Classic);
         assert_eq!(StyleChoice::parse("whatever"), StyleChoice::Modern);
         assert_eq!(MarkdownMode::parse("preview"), MarkdownMode::Preview);

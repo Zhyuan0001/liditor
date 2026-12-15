@@ -99,11 +99,13 @@ pub(crate) fn sidebar(s: &App, t: &tok::Theme) -> El {
     let sf = s.surface_style();
     let p = s.palette_colors();
     let mut panel = col().key("sidebar").w(crate::views::SIDEBAR_W).h_full();
-    panel = if sf.modern {
+    panel = if sf.modern && s.glass_on() {
         panel
             .fill(p.surface.alpha(0.62))
             .backdrop_blur(sf.blur)
             .border_sides([0.0, 0.0, 0.0, 1.0], p.text.alpha(0.07))
+    } else if sf.modern {
+        panel.fill(p.surface).border_sides([0.0, 0.0, 0.0, 1.0], p.text.alpha(0.07))
     } else {
         panel.fill(t.card)
     };
