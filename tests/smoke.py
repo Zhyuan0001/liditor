@@ -933,6 +933,10 @@ def main():
     started = time.time()
     try:
         for case in cases:
+            # Every case starts from an empty workspace: a leftover .git from a git case would
+            # otherwise track files (like new.txt or extras) that the next case expects untracked.
+            shutil.rmtree(root, ignore_errors=True)
+            os.makedirs(root, exist_ok=True)
             fixture(root)
             for name, body in case.get("extra", {}).items():
                 with open(os.path.join(root, name), "w", encoding="utf-8") as f:
