@@ -610,6 +610,34 @@ impl App {
         self.git_marks != before
     }
 
+    /// Open every uncommitted change (untracked, worktree and staged-only entries) as one
+    /// multi-file diff view, like the combined changes tab in mature editors.
+    pub(crate) fn open_all_git_diffs(&mut self) {
+        if !self.git.is_repo {
+            return;
+        }
+        let mut files = Vec::new();
+        for f in self.git.files.clone() {
+            let (old, new) = if f.untracked {
+                (String::new(), worktree_text(&self.root, &f.path))
+            } else if f.unstaged() {
+                diff_versions(&self.root, &f.path, false)
+            } else {
+                diff_versions(&self.root, &f.path, true)
+            };
+            if old != new {
+                files.push(rune_kit::diff::FileDiff::from_texts(f.path.to_string_lossy().to_string(), &old, &new));
+            }
+        }
+        if files.is_empty() {
+            self.note = self.t("diff.no_change").to_string();
+            return;
+        }
+        self.diff_title = format!("{} ({})", self.t("git.diff_all_title"), files.len());
+        self.diff.set_files(files);
+        self.diff_open = true;
+    }
+
     /// Open a commit's header/stat/patch in a read-only scratch tab (reused for the same hash).
     pub(crate) fn open_commit_patch(&mut self, hash: &str, subject: &str) {
         let patch = commit_patch(&self.root, hash);

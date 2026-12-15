@@ -143,6 +143,13 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 - **接线**：`request_definition`/`request_references` 在无 LSP 时调用回退；`format_document` 在无服务器或不支持 `documentFormatting` 时调用外部格式化器；CI 构建工作流为工具链添加 `components: rustfmt` 以保证外部格式化冒烟用例可用。
 - **测试**：单测 92 条（core 48、lsp 14、editor 14、ui 9、app 7）；冒烟 90 条（82 fast + 8 pyright）。新增 3 条冒烟（均通过）：`lightweight definition jumps across files without LSP`、`lightweight references lists usages without LSP`、`external rustfmt formats when no language server is running`。
 
+### 第十三批：全部未提交差异单标签 + 大文档装饰降载
+
+- **Git 全部更改**：`git.rs` 新增 `open_all_git_diffs()`：遍历状态（未跟踪 → 空到工作区；未暂存 → 索引到工作区；仅暂存 → HEAD 到索引），为有差异的文件构建 `FileDiff` 一次 `set_files`，标题“全部更改 (N)”；SCM 提交行新增 `git-diff-all`“全部差异”按钮；冒烟 `source control opens all uncommitted changes in one diff view` 通过（diff 视图同时含 alpha.md 与 new.txt）。
+- **大文档保护**：`views/editor.rs` 对 >300KB 缓冲跳过每帧的括号彩虹着色、缩进参考线与同词高亮全量扫描（查找/诊断/语法高亮/折叠保留），减少大文件每帧 CPU 装饰成本。
+- **文档**：README 说明软件 Vulkan 可运行但慢、自动降级磨砂、Windows WARP 回退与 Winc 不同路线；补充 >300KB 装饰降载说明。
+- **测试**：单测 92 条；冒烟 91 条（83 fast + 8 pyright 标记）。后续：v0.4.0 发布收口、更多主题/自定义主题、性能基准与 Windows 真机验证。
+
 ### 下一步
 
 1. 个性化第二批：更多内置主题（Nord/Tokyo Night/Catppuccin 等）与自定义主题 TOML、字号/自定义字体族、图标风格选项。

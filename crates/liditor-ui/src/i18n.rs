@@ -471,6 +471,8 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
     ("git.discard_confirm", "放弃更改", "Discard Changes"),
     ("msg.discarded", "已放弃更改", "Changes discarded"),
     ("sidebar.scm_history", "提交历史", "Commits"),
+    ("sidebar.scm_diff_all", "全部差异", "Diff All"),
+    ("git.diff_all_title", "全部更改", "All Changes"),
     ("msg.commit_opened", "已打开提交", "Opened commit"),
     ("msg.commit_read_failed", "无法读取提交内容", "Could not read that commit"),
     ("msg.config_opened", "已打开配置文件（保存后即时重新加载）", "Opened config file (saving reloads settings)"),

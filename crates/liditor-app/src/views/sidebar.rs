@@ -493,6 +493,19 @@ fn source_control(s: &App, t: &tok::Theme) -> El {
                         .fill(if s.git_amend { p.accent } else { t.control_off })
                         .child(text(s.t("git.amend")).font(type_::SECTION).color(if s.git_amend { p.bg } else { t.text_secondary }))
                         .on_press(|s: &mut App| s.git_amend = !s.git_amend),
+                )
+                .child(
+                    el()
+                        .key("git-diff-all")
+                        .role("button")
+                        .label(s.t("sidebar.scm_diff_all"))
+                        .h(22.0)
+                        .padding(8.0)
+                        .radius(4.0)
+                        .center()
+                        .fill(t.control_off)
+                        .child(text(s.t("sidebar.scm_diff_all")).font(type_::SECTION).color(t.text_secondary))
+                        .on_press(|s: &mut App| s.open_all_git_diffs()),
                 ),
         );
 

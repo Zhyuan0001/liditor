@@ -19,13 +19,16 @@ pub(crate) fn editor_doc(s: &App, idx: usize, k: &Kit, t: &tok::Theme, height: f
     let p = s.palette_colors();
     let marks = d.path.as_deref().map(|path| s.diag_marks(path)).unwrap_or_default();
     let mut spans = decorations::diagnostic_spans(&d.edit.text, &marks, p.error, p.warning, p.info);
+    // Large documents skip the whole-text decoration passes each frame (bracket rainbow, word
+    // highlight, indent guides): finding, diagnostics and syntax still work.
+    let heavy_ok = d.edit.text.len() <= 300 * 1024;
     if idx == s.active {
         if let Some(f) = &s.find {
             for (k, (a, b)) in f.matches.iter().take(2000).enumerate() {
                 let alpha = if k == f.index { 0.42 } else { 0.20 };
                 spans.push(rune::Span::new(*a, *b).bg(p.accent.alpha(alpha), 0.0));
             }
-        } else if !(s.vim && s.vim_mode == VimMode::Normal) {
+        } else if heavy_ok && !(s.vim && s.vim_mode == VimMode::Normal) {
             // Subtle same-word highlights (Word occurrence highlight, like Zed / Notepad4).
             let (a, b) = d.edit.range();
             if a == b {
@@ -41,12 +44,14 @@ pub(crate) fn editor_doc(s: &App, idx: usize, k: &Kit, t: &tok::Theme, height: f
         }
     }
     // Low-opacity background spans for bracket pairs by nesting depth and for indentation guides.
-    for span in decorations::bracket_color_spans(&d.edit.text, [p.accent, p.control, p.type_], 4000) {
-        spans.push(span);
-    }
-    if s.config.indent_guides {
-        for span in decorations::indent_guide_spans(&d.edit.text, s.config.tab_width.max(1), p.text.alpha(0.09), 8000) {
+    if heavy_ok {
+        for span in decorations::bracket_color_spans(&d.edit.text, [p.accent, p.control, p.type_], 4000) {
             spans.push(span);
+        }
+        if s.config.indent_guides {
+            for span in decorations::indent_guide_spans(&d.edit.text, s.config.tab_width.max(1), p.text.alpha(0.09), 8000) {
+                spans.push(span);
+            }
         }
     }
     let folds: Vec<rune_kit::code_editor::FoldMarker> = d
