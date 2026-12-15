@@ -9,11 +9,20 @@ use rune::{FileDialogOptions, TextEdit, Tx};
 use crate::app::App;
 
 /// UI sans font stack handed back whenever a monospace pick is applied.
+#[cfg(windows)]
+pub(crate) const SANS_FONTS: &str = "\"Segoe UI\", \"Microsoft YaHei UI\", \"Microsoft YaHei\", sans-serif";
+#[cfg(not(windows))]
 pub(crate) const SANS_FONTS: &str = "Ubuntu, \"Noto Sans CJK SC\", \"Noto Sans\", \"DejaVu Sans\", \"Liberation Sans\", sans-serif";
+
+const SYSTEM_MONO: &str = if cfg!(windows) {
+    "\"Cascadia Mono\", \"Consolas\", \"Microsoft YaHei UI\", monospace"
+} else {
+    "ui-monospace, \"DejaVu Sans Mono\", monospace"
+};
 
 /// Monospace picks in the same order as `liditor_core::config::MONO_NAMES`.
 pub(crate) const MONO_FAMILIES: [(&str, &str); 9] = [
-    ("system", "ui-monospace, \"DejaVu Sans Mono\", monospace"),
+    ("system", SYSTEM_MONO),
     ("dejavu", "\"DejaVu Sans Mono\", monospace"),
     ("liberation", "\"Liberation Mono\", monospace"),
     ("noto", "\"Noto Sans Mono\", monospace"),

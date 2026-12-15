@@ -102,6 +102,27 @@ pub fn resolve(prog: &str) -> Option<PathBuf> {
     if !home.is_empty() {
         dirs.push(Path::new(&home).join("lsp/node_modules/.bin"));
         dirs.push(Path::new(&home).join(".local/bin"));
+        dirs.push(Path::new(&home).join(".cargo/bin"));
+        dirs.push(Path::new(&home).join("AppData/Roaming/npm"));
+        dirs.push(Path::new(&home).join("AppData/Local/Programs"));
+    }
+    #[cfg(windows)]
+    {
+        if let Ok(appdata) = std::env::var("APPDATA") {
+            dirs.push(PathBuf::from(appdata).join("npm"));
+        }
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            dirs.push(PathBuf::from(&local).join("Programs"));
+        }
+        // Python Scripts dirs under LocalAppData/Programs/Python/Python3xx/Scripts
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            let base = PathBuf::from(local).join("Programs").join("Python");
+            if let Ok(rd) = std::fs::read_dir(base) {
+                for entry in rd.flatten() {
+                    dirs.push(entry.path().join("Scripts"));
+                }
+            }
+        }
     }
     for dir in dirs {
         for name in [prog.to_string(), format!("{prog}.exe"), format!("{prog}.cmd"), format!("{prog}.bat")] {

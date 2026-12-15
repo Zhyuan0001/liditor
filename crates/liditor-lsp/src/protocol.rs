@@ -707,21 +707,81 @@ pub fn uri_to_path(uri: &str) -> PathBuf {
     PathBuf::from(percent_decode(raw))
 }
 
-/// Convert a path to a `file://` URI.
-pub fn path_to_uri(path: &Path) -> String {
-    let abs = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    if let Ok(u) = Url::from_file_path(&abs) {
-        return u.to_string();
-    }
-    let mut out = String::from("file://");
-    for ch in abs.to_string_lossy().chars() {
-        match ch {
-            ' ' => out.push_str("%20"),
-            '%' => out.push_str("%25"),
-            other => out.push(other),
+#[cfg(windows)]
+fn strip_verbatim(path: &Path) -> &Path {
+    if let Some(s) = path.to_str() {
+        if let Some(rest) = s.strip_prefix(r"\\?\") {
+            return Path::new(rest);
         }
     }
-    out
+    path
+}
+
+#[cfg(not(windows))]
+fn strip_verbatim(path: &Path) -> &Path {
+    path
+}
+
+/// Canonical key for a file URI so diagnostics/symbol maps match regardless of encoding or
+/// Windows drive-letter case: decodes `%XX`, unifies slashes, drops a `\\?\` verbatim prefix
+/// and leading `/` before a drive, lowercases the drive letter, trims trailing slashes and
+/// re-encodes spaces/percent/hash/query characters.
+pub fn normalize_uri_key(uri: &str) -> String {
+    let s = uri.trim();
+    let raw = if let Some(rest) = s.strip_prefix("file://") {
+        percent_decode(rest)
+    } else if s.starts_with("file:") {
+        percent_decode(s.trim_start_matches("file:"))
+    } else {
+        percent_decode(s)
+    };
+    let mut p = raw.replace('\\', "/");
+    {
+        let trimmed = p.trim_start_matches('/');
+        if let Some(rest) = trimmed.strip_prefix("?/") {
+            p = rest.to_string();
+        }
+    }
+    if p.starts_with('/')
+        && p.len() >= 3
+        && p.as_bytes()[1].is_ascii_alphabetic()
+        && p.as_bytes()[2] == b':'
+    {
+        p.remove(0);
+    }
+    if p.len() >= 2 && p.as_bytes()[0].is_ascii_alphabetic() && p.as_bytes()[1] == b':' {
+        let d = (p.as_bytes()[0] as char).to_ascii_lowercase();
+        p.replace_range(0..1, &d.to_string());
+    }
+    while p.len() > 3 && p.ends_with('/') {
+        p.pop();
+    }
+    let mut enc = String::with_capacity(p.len() + 8);
+    for ch in p.chars() {
+        match ch {
+            '%' => enc.push_str("%25"),
+            ' ' => enc.push_str("%20"),
+            '#' => enc.push_str("%23"),
+            '?' => enc.push_str("%3F"),
+            other => enc.push(other),
+        }
+    }
+    if enc.starts_with('/') {
+        format!("file://{enc}")
+    } else {
+        format!("file:///{enc}")
+    }
+}
+
+/// Convert a path to a `file://` URI (normalized key form, without Windows `\\?\` prefixes).
+pub fn path_to_uri(path: &Path) -> String {
+    let abs = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let abs = strip_verbatim(&abs);
+    if let Ok(u) = Url::from_file_path(abs) {
+        return normalize_uri_key(&u.to_string());
+    }
+    let slashed = abs.to_string_lossy().replace('\\', "/");
+    normalize_uri_key(&format!("file:///{}", slashed.trim_start_matches('/')))
 }
 
 fn percent_decode(s: &str) -> String {
@@ -967,5 +1027,18 @@ mod tests {
         let back = diags[0].to_lsp();
         assert_eq!(back["range"]["start"]["character"], 2);
         assert_eq!(back["message"], "careful");
+    }
+
+    #[test]
+    fn normalizes_windows_and_encoded_uris() {
+        let a = normalize_uri_key("file:///C:/Users/Dev/a%20b.rs");
+        let b = normalize_uri_key("file:///c%3A/Users/Dev/a%20b.rs");
+        let c = normalize_uri_key("file:///c:/Users/Dev/a b.rs");
+        assert_eq!(a, "file:///c:/Users/Dev/a%20b.rs");
+        assert_eq!(a, b);
+        assert_eq!(a, c);
+        assert_eq!(normalize_uri_key("file:///c:/x/../y"), "file:///c:/x/../y");
+        assert_eq!(normalize_uri_key("file:///home/u/f.rs"), "file:///home/u/f.rs");
+        assert_eq!(normalize_uri_key("file:///%5C%5C%3F%5CC%3A/tmp/x"), "file:///c:/tmp/x");
     }
 }

@@ -48,6 +48,11 @@ docs/               公开文档（Windows 手工验证清单等）
   9 档等宽字体栈（system/dejavu/liberation/noto/lmmono/jetbrains/fira/cascadia/sfmono，缺失时回退 DejaVu）、
   **字体抗锯齿/平滑选择**（`font_smoothing = "auto" | "gray" | "dilated" | "rgb" | "off" | "slug"`，默认跟随系统；`Ctrl+Alt+A` 或设置“字体抗锯齿与平滑”循环切换，写入 `config.toml`）、
   文件类型彩色图标（资源管理器与标签页，可在设置关闭 `file_icons = false`）。
+- **跨平台窗口与性能** — 自绘标题栏（Windows/macOS/Wayland 由 Rune 接管窗口框架与窗口按钮，X11 保留桌面原生标题栏；左上角品牌与菜单为拖拽区）；
+  Windows 默认关闭磨砂（`glass_effects` 默认 false，可在设置开启），并采用 12 帧滑窗慢帧降级（≥5 帧 >60ms 自动关闭，`LIDITOR_GLASS=on` 可固定开启）；
+  Git 全部 CLI 调用在后台单线程执行（`git_worker`，UI 线程零阻塞，非仓库退避 10s）；所有子进程在 Windows 使用 `CREATE_NO_WINDOW`；
+  Windows 字体栈默认 Segoe UI / Microsoft YaHei UI / Cascadia Mono / Consolas；URI 键归一化（盘符小写、`%3A`、`\?\`）；图标透明圆角。
+- **诊断日志** — `LIDITOR_DIAG=1` 或 `--diag` 将启动信息、慢 poll 阶段耗时、慢帧与磨砂降级事件写入状态目录 `diag.log`（`LIDITOR_DIAG_FILE` 可指定路径）；`Windows 真机 30 秒黑匣子` 用。
 - **界面风格** — `style = "modern"`（圆角现代：圆角卡片、磨砂玻璃面板、氛围渐变背景、柔影、连续曲率）与
   `style = "classic"`（方正简洁：直角、扁平、高对比、紧凑）；顶栏左上角为折角书页图标 + 菜单（文件/编辑/选择/视图/转到/帮助），
   右侧为预览/设置胶囊按钮；可在设置或命令面板（“切换界面风格”）即时切换并保存。现代风格包含：磨砂玻璃面板

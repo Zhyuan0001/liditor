@@ -4,13 +4,14 @@
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 
+use liditor_core::process::hidden_command;
 use liditor_core::text::{byte_line_col, text_diff};
 
 use crate::protocol::{self, CLIENT_NAME, Diag, ServerCaps};
@@ -153,11 +154,11 @@ impl LspClient {
     pub fn spawn(wake: Wake, root_uri: String, lang: &str, name: &str, prog: &Path, args: &[String]) -> Option<LspClient> {
         let shim = prog.extension().map(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat")).unwrap_or(false);
         let mut cmd = if shim {
-            let mut c = Command::new("cmd");
+            let mut c = hidden_command("cmd");
             c.arg("/c").arg(prog);
             c
         } else {
-            Command::new(prog)
+            hidden_command(prog)
         };
         let mut child = cmd.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
         let stdin = child.stdin.take()?;
@@ -227,7 +228,8 @@ impl LspClient {
     /// Open the document the first time, then send only the changed range. Full-text `didChange`
     /// is quadratic on a large file; all mainstream servers accept incremental ranges.
     pub fn sync(&mut self, uri: &str, lang_id: &str, text: &str) -> bool {
-        match self.docs.get(uri) {
+        let key = protocol::normalize_uri_key(uri);
+        match self.docs.get(&key) {
             Some(st) if st.text == text => false,
             Some(st) => {
                 let v = st.version + 1;
@@ -247,7 +249,7 @@ impl LspClient {
                         }]
                     }),
                 );
-                self.docs.insert(uri.to_string(), SyncState { version: v, text: text.to_string() });
+                self.docs.insert(key, SyncState { version: v, text: text.to_string() });
                 true
             }
             None => {
@@ -255,7 +257,7 @@ impl LspClient {
                     "textDocument/didOpen",
                     json!({"textDocument": {"uri": uri, "languageId": lang_id, "version": 1, "text": text}}),
                 );
-                self.docs.insert(uri.to_string(), SyncState { version: 1, text: text.to_string() });
+                self.docs.insert(key, SyncState { version: 1, text: text.to_string() });
                 true
             }
         }
@@ -263,7 +265,7 @@ impl LspClient {
 
     /// Tell the server a document was closed, so it drops its analysis state.
     pub fn close_doc(&mut self, uri: &str) {
-        if self.docs.remove(uri).is_some() {
+        if self.docs.remove(&protocol::normalize_uri_key(uri)).is_some() {
             self.notify("textDocument/didClose", json!({"textDocument": {"uri": uri}}));
         }
     }
@@ -422,7 +424,7 @@ impl LspClient {
                 match method {
                     "textDocument/publishDiagnostics" => {
                         if let Some((uri, diags)) = m.get("params").and_then(protocol::parse_diagnostics) {
-                            self.diagnostics.insert(uri, diags);
+                            self.diagnostics.insert(protocol::normalize_uri_key(&uri), diags);
                             changed = true;
                         }
                     }
@@ -463,9 +465,15 @@ impl LspClient {
         std::mem::take(&mut self.messages)
     }
 
+    /// Diagnostics stored for `uri` (normalized key lookup).
+    pub fn diagnostics_for(&self, uri: &str) -> Option<&Vec<Diag>> {
+        self.diagnostics.get(&protocol::normalize_uri_key(uri))
+    }
+
     /// Number of errors and warnings the server reported for a document.
     pub fn counts(&self, uri: &str) -> (usize, usize) {
-        let Some(diags) = self.diagnostics.get(uri) else { return (0, 0) };
+        let key = protocol::normalize_uri_key(uri);
+        let Some(diags) = self.diagnostics.get(&key) else { return (0, 0) };
         let errors = diags.iter().filter(|d| d.severity == 1).count();
         let warnings = diags.iter().filter(|d| d.severity == 2).count();
         (errors, warnings)

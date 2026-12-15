@@ -225,7 +225,9 @@ impl Default for Config {
             git_blame: true,
             git_gutter_marks: true,
             lsp_enabled: true,
-            glass_effects: true,
+            // Frosted glass defaults off on Windows: WARP/old iGPU machines can stutter;
+            // users with a real GPU can switch it on in Settings.
+            glass_effects: !cfg!(windows),
             accent: None,
             file_icons: true,
             font_smoothing: None,

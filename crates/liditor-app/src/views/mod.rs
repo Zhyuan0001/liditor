@@ -10,7 +10,7 @@ use rune::{Cx, El, col, el, row};
 use crate::app::App;
 
 /// Window layout constants (logical points at 100% zoom).
-pub(crate) const TOP_H: f32 = 40.0;
+pub(crate) const TOP_H: f32 = 32.0;
 pub(crate) const TAB_H: f32 = 34.0;
 pub(crate) const STATUS_H: f32 = 24.0;
 pub(crate) const SIDEBAR_W: f32 = 226.0;
@@ -22,13 +22,14 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     cx.zoom(s.zoom);
     let t = s.tokens();
     let k = s.kit();
+    let insets = cx.chrome_insets();
     let window = cx.window_size();
     let view_h = window.1 / s.zoom;
     let view_w = window.0 / s.zoom;
     let (line, column) = s.caret();
     let selected = s.docs.get(s.active).map(|d| d.edit.selected().chars().count()).unwrap_or(0);
 
-    let top = shell::top_bar(s, &t);
+    let top = shell::top_bar(s, &t, insets);
     let tabs = shell::tab_bar(s, &t);
     let status = shell::status_bar(s, &t, line, column, selected);
 
@@ -177,7 +178,7 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
         .child(body)
         .child(status)
         .child(shell::menu_scrim(s))
-        .child(shell::menu_overlay(s, &t))
+        .child(shell::menu_overlay(s, &t, insets))
 }
 
 /// A reusable centered modal card used by the overlay views.

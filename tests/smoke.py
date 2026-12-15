@@ -996,7 +996,7 @@ CASES = [
         "events": [
             *open_by_palette("cols"),
             {"t": 1.0, "hold": "alt"},
-            {"t": 1.2, "type": "click", "x": 305, "y": 115},
+            {"t": 1.2, "type": "click", "x": 305, "y": 107},
             {"t": 1.5, "hold": ""},
         ],
         "at": 2.0,
@@ -1008,7 +1008,7 @@ CASES = [
         "events": [
             *open_by_palette("cols"),
             {"t": 1.0, "hold": "shift+alt"},
-            {"t": 1.2, "type": "drag", "x": 293, "y": 115, "dx": 18, "dy": 36, "dur": 0.4},
+            {"t": 1.2, "type": "drag", "x": 293, "y": 107, "dx": 18, "dy": 36, "dur": 0.4},
             {"t": 1.9, "hold": ""},
             typed("Z", 2.1),
         ],

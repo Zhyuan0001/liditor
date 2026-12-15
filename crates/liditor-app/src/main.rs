@@ -20,10 +20,12 @@
 mod app;
 mod brand;
 mod commands;
+mod diag;
 mod editor_ops;
 mod fallback;
 mod files;
 mod git;
+mod git_worker;
 mod icon_rgba;
 mod keys;
 mod lsp_ops;
@@ -36,12 +38,20 @@ mod views;
 use app::App;
 
 fn main() {
+    let diag_arg = std::env::args().any(|a| a == "--diag");
+    diag::init(diag_arg);
     let _ = rune::set_app_icon_choice(rune::AppIcon::Image(include_bytes!("../../../assets/icon.png").to_vec()));
-    rune::run(rune::AppSpec::<App> {
+    let spec = rune::AppSpec::<App> {
         scenes: &[],
         setup: Some(app::setup),
         poll: Some(app::poll),
         on_key: Some(keys::on_key),
         ..rune::AppSpec::new("Liditor", (1180.0, 900.0), app::init, views::view)
-    });
+    };
+    // Draw the titlebar inside the view on every platform: one 32pt band with the brand and
+    // menus (drag region) and Rune-drawn caption buttons / macOS traffic lights over the ends.
+    rune::App::new(spec)
+        .titlebar(rune::Titlebar::new(views::TOP_H))
+        .chrome(rune::Chrome { full_size_content: true, traffic_lights: Some((15.0, 9.0)), drag_regions: true })
+        .run();
 }

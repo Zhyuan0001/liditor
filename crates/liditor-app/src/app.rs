@@ -208,8 +208,9 @@ pub(crate) struct App {
     pub md_last_preview: liditor_core::config::MarkdownMode,
     /// True when surface effects were auto-disabled (software renderer or slow frames).
     pub glass_degraded: bool,
-    pub glass_frames: u32,
-    pub glass_started: Option<std::time::Instant>,
+    pub glass_forced: bool,
+    pub glass_window: Vec<f32>,
+    pub last_poll_at: Option<std::time::Instant>,
     pub preview_text: String,
     pub preview_blocks: Vec<String>,
     pub preview_doc: usize,
@@ -284,6 +285,10 @@ pub(crate) struct App {
     pub recent_workspaces: Vec<PathBuf>,
     pub git: crate::git::GitStatus,
     pub git_log: Vec<(String, String, String)>,
+    pub git_worker: Option<crate::git_worker::GitWorker>,
+    pub git_status_inflight: bool,
+    pub git_blame_inflight: bool,
+    pub git_marks_inflight: bool,
     pub git_at: f64,
     pub git_commit: TextEdit,
     pub git_amend: bool,
@@ -354,6 +359,13 @@ impl SettingsCat {
             SettingsCat::Keys => "settings.cat_keys",
         }
     }
+}
+
+/// `LIDITOR_GLASS=on|force|1` keeps glass on even in slow/software environments (screenshots).
+fn glass_forced_hint() -> bool {
+    std::env::var("LIDITOR_GLASS")
+        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "on" | "1" | "true" | "force"))
+        .unwrap_or(false)
 }
 
 /// Heuristic for a software Vulkan adapter (lavapipe/llvmpipe) from the environment, or an
@@ -438,8 +450,8 @@ impl App {
         self.config.glass_effects = !self.config.glass_effects;
         if self.config.glass_effects {
             self.glass_degraded = false;
-            self.glass_frames = 0;
-            self.glass_started = None;
+            self.glass_window.clear();
+            self.last_poll_at = None;
         }
         self.persist("glass_effects", if self.config.glass_effects { "true" } else { "false" });
     }
@@ -532,7 +544,7 @@ pub(crate) fn system_smoothing() -> (FontSmoothing, &'static str) {
         }
         #[cfg(all(unix, not(target_os = "macos")))]
         {
-            if let Ok(out) = std::process::Command::new("xrdb").arg("-query").output() {
+            if let Ok(out) = liditor_core::process::hidden_command("xrdb").arg("-query").output() {
                 let res = String::from_utf8_lossy(&out.stdout);
                 let mut rgba = None;
                 let mut hint = None;
@@ -593,9 +605,10 @@ pub(crate) fn init() -> App {
         key_record: None,
         md_mode: config.markdown_mode,
         md_last_preview: if config.markdown_mode.previews() { config.markdown_mode } else { liditor_core::config::MarkdownMode::Split },
-        glass_degraded: software_render_hint(),
-        glass_frames: 0,
-        glass_started: None,
+        glass_degraded: software_render_hint() && !glass_forced_hint(),
+        glass_forced: glass_forced_hint(),
+        glass_window: Vec::new(),
+        last_poll_at: None,
         preview_text: String::new(),
         preview_blocks: Vec::new(),
         preview_doc: usize::MAX,
@@ -663,6 +676,10 @@ pub(crate) fn init() -> App {
         recent_workspaces: Vec::new(),
         git: crate::git::GitStatus::default(),
         git_log: Vec::new(),
+        git_worker: Some(crate::git_worker::spawn()),
+        git_status_inflight: false,
+        git_blame_inflight: false,
+        git_marks_inflight: false,
         git_at: -10.0,
         git_commit: {
             let mut e = TextEdit::new(String::new());
@@ -710,6 +727,16 @@ pub(crate) fn init() -> App {
     }
     app.sync_preview();
     app.refresh_outline();
+    crate::diag::log(format!(
+        "startup root={} style={:?} glass_effects={} glass_degraded={} glass_on={} forced={} git={}",
+        app.root.display(),
+        app.style,
+        app.config.glass_effects,
+        app.glass_degraded,
+        app.glass_on(),
+        app.glass_forced,
+        crate::git::resolved_git_binary().display()
+    ));
     app
 }
 
@@ -1228,6 +1255,19 @@ impl App {
 
 /// Poll: drain pending commands, apply settings, watch disk/session, refresh preview, drive LSP.
 pub(crate) fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
+    let diag_on = crate::diag::enabled();
+    let poll_start = std::time::Instant::now();
+    let mut lap = poll_start;
+    let mut phases: Vec<(&'static str, f64)> = Vec::new();
+    macro_rules! mark {
+        ($name:literal) => {
+            if diag_on {
+                let now = std::time::Instant::now();
+                phases.push(($name, now.duration_since(lap).as_secs_f64() * 1000.0));
+                lap = now;
+            }
+        };
+    }
     let mut changed = false;
     if let Some(key) = s.pending_focus.take() {
         tx.focus(&key, false);
@@ -1255,6 +1295,7 @@ pub(crate) fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
         s.aa_dirty = false;
         changed = true;
     }
+    mark!("events");
     changed |= s.watch_disk(t);
     s.maybe_autosave(t, false);
     let fingerprint = s.fingerprint();
@@ -1262,21 +1303,32 @@ pub(crate) fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
         s.last_fingerprint = fingerprint;
         s.save_session();
     }
-    // Slow-frame guard: if the first few frames with glass enabled take too long (software
-    // renderer), drop the frosted effects for the rest of the session without touching config.
-    if !s.glass_degraded
-        && s.style == liditor_core::config::StyleChoice::Modern
-        && s.config.glass_effects
-        && s.glass_frames < 5
-    {
-        let started = *s.glass_started.get_or_insert_with(std::time::Instant::now);
-        s.glass_frames += 1;
-        if s.glass_frames == 5 && started.elapsed().as_millis() > 420 {
-            s.glass_degraded = true;
-            s.note = s.t("msg.glass_degraded").to_string();
-            changed = true;
+    mark!("disk");
+    // Sliding-window slow-frame guard: if at least 5 of the last 12 frames took over 60 ms
+    // while glass effects are on (software renderer, resize storms, WARP), drop the frosted
+    // effects for the rest of the session without touching config. `LIDITOR_GLASS=on` pins it.
+    let now = std::time::Instant::now();
+    if let Some(prev) = s.last_poll_at {
+        let dt = now.duration_since(prev).as_secs_f64() * 1000.0;
+        crate::diag::frame(dt as f32);
+        if s.glass_on() && !s.glass_forced && dt < 5000.0 {
+            s.glass_window.push(dt as f32);
+            if s.glass_window.len() > 12 {
+                s.glass_window.remove(0);
+            }
+            let slow = s.glass_window.iter().filter(|ms| **ms > 60.0).count();
+            if s.glass_window.len() >= 8 && slow >= 5 {
+                let n = s.glass_window.len();
+                s.glass_degraded = true;
+                s.glass_window.clear();
+                s.note = s.t("msg.glass_degraded").to_string();
+                crate::diag::log(format!("glass degraded: {slow}/{n} frames over 60 ms"));
+                changed = true;
+            }
         }
     }
+    s.last_poll_at = Some(now);
+    mark!("frame");
     // Preview: one comparison per 0.18 s when visible; rebuild only when the text moved.
     if s.preview_doc != s.active {
         s.sync_preview();
@@ -1302,25 +1354,22 @@ pub(crate) fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
             }
         }
     }
+    mark!("preview");
     s.ensure_lsp();
     changed |= s.pump_lsp(t);
-    if t - s.git_at >= 2.0 {
-        s.git_at = t;
-        let fresh = crate::git::read_status(&s.root);
-        if fresh != s.git {
-            s.git = fresh;
-            changed = true;
-        }
-        let log = if s.git.is_repo { crate::git::log_entries(&s.root, 8) } else { Vec::new() };
-        if log != s.git_log {
-            s.git_log = log;
-            changed = true;
-        }
-    }
-    s.refresh_blame(t);
-    changed |= s.refresh_git_marks(t);
+    mark!("lsp");
+    changed |= s.poll_git(t);
+    mark!("git");
     changed |= s.refresh_folds();
     changed |= s.poll_search();
+    mark!("rest");
+    if diag_on {
+        let total = poll_start.elapsed().as_secs_f64() * 1000.0;
+        if total > 16.0 {
+            let detail: Vec<String> = phases.iter().map(|(n, ms)| format!("{n} {ms:.1}")).collect();
+            crate::diag::log(format!("poll {total:.1} ms [{}]", detail.join(", ")));
+        }
+    }
     changed
 }
 

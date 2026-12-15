@@ -4,8 +4,9 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
+use liditor_core::process::hidden_command;
 use liditor_core::search::{find_definition, find_usages, looks_binary};
 use liditor_core::text::word_range_at;
 
@@ -136,7 +137,7 @@ impl App {
                 missing.push(prog);
                 continue;
             };
-            let mut cmd = Command::new(&bin);
+            let mut cmd = hidden_command(&bin);
             cmd.args(&args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
             let Ok(mut child) = cmd.spawn() else {
                 missing.push(prog);

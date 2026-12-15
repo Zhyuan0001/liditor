@@ -67,3 +67,26 @@ jobs:
         if: always()
         run: |
           { echo "### smoke.py"; tail -8 smoke.log 2>/dev/null || true; tail -4 live.log 2>/dev/null || true; } >> "$GITHUB_STEP_SUMMARY"
+
+  windows:
+    name: Windows x64 (unit tests + path/URI checks)
+    runs-on: windows-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rune checkout at the pinned revision
+        run: |
+          git clone --filter=blob:none --no-checkout "$RUNE_REPO" ../rune
+          git -C ../rune fetch --depth 1 origin "$RUNE_REV"
+          git -C ../rune checkout FETCH_HEAD
+      - name: Apply Liditor Rune patches
+        run: bash scripts/apply-rune-patches.sh ../rune
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.1"
+          components: rustfmt
+      - name: Workspace unit tests (including Windows path/URI/git helpers)
+        run: cargo test --workspace

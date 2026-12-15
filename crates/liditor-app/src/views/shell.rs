@@ -30,8 +30,8 @@ fn menu_width(menu: Menu, lang: liditor_core::config::Language) -> f32 {
 }
 
 /// Left edge of menu `menu`'s button, matching the row layout built in [`top_bar`].
-fn menu_x(menu: Menu, lang: liditor_core::config::Language) -> f32 {
-    let mut x = 12.0 + BRAND_W + MENU_GAP;
+fn menu_x(menu: Menu, lang: liditor_core::config::Language, leading: f32) -> f32 {
+    let mut x = 12.0 + leading + BRAND_W + MENU_GAP;
     for m in Menu::ALL {
         if m == menu {
             break;
@@ -74,7 +74,7 @@ fn menu_button(s: &App, menu: Menu, t: &tok::Theme) -> El {
         })
 }
 
-pub(crate) fn top_bar(s: &App, t: &tok::Theme) -> El {
+pub(crate) fn top_bar(s: &App, t: &tok::Theme, insets: rune::ChromeInsets) -> El {
     let p = s.palette_colors();
     let sf = s.surface_style();
     let mut menu_row = row().items_center().gap(3.0);
@@ -99,7 +99,14 @@ pub(crate) fn top_bar(s: &App, t: &tok::Theme) -> El {
     let chip_radius = if sf.modern { sf.radius_sm } else { 6.0 };
 
     let glass = s.glass_on();
-    let mut bar = row().w_full().h(TOP_H).items_center().justify_between().padding(12.0);
+    let mut bar = row()
+        .w_full()
+        .h(TOP_H)
+        .items_center()
+        .justify_between()
+        .pl(12.0 + insets.leading)
+        .pr(8.0 + insets.trailing)
+        .window_drag();
     bar = if sf.modern && glass {
         bar.fill(p.bg.alpha(0.60)).backdrop_blur(sf.blur).border_sides([0.0, 0.0, 1.0, 0.0], p.text.alpha(0.07))
     } else if sf.modern {
@@ -410,11 +417,11 @@ pub(crate) fn status_bar(s: &App, t: &tok::Theme, line: usize, column: usize, se
 // ---------------------------------------------------------------- menus
 
 /// The open menu as a floating vertical panel under its button.
-pub(crate) fn menu_overlay(s: &App, t: &tok::Theme) -> El {
+pub(crate) fn menu_overlay(s: &App, t: &tok::Theme, insets: rune::ChromeInsets) -> El {
     let Some(menu) = s.menu else {
         return el().w(0.0).h(0.0);
     };
-    let x = menu_x(menu, s.lang);
+    let x = menu_x(menu, s.lang, insets.leading);
     menu_panel(s, t).absolute(x, TOP_H)
 }
 

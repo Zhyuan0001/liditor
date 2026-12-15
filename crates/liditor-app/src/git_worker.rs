@@ -1,0 +1,115 @@
+//! Background worker for every git CLI call so the UI thread never blocks on `git.exe`
+//! (on Windows a single git invocation costs 80–300 ms, which used to stall the event loop).
+
+use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, Sender, channel};
+
+use crate::git::{
+    GitStatus, blame_line, commit, commit_patch, diff_line_marks, diff_versions, discard_paths,
+    log_entries, read_status, stage_all, stage_paths, unstage_all, unstage_paths, worktree_text,
+};
+
+#[derive(Debug)]
+pub(crate) enum GitRequest {
+    Status { root: PathBuf, with_log: bool },
+    Blame { root: PathBuf, rel: PathBuf, line: u32 },
+    Marks { root: PathBuf, rel: PathBuf },
+    Stage { root: PathBuf, path: PathBuf, staged_section: bool },
+    StageAll { root: PathBuf },
+    UnstageAll { root: PathBuf },
+    Commit { root: PathBuf, message: String, amend: bool },
+    Discard { root: PathBuf, paths: Vec<(PathBuf, bool)> },
+    Diff { root: PathBuf, rel: PathBuf, staged: bool },
+    DiffAll { root: PathBuf, entries: Vec<(PathBuf, bool, bool)> },
+    CommitPatch { root: PathBuf, hash: String, subject: String },
+}
+
+#[derive(Debug)]
+pub(crate) enum GitEvent {
+    Status { status: GitStatus, log: Vec<(String, String, String)> },
+    Blame { rel: PathBuf, line: u32, text: Option<String> },
+    Marks { rel: PathBuf, marks: Vec<(u32, u8)> },
+    Stage { staged_section: bool, result: Result<(), String> },
+    StageAll(Result<(), String>),
+    UnstageAll(Result<(), String>),
+    Commit { message: String, result: Result<(), String> },
+    Discard { paths: Vec<(PathBuf, bool)>, result: Result<usize, String> },
+    Diff { rel: PathBuf, staged: bool, old: String, new: String },
+    DiffAll(Vec<(String, String, String)>),
+    CommitPatch { hash: String, subject: String, patch: String },
+}
+
+pub(crate) struct GitWorker {
+    pub tx: Sender<GitRequest>,
+    pub rx: Receiver<GitEvent>,
+}
+
+/// Spawn the single git worker thread. It exits once the request sender is dropped.
+pub(crate) fn spawn() -> GitWorker {
+    let (tx, rx) = channel::<GitRequest>();
+    let (etx, erx) = channel::<GitEvent>();
+    let _ = std::thread::Builder::new().name("liditor-git".into()).spawn(move || worker(rx, etx));
+    GitWorker { tx, rx: erx }
+}
+
+fn worker(rx: Receiver<GitRequest>, tx: Sender<GitEvent>) {
+    while let Ok(req) = rx.recv() {
+        let ev = match req {
+            GitRequest::Status { root, with_log } => {
+                let status = read_status(&root);
+                let log = if with_log && status.is_repo { log_entries(&root, 8) } else { Vec::new() };
+                GitEvent::Status { status, log }
+            }
+            GitRequest::Blame { root, rel, line } => {
+                let text = blame_line(&root, &rel, line);
+                GitEvent::Blame { rel, line, text }
+            }
+            GitRequest::Marks { root, rel } => GitEvent::Marks { marks: diff_line_marks(&root, &rel), rel },
+            GitRequest::Stage { root, path, staged_section } => {
+                let result = if staged_section {
+                    unstage_paths(&root, std::slice::from_ref(&path))
+                } else {
+                    stage_paths(&root, std::slice::from_ref(&path))
+                };
+                GitEvent::Stage { staged_section, result }
+            }
+            GitRequest::StageAll { root } => GitEvent::StageAll(stage_all(&root)),
+            GitRequest::UnstageAll { root } => GitEvent::UnstageAll(unstage_all(&root)),
+            GitRequest::Commit { root, message, amend } => {
+                let result = commit(&root, &message, amend);
+                GitEvent::Commit { message, result }
+            }
+            GitRequest::Discard { root, paths } => {
+                let result = discard_paths(&root, &paths);
+                GitEvent::Discard { paths, result }
+            }
+            GitRequest::Diff { root, rel, staged } => {
+                let (old, new) = diff_versions(&root, &rel, staged);
+                GitEvent::Diff { rel, staged, old, new }
+            }
+            GitRequest::DiffAll { root, entries } => {
+                let mut out = Vec::new();
+                for (rel, untracked, staged_only) in entries {
+                    let (old, new) = if untracked {
+                        (String::new(), worktree_text(&root, &rel))
+                    } else if staged_only {
+                        diff_versions(&root, &rel, true)
+                    } else {
+                        diff_versions(&root, &rel, false)
+                    };
+                    if old != new {
+                        out.push((rel.to_string_lossy().to_string(), old, new));
+                    }
+                }
+                GitEvent::DiffAll(out)
+            }
+            GitRequest::CommitPatch { root, hash, subject } => {
+                let patch = commit_patch(&root, &hash);
+                GitEvent::CommitPatch { hash, subject, patch }
+            }
+        };
+        if tx.send(ev).is_err() {
+            return;
+        }
+    }
+}
