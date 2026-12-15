@@ -706,7 +706,7 @@ lua = "off"
         assert!(!cfg.git_blame);
         assert!(cfg.git_gutter_marks);
         assert!(!cfg.lsp_enabled);
-        assert!(cfg.glass_effects);
+        assert_eq!(cfg.glass_effects, !cfg!(windows));
         let cfg2 = Config::parse("glass_effects = false\naccent = \"#BF5AF2\"\nfile_icons = false\n");
         assert!(!cfg2.glass_effects);
         assert_eq!(cfg2.accent.as_deref(), Some("#BF5AF2"));
