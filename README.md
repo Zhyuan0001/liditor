@@ -73,7 +73,8 @@ docs/               公开文档（Windows 手工验证清单等）
   暂存/取消暂存单个文件或全部、提交信息输入框（Enter 提交）与 amend 切换、提交结果提示；点击文件打开，
   差异按钮复用内置差异视图查看暂存区/工作区改动（`Git 差异 — 文件 (暂存区/工作区)`）；“放弃/全部放弃”带确认浮层，
   可恢复已跟踪文件并删除未跟踪文件（同步刷新已打开缓冲与备份）；编辑器 gutter 左缘显示新增/修改/删除的彩色变更条；
-  状态栏在当前行显示内联 blame（作者 · 提交摘要）；侧栏“提交历史”列出最近 8 个提交，点击在只读 `.patch` 标签查看提交头/stat/补丁。
+  状态栏在当前行显示内联 blame（作者 · 提交摘要）；侧栏“提交历史”列出最近 8 个提交，点击在只读 `.patch` 标签查看提交头/stat/补丁；
+  “全部差异”把未跟踪/工作区/仅暂存的全部改动汇总到一个多文件差异视图（词级高亮由差异视图提供）。
   **范围边界**：只做编辑器内的本地 Git 工作流——状态/暂存/提交/amend/差异/放弃/blame/历史（后续补 hunk 暂存与本地分支切换）；
   不做远程 fetch/pull/push/clone、凭据管理、合并/变基/冲突解决 UI、cherry-pick/revert/stash 栈、图形化分支图、submodule/worktree/LFS。
 - **设置中心** — 右侧可搜索设置抽屉，带分类标签（全部 / 外观 / 编辑器 / Markdown / Git 与 LSP / 键位）与卡片分组；
@@ -167,7 +168,8 @@ lua = "off"
 - Git：按文件/全部暂存或取消暂存、提交/amend、差异视图、放弃更改确认与 gutter 变更条；未实现按 hunk/行暂存、提交历史/分支切换；提交/amend/blame 依赖本机 `git` 与已配置的作者身份。
 - Markdown 的“预览编辑”为单栏上下实时预览（非 Typora 式逐块所见即所得编辑）；嵌入 HTML 暂不渲染。
 - 多于两栏的分屏、文件树键盘导航与右键菜单、代码片段、Minimap/Sticky Scroll、跨文件替换 diff 预览，以及 Git/LSP/Vim 的进一步细化在后续阶段。
-- Linux 无硬件 GPU 时使用软件 Vulkan（lavapipe）；`scripts/setup-env.sh` 帮助准备环境。
+- Linux 无硬件 GPU 时使用软件 Vulkan（lavapipe，`scripts/setup-env.sh` 帮助准备环境）——可以运行但渲染慢，会自动降级关闭磨砂（实测软件 Vulkan 下普通编辑可用，大文件仍慢）；Windows 无独显时 wgpu/DX12 可走 WARP 软件回退。若追求纯 CPU 原生渲染的极致轻量，可参考 Winc（GPL-3.0-or-later，不同路线）。
+- 超过 300KB 的文档会跳过大括号彩虹/同词高亮/缩进参考线的每帧全量装饰扫描以保响应（查找、诊断、语法高亮保留）。
 - IME 与 HiDPI 仅在 Linux/X11 上验证；Windows 由 CI 构建，真机检查清单见 `docs/windows-verification.md`。
 
 ## 构建与测试

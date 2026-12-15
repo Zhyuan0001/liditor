@@ -733,6 +733,13 @@ CASES = [
         "has": ['"key": "git-file-', "new.txt", "alpha.md", "main", "Smoke · init"],
     },
     {
+        "name": "source control opens all uncommitted changes in one diff view",
+        "events": [click("side-tab-scm", 0.3), click("git-diff-all", 1.0)],
+        "at": 1.8,
+        "git": True,
+        "has": ['"key": "diff"', "全部更改", "alpha.md", "new.txt"],
+    },
+    {
         "name": "source control opens a diff for a changed file",
         "events": [click("side-tab-scm", 0.3), click("git-diff-0", 1.0)],
         "at": 1.8,
