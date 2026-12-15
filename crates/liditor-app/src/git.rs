@@ -5,6 +5,10 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use crate::app::Doc;
+use liditor_core::encoding::TextEncoding;
+use liditor_core::text::Eol;
+
 /// One changed path. `index` is the staged status letter, `work` the worktree status letter;
 /// `.` means unchanged on that side and `?` marks an untracked file.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -290,6 +294,58 @@ pub(crate) fn diff_line_marks(root: &Path, rel: &Path) -> Vec<(u32, u8)> {
     parse_unified0_marks(&String::from_utf8_lossy(&out.stdout))
 }
 
+/// Parse `git log --pretty=format:%h%x1f%an%x1f%s` output into `(hash, author, subject)` rows.
+pub(crate) fn parse_log(raw: &str) -> Vec<(String, String, String)> {
+    raw.lines()
+        .filter_map(|line| {
+            let mut parts = line.split('\x1f');
+            let hash = parts.next()?.trim().to_string();
+            let author = parts.next()?.trim().to_string();
+            let subject = parts.next().unwrap_or("").trim().to_string();
+            (!hash.is_empty()).then_some((hash, author, subject))
+        })
+        .collect()
+}
+
+/// Recent commits on HEAD, newest first.
+pub(crate) fn log_entries(root: &Path, limit: usize) -> Vec<(String, String, String)> {
+    let Ok(out) = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["log", &format!("-n{limit}"), "--pretty=format:%h%x1f%an%x1f%s"])
+        .output()
+    else {
+        return Vec::new();
+    };
+    if !out.status.success() {
+        return Vec::new();
+    }
+    parse_log(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// Full `git show` text for a commit (header, stat and patch) for the read-only patch tab.
+pub(crate) fn commit_patch(root: &Path, hash: &str) -> String {
+    let Ok(out) = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args([
+            "show",
+            "--stat",
+            "--patch",
+            "--date=iso",
+            "--format=commit %h%nAuthor: %an <%ae>%nDate:   %ad%n%n    %s%n",
+            hash,
+        ])
+        .output()
+    else {
+        return String::new();
+    };
+    if !out.status.success() {
+        return String::new();
+    }
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
 /// Short inline blame for a 0-based line: `author · summary`. `None` when the file is not
 /// tracked or git has no blame for that line.
 pub(crate) fn blame_line(root: &Path, rel: &Path, line0: u32) -> Option<String> {
@@ -347,6 +403,18 @@ u UU N... 100644 100644 100644 100644 aaa bbb ccc conflict.rs\0";
         assert_eq!(st.files[4].badge(), 'U');
         assert_eq!(st.files[5].badge(), '!');
         assert!(st.files[5].staged() && st.files[5].unstaged());
+    }
+
+    #[test]
+    fn parses_git_log_rows() {
+        let raw = "abc1234\x1fSmoke\x1finit commit\ndef5678\x1fAlice\x1fadd feature\n";
+        assert_eq!(
+            parse_log(raw),
+            vec![
+                ("abc1234".to_string(), "Smoke".to_string(), "init commit".to_string()),
+                ("def5678".to_string(), "Alice".to_string(), "add feature".to_string()),
+            ]
+        );
     }
 
     #[test]
@@ -540,6 +608,28 @@ impl App {
         }
         self.git_marks = marks;
         self.git_marks != before
+    }
+
+    /// Open a commit's header/stat/patch in a read-only scratch tab (reused for the same hash).
+    pub(crate) fn open_commit_patch(&mut self, hash: &str, subject: &str) {
+        let patch = commit_patch(&self.root, hash);
+        if patch.is_empty() {
+            self.note = self.t("msg.commit_read_failed").to_string();
+            return;
+        }
+        let name = format!("{hash}.patch");
+        if let Some(i) = self.docs.iter().position(|d| d.path.is_none() && d.name == name) {
+            self.activate(i);
+            return;
+        }
+        let mut doc = Doc::new(None, name, patch, Some("diff"), Eol::Lf, false, liditor_core::encoding::TextEncoding::Utf8, true);
+        doc.dirty = false;
+        doc.saved = doc.edit.text.clone();
+        self.docs.push(doc);
+        self.active = self.docs.len() - 1;
+        self.after_activate();
+        let short: String = subject.chars().take(28).collect();
+        self.note = format!("{} {hash} {short}", self.t("msg.commit_opened"));
     }
 
     /// Ask for confirmation before discarding worktree changes for one file.

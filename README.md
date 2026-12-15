@@ -68,7 +68,9 @@ docs/               公开文档（Windows 手工验证清单等）
   暂存/取消暂存单个文件或全部、提交信息输入框（Enter 提交）与 amend 切换、提交结果提示；点击文件打开，
   差异按钮复用内置差异视图查看暂存区/工作区改动（`Git 差异 — 文件 (暂存区/工作区)`）；“放弃/全部放弃”带确认浮层，
   可恢复已跟踪文件并删除未跟踪文件（同步刷新已打开缓冲与备份）；编辑器 gutter 左缘显示新增/修改/删除的彩色变更条；
-  状态栏在当前行显示内联 blame（作者 · 提交摘要）。
+  状态栏在当前行显示内联 blame（作者 · 提交摘要）；侧栏“提交历史”列出最近 8 个提交，点击在只读 `.patch` 标签查看提交头/stat/补丁。
+  **范围边界**：只做编辑器内的本地 Git 工作流——状态/暂存/提交/amend/差异/放弃/blame/历史（后续补 hunk 暂存与本地分支切换）；
+  不做远程 fetch/pull/push/clone、凭据管理、合并/变基/冲突解决 UI、cherry-pick/revert/stash 栈、图形化分支图、submodule/worktree/LFS。
 - **设置中心** — 右侧可搜索设置抽屉，带分类标签（全部 / 外观 / 编辑器 / Markdown / Git 与 LSP / 键位）与卡片分组；
   主题色卡（带色点）、界面风格双卡（附说明）、语言、字体、缩放、平滑；换行/Vim/自动保存/修剪/参考线/空白/制表符宽度；
   Markdown 四模式卡片；Git blame、gutter 变更条、LSP 自动启动开关与运行中服务器数量；键位编辑器与快捷键帮助入口。
@@ -137,7 +139,10 @@ lua = "off"
 - `[lsp]` 键可以是语言名或扩展名（`py` 亦可）；写 `off` 停用；不写则按内置候选
   （Python：pyright/basedpyright/pylsp；C/C++：clangd；Rust：rust-analyzer；JS/TS：typescript-language-server；
   Go：gopls；Lua：lua-language-server；Shell：bash-language-server；Ruby：solargraph；MATLAB；JSON/YAML/TOML）。
-  只为实际打开的文件的编程语言启动服务器。`LIDITOR_LSP`（或旧 `EDITOR_LSP`）覆盖全部，`LIDITOR_LSP=off` 全关。
+  只为实际打开的文件的编程语言启动服务器。JSON/YAML/TOML 默认候选分别为 `vscode-json-language-server --stdio` /
+  `yaml-language-server --stdio` / `taplo lsp stdio`；单文件语法高亮由 Rune 内建语法表提供（含 JSON/TOML/YAML 与常见语言）。
+  `LIDITOR_LSP`（或旧 `EDITOR_LSP`）覆盖全部，`LIDITOR_LSP=off` 全关。命令面板“打开配置文件”可直接编辑 `config.toml`
+  （含 `[lsp]` 注释模板），保存后主题、风格、语言、字体、Vim、Markdown 模式、键位与 LSP 配置即时重新加载。
 - `[keys]` 的值是命令面板中的命令 id（`save`、`find in file`、`toggle theme`、`problems panel`、`split editor` 等）。
 - 会话、Hot Exit 备份、本地历史位于 `~/.local/state/liditor/`（`LIDITOR_STATE` 指定会话文件路径）。
 - 环境变量：`LIDITOR_ROOT` 打开文件夹；`EDITOR_ROOT` 等旧变量名仍兼容。

@@ -524,6 +524,36 @@ fn source_control(s: &App, t: &tok::Theme) -> El {
             body = body.child(git_row(s, i, f, false, t));
         }
     }
+    // Recent commits: click opens a read-only patch tab.
+    let mut history = col().w_full().gap(1.0).padding(4.0);
+    if !s.git_log.is_empty() {
+        history = history.child(text(s.t("sidebar.scm_history")).font(type_::SECTION).color(t.text_secondary).padding(4.0));
+        for (i, (hash, author, subject)) in s.git_log.iter().enumerate() {
+            let h = hash.clone();
+            let subj = subject.clone();
+            let full = format!("{subject} — {author}");
+            history = history.child(
+                row()
+                    .key(format!("git-log-{i}"))
+                    .role("button")
+                    .label(&full)
+                    .w_full()
+                    .h(22.0)
+                    .items_center()
+                    .gap(6.0)
+                    .padding(6.0)
+                    .radius(4.0)
+                    .fill(t.card)
+                    .hover_fill(t.control_off)
+                    .child(text(hash.clone()).font(type_::MONO_CAPTION).color(p.accent))
+                    .child(text(&full).font(type_::LABEL).color(t.text).grow(1.0))
+                    .on_press(move |s: &mut App| s.open_commit_patch(&h, &subj)),
+            );
+        }
+    }
+    if !s.git_log.is_empty() {
+        body = body.child(el().w_full().h(1.0).fill(t.control_off)).child(history);
+    }
     col()
         .key("scm-panel")
         .w_full()
