@@ -195,6 +195,14 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 - 新增公开文档 `docs/ARCHITECTURE.md`：crate 分层与职责、单线程事件循环与后台任务（Git worker、LSP pump、搜索线程）、视图模块地图、跨平台复盘（Linux 绿 ≠ Windows 绿的根因与修复策略、`--diag` 黑匣子）、测试门与扩展指引、已知债务。`.gitignore` 增补 `!/docs/ARCHITECTURE.md`。
 - 验证：`cargo check -p liditor-app` 无新增警告；`cargo test --workspace` 全部通过（单测 96 条）；冒烟 `default Chinese interface switches to English in settings` PASS（19.7s）。纯重构无行为变化。
 
+### 第十八批：外观 P0（Markdown 视图图标组 / 主题缩略卡 + 10 主题 / 命令面板命中与路径）
+
+- **Markdown 视图图标组**：Markdown 文档的面包屑栏右端新增 `md-view-group`（源代码 `≡`、预览编辑 `▤`、左右分栏 `◫`、预览 `◉` 四个 24×20 图标按钮，`md-view-{source|live|split|preview}`），当前模式高亮，点击调用 `set_md_mode` 并立即写回 `markdown_mode`；未命名 Markdown 缓冲也显示面包屑/图标行（`views/mod.rs` 的 `crumbs_h` 条件同步）。
+- **主题扩展至 10 套（6 深 4 浅）**：`ThemeChoice` 新增 `Nord`(北境)、`Tokyo`(东京夜)、`Mocha`(摩卡 Catppuccin Mocha)、`Latte`(拿铁 Catppuccin Latte)、`Solarized`(日光 Solarized Light)、`OneLight`(素白 One Light)；`next()` 循环顺序保持 Night→Day→Mirage→Gruvbox→…；`palette()` 补齐 10 套语义色（全部满足正文对比度 ≥4.5），`kit`/`syntax_theme` 缓存改为按 `ThemeChoice::ALL.len()` 增长的 `Vec`，`theme_label`/i18n 增加 6 对名称与深浅标签；单测覆盖 10 套背景互异、6 深 4 浅计数、中英标签唯一与对比度。
+- **主题缩略预览卡**：设置外观的主题区改为 2 列卡片网格（`set-theme-{name}`），每卡含迷你编辑器缩略图（主题背景 + 关键词/字符串/函数三条语法色条 + 强调色点）与“名称 + 深色/浅色”标签；外观顺序调整为 语言→风格→主题，保证 600×420 下可点。
+- **命令面板/快速打开**：标题行改为左右布局（`palette-head`），右侧 `palette-count` 显示“N 个结果”（`palette.results`）；快速打开结果右侧以弱化色显示完整工作区相对路径（如 `pkg/util.rs`）。
+- 测试：新增冒烟 `markdown view icons switch layout and persist`、`quick open shows a hit count and relative paths`、`theme preview cards include new themes and persist`；回归 `settings theme chips apply instantly`、`settings search filters sections live`、`surface style chips switch to classic and persist` 全部通过。`tests/smoke.py` 的 `extra` 夹具现在会自动创建子目录。
+
 ### 下一步
 
 1. 第十八批外观 P0：编辑区右上角 Markdown 四视图图标组；主题缩略预览卡 + 扩展至 8–10 套浅深主题；快速打开/命令面板命中数与右对齐路径；数字步进器。

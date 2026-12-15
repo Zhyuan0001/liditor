@@ -240,37 +240,80 @@ pub(crate) fn welcome(s: &App, t: &tok::Theme, pane_h: f32) -> El {
 
 /// The breadcrumbs bar above the editor: folder path, file name and the symbol trail of the
 /// caret line (from the Outline: Markdown headings or language-server document symbols).
+/// Markdown buffers also get the four view-mode icons at the right end.
 pub(crate) fn breadcrumbs(s: &App, t: &tok::Theme) -> El {
     let Some(d) = s.docs.get(s.active) else { return el().w_full().h(0.0) };
-    let Some(path) = d.path.as_ref() else { return el().w_full().h(0.0) };
+    if d.path.is_none() && !d.is_markdown() {
+        return el().w_full().h(0.0);
+    }
     let p = s.palette_colors();
     let mut crumbs: Vec<String> = Vec::new();
-    crumbs.push(s.root.file_name().and_then(|n| n.to_str()).unwrap_or("workspace").to_string());
-    let rel = files::pretty(path, &s.root);
-    let parts: Vec<&str> = rel.split('/').filter(|x| !x.is_empty()).collect();
-    for (i, part) in parts.iter().enumerate() {
-        if i + 1 == parts.len() {
-            break;
+    if let Some(path) = d.path.as_ref() {
+        crumbs.push(s.root.file_name().and_then(|n| n.to_str()).unwrap_or("workspace").to_string());
+        let rel = files::pretty(path, &s.root);
+        let parts: Vec<&str> = rel.split('/').filter(|x| !x.is_empty()).collect();
+        for (i, part) in parts.iter().enumerate() {
+            if i + 1 == parts.len() {
+                break;
+            }
+            crumbs.push((*part).to_string());
         }
-        crumbs.push((*part).to_string());
     }
     crumbs.push(d.name.clone());
     let trail = s.symbol_trail();
-    let mut row_el = row().key("breadcrumbs").w_full().shrink().min_w(0.0).h(24.0).items_center().gap(4.0).padding(10.0).fill(t.bg);
+    let mut crumbs_row = row().items_center().gap(4.0).grow(1.0).min_w(0.0);
     let total = crumbs.len() + trail.len();
     let mut idx = 0usize;
     for c in crumbs.iter().chain(trail.iter()) {
-        row_el = row_el.child(
+        crumbs_row = crumbs_row.child(
             text(c)
                 .font(type_::SECTION)
                 .color(if idx + 1 == total { t.text } else { t.text_secondary }),
         );
         if idx + 1 < total {
-            row_el = row_el.child(text("›").font(type_::SECTION).color(p.accent.alpha(0.8)));
+            crumbs_row = crumbs_row.child(text("›").font(type_::SECTION).color(p.accent.alpha(0.8)));
         }
         idx += 1;
     }
+    let mut row_el = row().key("breadcrumbs").w_full().shrink().min_w(0.0).h(24.0).items_center().gap(4.0).padding(10.0).fill(t.bg).child(crumbs_row);
+    if d.is_markdown() {
+        row_el = row_el.child(md_view_icons(s, t));
+    }
     row_el
+}
+
+/// The four Markdown layout buttons (source / live edit / split / preview) shown at the right
+/// end of the breadcrumb bar; the active mode is highlighted and clicking persists it.
+fn md_view_icons(s: &App, t: &tok::Theme) -> El {
+    use liditor_core::config::MarkdownMode;
+    let p = s.palette_colors();
+    let sf = s.surface_style();
+    let mut group = row().key("md-view-group").items_center().gap(2.0).shrink();
+    for mode in [MarkdownMode::Source, MarkdownMode::Live, MarkdownMode::Split, MarkdownMode::Preview] {
+        let active = s.md_mode == mode;
+        let glyph = match mode {
+            MarkdownMode::Source => "≡",
+            MarkdownMode::Live => "▤",
+            MarkdownMode::Split => "◫",
+            MarkdownMode::Preview => "◉",
+        };
+        let label = theme::md_mode_label(s.lang, mode);
+        let button = el()
+            .key(format!("md-view-{}", mode.name()))
+            .role("button")
+            .label(label)
+            .w(24.0)
+            .h(20.0)
+            .center()
+            .radius(if sf.modern { sf.radius_xs } else { 4.0 })
+            .fill(if active { p.accent.alpha(if p.dark { 0.24 } else { 0.15 }) } else { p.accent.alpha(0.0) })
+            .border(1.0, if active { p.accent } else { p.accent.alpha(0.0) })
+            .hover_fill(if active { p.accent.alpha(0.30) } else { p.text.alpha(0.08) })
+            .child(text(glyph).font(type_::SECTION).color(if active { p.accent } else { t.text_secondary }))
+            .on_press(move |s: &mut App| s.set_md_mode(mode));
+        group = group.child(button);
+    }
+    group
 }
 
 /// The 5 pt gutter between the editor and its preview; dragging moves the split.

@@ -6,17 +6,34 @@
 
 use std::path::{Path, PathBuf};
 
-/// The four built-in looks. Old 0.2.x names are accepted when reading a config file.
+/// The built-in looks. Old 0.2.x names are accepted when reading a config file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ThemeChoice {
     Night,
     Day,
     Mirage,
     Gruvbox,
+    Nord,
+    Tokyo,
+    Mocha,
+    Latte,
+    Solarized,
+    OneLight,
 }
 
 impl ThemeChoice {
-    pub const ALL: [ThemeChoice; 4] = [ThemeChoice::Night, ThemeChoice::Day, ThemeChoice::Mirage, ThemeChoice::Gruvbox];
+    pub const ALL: [ThemeChoice; 10] = [
+        ThemeChoice::Night,
+        ThemeChoice::Day,
+        ThemeChoice::Mirage,
+        ThemeChoice::Gruvbox,
+        ThemeChoice::Nord,
+        ThemeChoice::Tokyo,
+        ThemeChoice::Mocha,
+        ThemeChoice::Latte,
+        ThemeChoice::Solarized,
+        ThemeChoice::OneLight,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -24,6 +41,12 @@ impl ThemeChoice {
             ThemeChoice::Day => "day",
             ThemeChoice::Mirage => "mirage",
             ThemeChoice::Gruvbox => "gruvbox",
+            ThemeChoice::Nord => "nord",
+            ThemeChoice::Tokyo => "tokyo",
+            ThemeChoice::Mocha => "mocha",
+            ThemeChoice::Latte => "latte",
+            ThemeChoice::Solarized => "solarized",
+            ThemeChoice::OneLight => "onelight",
         }
     }
 
@@ -32,6 +55,12 @@ impl ThemeChoice {
             "day" | "daylight" | "light" => ThemeChoice::Day,
             "mirage" => ThemeChoice::Mirage,
             "gruvbox" | "sepia" => ThemeChoice::Gruvbox,
+            "nord" => ThemeChoice::Nord,
+            "tokyo" | "tokyo-night" | "tokyonight" => ThemeChoice::Tokyo,
+            "mocha" | "catppuccin" | "catppuccin-mocha" => ThemeChoice::Mocha,
+            "latte" | "catppuccin-latte" => ThemeChoice::Latte,
+            "solarized" | "solarized-light" => ThemeChoice::Solarized,
+            "onelight" | "one-light" => ThemeChoice::OneLight,
             "night" | "nocturne" | "ink" | "dark" => ThemeChoice::Night,
             _ => ThemeChoice::Night,
         }
@@ -42,12 +71,26 @@ impl ThemeChoice {
             ThemeChoice::Night => ThemeChoice::Day,
             ThemeChoice::Day => ThemeChoice::Mirage,
             ThemeChoice::Mirage => ThemeChoice::Gruvbox,
-            ThemeChoice::Gruvbox => ThemeChoice::Night,
+            ThemeChoice::Gruvbox => ThemeChoice::Nord,
+            ThemeChoice::Nord => ThemeChoice::Tokyo,
+            ThemeChoice::Tokyo => ThemeChoice::Mocha,
+            ThemeChoice::Mocha => ThemeChoice::Latte,
+            ThemeChoice::Latte => ThemeChoice::Solarized,
+            ThemeChoice::Solarized => ThemeChoice::OneLight,
+            ThemeChoice::OneLight => ThemeChoice::Night,
         }
     }
 
     pub fn dark(self) -> bool {
-        !matches!(self, ThemeChoice::Day)
+        matches!(
+            self,
+            ThemeChoice::Night
+                | ThemeChoice::Mirage
+                | ThemeChoice::Gruvbox
+                | ThemeChoice::Nord
+                | ThemeChoice::Tokyo
+                | ThemeChoice::Mocha
+        )
     }
 }
 

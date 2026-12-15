@@ -95,7 +95,13 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme) -> El {
     let mut shown_any = false;
 
     // ------------------------------------------------------------ appearance
-    let show_theme = hit(SettingsCat::Appearance, &["settings.theme", "theme", "主题", "极夜", "白昼", "幻境", "暖棕", "night", "day", "mirage", "gruvbox"]);
+    let show_theme = hit(
+        SettingsCat::Appearance,
+        &[
+            "settings.theme", "theme", "主题", "极夜", "白昼", "幻境", "暖棕", "北境", "东京夜", "摩卡", "拿铁", "日光", "素白",
+            "night", "day", "mirage", "gruvbox", "nord", "tokyo", "mocha", "latte", "solarized", "onelight", "catppuccin",
+        ],
+    );
     let show_style = hit(SettingsCat::Appearance, &["settings.style", "style", "风格", "圆角", "现代", "方正", "classic", "modern", "rounded"]);
     let show_glass = hit(SettingsCat::Appearance, &["settings.glass", "glass", "磨砂", "玻璃", "特效", "性能", "模糊", "blur", "performance"]);
     let show_accent = hit(SettingsCat::Appearance, &["settings.accent", "accent", "强调色", "配色", "颜色", "color"]);
@@ -120,47 +126,8 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme) -> El {
         );
 
         }
-        if show_theme {
-        // Theme colour cards
-        parts.push(text(s.t("settings.theme")).font(type_::SECTION).color(t.text).padding(2.0));
-        for chunk in ThemeChoice::ALL.chunks(4) {
-            let mut r = row().w_full().gap(3.0);
-            for &th in chunk {
-                let active = s.theme == th;
-                let thp = theme::palette(th);
-                let label = theme::theme_label(s.lang, th).to_string();
-                let chip = row()
-                    .key(format!("set-theme-{}", th.name()))
-                    .role("button")
-                    .label(&label)
-                    .h(28.0)
-                    .grow(1.0)
-                    .items_center()
-                    .justify_between()
-                    .padding(6.0)
-                    .radius(if sf.modern { sf.radius_xs } else { 4.0 })
-                    .fill(if active { p.accent.alpha(if p.dark { 0.24 } else { 0.15 }) } else if sf.modern { p.text.alpha(0.05) } else { t.control_off })
-                    .border(1.0, if active { p.accent } else { p.text.alpha(0.07) })
-                    .child(text(&label).font(type_::SECTION).color(if active { p.accent } else { t.text }))
-                    .child(
-                        el()
-                            .size(12.0, 12.0)
-                            .radius(if sf.modern { 6.0 } else { 2.0 })
-                            .fill(thp.accent)
-                            .border(1.0, p.bg.alpha(0.6)),
-                    )
-                    .on_press(move |s: &mut App| {
-                        s.theme = th;
-                        s.persist("theme", th.name());
-                    });
-                r = r.child(chip);
-            }
-            parts.push(r);
-        }
-
-        }
         if show_style {
-        // Surface style cards
+        // Surface style cards (before the theme grid so both stay above the fold at 600×420)
         parts.push(text(s.t("settings.style")).font(type_::SECTION).color(t.text).padding(2.0));
         let mut style_row = row().w_full().gap(4.0);
         for style in StyleChoice::ALL {
@@ -179,6 +146,64 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme) -> El {
             ));
         }
         parts.push(style_row);
+
+        }
+        if show_theme {
+        // Theme preview cards: a mini editor thumbnail (background, syntax bars, accent) + name.
+        parts.push(text(s.t("settings.theme")).font(type_::SECTION).color(t.text).padding(2.0));
+        let bar = |w: f32, color: rune::Color| el().w(w).h(2.5).radius(1.0).fill(color);
+        for chunk in ThemeChoice::ALL.chunks(2) {
+            let mut r = row().w_full().gap(4.0);
+            for &th in chunk {
+                let active = s.theme == th;
+                let thp = theme::palette(th);
+                let label = theme::theme_label(s.lang, th).to_string();
+                let tag = s.t(if thp.dark { "theme.dark_tag" } else { "theme.light_tag" });
+                let preview = row()
+                    .w_full()
+                    .h(22.0)
+                    .items_center()
+                    .gap(2.0)
+                    .padding(4.0)
+                    .radius(if sf.modern { 4.0 } else { 2.0 })
+                    .fill(thp.bg)
+                    .border(1.0, thp.border)
+                    .child(bar(10.0, thp.keyword))
+                    .child(bar(14.0, thp.string))
+                    .child(bar(8.0, thp.function))
+                    .child(el().grow(1.0))
+                    .child(el().size(5.0, 5.0).radius(2.5).fill(thp.accent));
+                let mut el_card = col()
+                    .key(format!("set-theme-{}", th.name()))
+                    .role("button")
+                    .label(&label)
+                    .grow(1.0)
+                    .gap(4.0)
+                    .padding(5.0)
+                    .radius(if sf.modern { sf.radius_xs } else { 4.0 })
+                    .fill(if active { p.accent.alpha(if p.dark { 0.22 } else { 0.14 }) } else if sf.modern { p.text.alpha(0.04) } else { t.control_off })
+                    .border(1.0, if active { p.accent } else { p.text.alpha(0.08) })
+                    .hover_fill(if sf.modern { p.text.alpha(0.08) } else { t.hover })
+                    .child(preview)
+                    .child(
+                        row()
+                            .w_full()
+                            .items_center()
+                            .justify_between()
+                            .child(text(&label).font(type_::SECTION).color(if active { p.accent } else { t.text }))
+                            .child(text(tag).font(type_::SECTION).color(t.text_secondary.alpha(0.7))),
+                    )
+                    .on_press(move |s: &mut App| {
+                        s.theme = th;
+                        s.persist("theme", th.name());
+                    });
+                if sf.modern {
+                    el_card = el_card.continuous_corners();
+                }
+                r = r.child(el_card);
+            }
+            parts.push(r);
+        }
 
         }
         if show_glass {
