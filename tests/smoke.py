@@ -577,6 +577,20 @@ CASES = [
         "value_lacks": ["let a"],
     },
     {
+        "name": "save all persists dirty buffers",
+        "events": [
+            *open_by_palette("alpha", 0.2),
+            click("editor", 0.9),
+            typed("Z", 1.1),
+            key("p", 1.5, cmd=True, shift=True),
+            typed("保存全部", 1.7),
+            key("Enter", 2.05),
+        ],
+        "at": 2.7,
+        "has": ["已保存全部修改"],
+        "value_has": ["Z"],
+    },
+    {
         "name": "reopen closed tab restores it with Ctrl+Shift+T",
         "events": [*open_by_palette("be"), key("w", 0.9, cmd=True), key("t", 1.3, cmd=True, shift=True)],
         "at": 1.8,

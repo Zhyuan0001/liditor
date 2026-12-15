@@ -34,6 +34,7 @@ pub const COMMANDS: &[CommandDef] = &[
     cmd!("open config file", "file"),
     cmd!("save", "file", "Ctrl+S"),
     cmd!("save as", "file", "Ctrl+Shift+S"),
+    cmd!("save all", "file"),
     cmd!("reload from disk", "file", "Ctrl+Shift+R"),
     cmd!("close tab", "file", "Ctrl+W"),
     cmd!("reopen closed tab", "file", "Ctrl+Shift+T"),
