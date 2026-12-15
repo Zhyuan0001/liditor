@@ -1,0 +1,13 @@
+[package]
+name = "liditor-ui"
+description = "Liditor's interface layer: i18n tables, themes and reusable Rune components"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+rune.workspace = true
+rune-kit.workspace = true
+liditor-core.workspace = true

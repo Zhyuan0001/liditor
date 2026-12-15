@@ -1,0 +1,1011 @@
+//! Application state, buffers, startup, polling and watching.
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use liditor_core::config::{AutoSaveMode, Config, Language, ThemeChoice};
+use liditor_core::encoding::{self, TextEncoding};
+use liditor_core::fold::{FoldRange, FoldState};
+use liditor_core::session::backup_path;
+use liditor_core::text::{Eol, markdown_sections, section_at};
+use liditor_lsp::protocol::HoverInfo;
+use liditor_lsp::LspClient;
+use liditor_ui::i18n::tr;
+use liditor_ui::theme;
+use rune::{FontSmoothing, TextEdit, Tx, Waker};
+
+use crate::files::{name_of, scan_files};
+use crate::menu::Menu;
+use crate::search_ops::{Find, Palette, Search};
+use crate::views::sidebar::SidebarTab;
+
+/// A font-smoothing choice in the cycle order of `Ctrl+Alt+A`; `aa == 0` means follow the system.
+pub(crate) const SMOOTH_PICKS: [(FontSmoothing, &str); 5] = [
+    (FontSmoothing::WindfoilChromium, "gray"),
+    (FontSmoothing::Windfoil, "dilated"),
+    (FontSmoothing::WindfoilRgb, "rgb"),
+    (FontSmoothing::Off, "off"),
+    (FontSmoothing::Slug, "slug"),
+];
+
+pub(crate) const AA_COUNT: usize = SMOOTH_PICKS.len() + 1;
+
+/// A jump target in the navigation history.
+#[derive(Clone, Debug)]
+pub(crate) struct Loc {
+    pub path: PathBuf,
+    pub line: u32,
+    pub col: u32,
+}
+
+/// One open buffer.
+pub(crate) struct Doc {
+    pub path: Option<PathBuf>,
+    pub name: String,
+    pub edit: TextEdit,
+    pub lang: Option<&'static str>,
+    pub saved: String,
+    pub dirty: bool,
+    /// mtime the buffer was last reconciled with; `None` before the first stat.
+    pub stamp: Option<SystemTime>,
+    pub eol: Eol,
+    pub bom: bool,
+    pub encoding: TextEncoding,
+    /// A file decoded lossily (not valid UTF-8, no encoding chosen) refuses to write over itself.
+    pub read_only: bool,
+    /// Disk and buffer both moved since the last reconcile: the next save would clobber.
+    pub conflict: bool,
+    /// Folding state for this buffer.
+    pub folds: Vec<FoldRange>,
+    pub fold_state: FoldState,
+    pub folds_dirty: bool,
+    /// Fold ranges reported by the language server (0-based lines, converted to our model).
+    pub lsp_folds: Vec<FoldRange>,
+    pub pinned: bool,
+    /// True while this tab is a reusable preview tab (single click in the tree / quick open).
+    pub preview: bool,
+}
+
+impl Doc {
+    pub(crate) fn new(path: Option<PathBuf>, name: String, text: String, lang: Option<&'static str>, eol: Eol, bom: bool, encoding: TextEncoding, read_only: bool) -> Doc {
+        let mut edit = TextEdit::new(text);
+        edit.set_line_home_end(true);
+        edit.set_caret(0);
+        let saved = if path.is_some() { edit.text.clone() } else { String::new() };
+        let dirty = path.is_none() && !edit.text.is_empty();
+        Doc {
+            path,
+            name,
+            edit,
+            lang,
+            saved,
+            dirty,
+            stamp: None,
+            eol,
+            bom,
+            encoding,
+            read_only,
+            conflict: false,
+            folds: Vec::new(),
+            fold_state: FoldState::new(),
+            folds_dirty: true,
+            lsp_folds: Vec::new(),
+            pinned: false,
+            preview: false,
+        }
+    }
+
+    pub(crate) fn is_markdown(&self) -> bool {
+        self.lang == Some("markdown") || self.name.to_lowercase().ends_with(".md")
+    }
+
+    /// Current 1-based (line, character column) of the primary caret for the status bar.
+    pub(crate) fn caret_line_col(&self) -> (usize, usize) {
+        let byte = self.edit.focus.min(self.edit.text.len());
+        let line = self.edit.line_of_byte(byte);
+        let (start, _) = liditor_core::text::line_bounds(&self.edit.text, line);
+        let col = self.edit.text[start..byte.min(self.edit.text.len())].chars().count() + 1;
+        (line + 1, col)
+    }
+}
+
+/// A prompt asking the user to pick an encoding either to reopen or to save the active buffer.
+pub(crate) struct EncodingPrompt {
+    /// True: reopen from disk with the chosen encoding. False: change the save encoding.
+    pub reopen: bool,
+}
+
+/// The rename-symbol input overlay: the new name and the symbol position it replaces.
+pub(crate) struct RenamePrompt {
+    pub input: TextEdit,
+    pub uri: String,
+    pub line: u32,
+    pub col: u32,
+}
+
+/// Completion popup state.
+pub(crate) struct CompletionState {
+    pub items: Vec<liditor_lsp::CompletionEntry>,
+    pub index: usize,
+}
+
+/// A list of jump targets shown in an overlay (references, definitions, peek).
+pub(crate) struct LocationList {
+    pub title_key: &'static str,
+    pub items: Vec<Loc>,
+    pub index: usize,
+}
+
+/// A single location previewed inline (Peek Definition).
+pub(crate) struct PeekState {
+    pub loc: Loc,
+    pub lines: Vec<String>,
+    /// Index inside `lines` of the target line.
+    pub focus: usize,
+}
+
+/// Outline item flattened for the sidebar.
+#[derive(Clone, Debug)]
+pub(crate) struct OutlineItem {
+    pub name: String,
+    pub line: u32,
+    pub depth: usize,
+    pub kind: u32,
+}
+
+/// Local-history browser state: the file and its snapshots (newest first).
+pub(crate) struct HistoryView {
+    pub path: PathBuf,
+    /// `(label, snapshot file)` pairs, newest first.
+    pub entries: Vec<(String, PathBuf)>,
+}
+
+/// A tab closed recently, kept for "Reopen Closed Tab".
+#[derive(Clone)]
+pub(crate) struct ClosedTab {
+    pub path: Option<PathBuf>,
+    pub text: String,
+}
+
+pub(crate) struct App {
+    // Workspace and buffers
+    pub root: PathBuf,
+    pub files: Vec<PathBuf>,
+    pub docs: Vec<Doc>,
+    pub active: usize,
+    pub split: Option<usize>,
+    pub tree_expanded: HashSet<PathBuf>,
+    pub tree_sel: Option<PathBuf>,
+    pub sidebar_tab: SidebarTab,
+    pub sidebar_open: bool,
+    pub outline_filter: String,
+
+    // UI overlays and chrome
+    pub menu: Option<Menu>,
+    pub settings_open: bool,
+    pub settings_search: TextEdit,
+    pub help_open: bool,
+    pub preview: bool,
+    pub preview_text: String,
+    pub preview_blocks: Vec<String>,
+    pub preview_doc: usize,
+    pub preview_section: usize,
+    pub preview_at: f64,
+    pub preview_dirty: bool,
+    pub preview_frac: f32,
+    pub palette: Option<Palette>,
+    pub find: Option<Find>,
+    pub find_history: Vec<String>,
+    pub search: Option<Search>,
+    pub goto: Option<TextEdit>,
+    pub ex: Option<TextEdit>,
+    pub save_as: Option<TextEdit>,
+    pub fs_prompt: Option<crate::files::FsPrompt>,
+    pub encoding_prompt: Option<EncodingPrompt>,
+    pub rename_prompt: Option<RenamePrompt>,
+    pub close_armed: Option<usize>,
+    pub closed_tabs: Vec<ClosedTab>,
+    pub note: String,
+
+    // Settings/state mirrored from config and session
+    pub config: Config,
+    pub theme: ThemeChoice,
+    pub lang: Language,
+    pub zoom: f32,
+    pub mono: usize,
+    pub wrap: bool,
+    pub aa: usize,
+    pub aa_dirty: bool,
+    pub recent_commands: Vec<String>,
+
+    // Vim state
+    pub vim: bool,
+    pub vim_mode: crate::vim_ops::VimMode,
+    pub vim_count: usize,
+    pub vim_pending: Option<char>,
+    pub vim_op: Option<(char, usize)>,
+    pub vim_obj_prefix: Option<char>,
+    pub vim_repeat: Option<crate::vim_ops::VimRepeat>,
+    pub vim_yank: String,
+    pub vim_yank_line: bool,
+    pub vim_anchor: Option<usize>,
+    pub vim_search: Option<String>,
+
+    // LSP
+    pub lsp: Vec<LspClient>,
+    pub lsp_tried: Vec<String>,
+    pub wake: Option<Waker>,
+    pub problems_open: bool,
+    pub problem_at: Option<usize>,
+    pub hover: Option<HoverInfo>,
+    pub hover_at: Option<f64>,
+    pub completions: Option<CompletionState>,
+    pub signature: Option<liditor_lsp::SignatureHelpInfo>,
+    pub outline: Vec<OutlineItem>,
+    pub outline_doc: Option<PathBuf>,
+    pub outline_requested: Option<String>,
+    pub locations: Option<LocationList>,
+    pub peek: Option<PeekState>,
+    pub code_actions: Option<Vec<liditor_lsp::CodeActionItem>>,
+    pub pending_folds_uri: Option<String>,
+    pub pending_symbols_uri: Option<String>,
+    pub folds_requested_uri: Option<String>,
+    pub pending_completion_item: Option<usize>,
+    pub pending_format_save: bool,
+    pub pending_focus: Option<String>,
+    pub pending_peek: bool,
+    pub pending_rename_pos: Option<(String, u32, u32)>,
+    pub recent_workspaces: Vec<PathBuf>,
+    pub git: crate::git::GitStatus,
+    pub git_at: f64,
+    pub workspace_symbols: Vec<liditor_lsp::protocol::WorkspaceSymbol>,
+    pub edit_stamp_pending: bool,
+    pub diff: rune_kit::diff::DiffState,
+    pub diff_open: bool,
+    pub history: Option<HistoryView>,
+    pub nav_back: Vec<Loc>,
+    pub nav_forward: Vec<Loc>,
+
+    // Timing
+    pub last_watch: f64,
+    pub last_fingerprint: String,
+    pub last_edit_at: f64,
+    pub pending_command: Option<String>,
+}
+
+impl App {
+    /// Translate a UI string key for the current interface language.
+    pub(crate) fn t(&self, key: &'static str) -> &'static str {
+        tr(self.lang, key)
+    }
+
+    pub(crate) fn is_zh(&self) -> bool {
+        self.lang.is_zh()
+    }
+
+    /// Record a workspace at the front of the recent list (max 10, newest first).
+    pub(crate) fn remember_workspace(&mut self, dir: PathBuf) {
+        self.recent_workspaces.retain(|p| p != &dir);
+        self.recent_workspaces.insert(0, dir);
+        self.recent_workspaces.truncate(10);
+    }
+
+    pub(crate) fn palette_colors(&self) -> theme::Palette {
+        theme::palette(self.theme)
+    }
+
+    pub(crate) fn tokens(&self) -> rune::tok::Theme {
+        theme::tokens(self.theme)
+    }
+
+    pub(crate) fn kit(&self) -> rune_kit::Kit {
+        theme::kit(self.theme)
+    }
+
+    pub(crate) fn current_smoothing(&self) -> (FontSmoothing, &'static str) {
+        if self.aa == 0 { system_smoothing() } else { SMOOTH_PICKS[self.aa - 1] }
+    }
+
+    pub(crate) fn cycle_aa(&mut self) {
+        self.aa = (self.aa + 1) % AA_COUNT;
+        self.aa_dirty = true;
+        let (_, label) = self.current_smoothing();
+        let shown = if self.aa == 0 { format!("auto ({label})") } else { label.to_string() };
+        self.note = format!("{}: {shown}", self.t("msg.font_smoothing"));
+    }
+
+    pub(crate) fn set_language(&mut self, lang: Language) {
+        self.lang = lang;
+        self.config.lang = lang;
+        Config::save_lang(lang);
+        self.note = self.t(if lang.is_zh() { "msg.language_zh" } else { "msg.language_en" }).to_string();
+    }
+
+    pub(crate) fn welcome_blank(&self) -> bool {
+        self.docs.get(self.active).is_some_and(|d| d.path.is_none() && d.edit.text.is_empty())
+    }
+}
+
+/// Read one system font-smoothing preference and cache it: X11 looks at `Xft.rgba` /
+/// `Xft.hintstyle`; Windows uses ClearType; macOS leaves it to CoreText.
+pub(crate) fn system_smoothing() -> (FontSmoothing, &'static str) {
+    static ONCE: std::sync::OnceLock<(FontSmoothing, &'static str)> = std::sync::OnceLock::new();
+    *ONCE.get_or_init(|| {
+        #[cfg(target_os = "macos")]
+        {
+            return (FontSmoothing::On, "system on");
+        }
+        #[cfg(target_os = "windows")]
+        {
+            return (FontSmoothing::ClearType, "system cleartype");
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            if let Ok(out) = std::process::Command::new("xrdb").arg("-query").output() {
+                let res = String::from_utf8_lossy(&out.stdout);
+                let mut rgba = None;
+                let mut hint = None;
+                for line in res.lines() {
+                    if let Some(v) = line.strip_prefix("Xft.rgba:") {
+                        rgba = Some(v.trim().to_string());
+                    }
+                    if let Some(v) = line.strip_prefix("Xft.hintstyle:") {
+                        hint = Some(v.trim().to_string());
+                    }
+                }
+                if matches!(rgba.as_deref(), Some("rgb" | "bgr" | "vrgb" | "vbgr")) {
+                    return (FontSmoothing::WindfoilRgb, "system rgb");
+                }
+                if matches!(hint.as_deref(), Some("hintslight")) {
+                    return (FontSmoothing::Hinted, "system hinted");
+                }
+            }
+        }
+        (FontSmoothing::WindfoilChromium, "system gray")
+    })
+}
+
+/// Startup: root from `LIDITOR_ROOT` / `EDITOR_ROOT` / cwd, config, first file and session restore.
+pub(crate) fn init() -> App {
+    let root = liditor_core::config::env_any(&["LIDITOR_ROOT", "EDITOR_ROOT"])
+        .map(PathBuf::from)
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_else(|| PathBuf::from("."));
+    let files = scan_files(&root);
+    let config = Config::load();
+    let mut app = App {
+        root: root.clone(),
+        files,
+        docs: Vec::new(),
+        active: 0,
+        split: None,
+        tree_expanded: HashSet::from([root.clone()]),
+        tree_sel: None,
+        sidebar_tab: SidebarTab::Explorer,
+        sidebar_open: true,
+        outline_filter: String::new(),
+        menu: None,
+        settings_open: false,
+        settings_search: {
+            let mut e = TextEdit::new(String::new());
+            e.set_single_line(true);
+            e
+        },
+        help_open: false,
+        preview: false,
+        preview_text: String::new(),
+        preview_blocks: Vec::new(),
+        preview_doc: usize::MAX,
+        preview_section: 0,
+        preview_at: 0.0,
+        preview_dirty: false,
+        preview_frac: 0.38,
+        palette: None,
+        find: None,
+        find_history: Vec::new(),
+        search: None,
+        goto: None,
+        ex: None,
+        save_as: None,
+        fs_prompt: None,
+        encoding_prompt: None,
+        rename_prompt: None,
+        close_armed: None,
+        closed_tabs: Vec::new(),
+        note: String::new(),
+        theme: config.theme,
+        lang: config.lang,
+        zoom: config.zoom,
+        mono: config.font,
+        wrap: config.wrap,
+        aa: 0,
+        aa_dirty: true,
+        recent_commands: Vec::new(),
+        vim: config.vim,
+        vim_mode: if config.vim { crate::vim_ops::VimMode::Normal } else { crate::vim_ops::VimMode::Insert },
+        vim_count: 0,
+        vim_pending: None,
+        vim_op: None,
+        vim_obj_prefix: None,
+        vim_repeat: None,
+        vim_yank: String::new(),
+        vim_yank_line: false,
+        vim_anchor: None,
+        vim_search: None,
+        lsp: Vec::new(),
+        lsp_tried: Vec::new(),
+        wake: None,
+        problems_open: false,
+        problem_at: None,
+        hover: None,
+        hover_at: None,
+        completions: None,
+        signature: None,
+        outline: Vec::new(),
+        outline_doc: None,
+        outline_requested: None,
+        locations: None,
+        peek: None,
+        code_actions: None,
+        pending_folds_uri: None,
+        pending_symbols_uri: None,
+        folds_requested_uri: None,
+        pending_completion_item: None,
+        pending_format_save: false,
+        pending_focus: None,
+        pending_peek: false,
+        pending_rename_pos: None,
+        recent_workspaces: Vec::new(),
+        git: crate::git::GitStatus::default(),
+        git_at: -10.0,
+        workspace_symbols: Vec::new(),
+        edit_stamp_pending: false,
+        diff: rune_kit::diff::DiffState::default(),
+        diff_open: false,
+        history: None,
+        nav_back: Vec::new(),
+        nav_forward: Vec::new(),
+        last_watch: 0.0,
+        last_fingerprint: String::new(),
+        last_edit_at: 0.0,
+        pending_command: None,
+        config,
+    };
+    // The session has the last word over config (it restores buffers, look and editor prefs).
+    app.restore_session();
+    app.remember_workspace(root.clone());
+    if app.docs.is_empty() {
+        let first = app
+            .files
+            .iter()
+            .find(|p| p.extension().and_then(|e| e.to_str()) == Some("md"))
+            .or(app.files.first())
+            .cloned();
+        match first {
+            Some(p) => app.open(&p),
+            None => app.new_doc(),
+        }
+    }
+    app.sync_preview();
+    app.refresh_outline();
+    app
+}
+
+pub(crate) fn setup(s: &mut App, wake: Waker) {
+    s.wake = Some(wake);
+    s.ensure_lsp();
+}
+
+impl App {
+    pub(crate) fn open(&mut self, path: &Path) {
+        if let Some(i) = self.docs.iter().position(|d| d.path.as_deref() == Some(path)) {
+            self.activate(i);
+            self.tree_sel = Some(path.to_path_buf());
+            return;
+        }
+        let decoded = match encoding::read_file(path, None) {
+            Ok(v) => v,
+            Err(e) => {
+                self.note = format!("{} {}: {e}", self.t("msg.cannot_open"), name_of(path));
+                return;
+            }
+        };
+        let lang = doc_language(path, &decoded.text);
+        let name = name_of(path);
+        let mut doc = Doc::new(Some(path.to_path_buf()), name, decoded.text, lang, decoded.eol, decoded.bom, decoded.encoding, decoded.lossy);
+        doc.edit.set_line_home_end(true);
+        doc.edit.set_caret(0);
+        doc.stamp = std::fs::metadata(path).ok().and_then(|m| m.modified().ok());
+        self.docs.push(doc);
+        let idx = self.docs.len() - 1;
+        self.active = idx;
+        self.palette = None;
+        self.tree_sel = Some(path.to_path_buf());
+        if self.docs[idx].read_only {
+            self.note = self.t("msg.read_only_non_utf8").to_string();
+        }
+        self.after_activate();
+    }
+
+    /// Switch the active tab and refresh derived view state (preview, outline, LSP).
+    pub(crate) fn activate(&mut self, i: usize) {
+        if i >= self.docs.len() || i == self.active {
+            return;
+        }
+        self.active = i;
+        self.close_armed = None;
+        self.after_activate();
+    }
+
+    pub(crate) fn after_activate(&mut self) {
+        self.sync_preview();
+        self.refresh_outline();
+        self.ensure_lsp();
+        self.mark_folds_dirty(self.active);
+    }
+
+    /// Open a buffer, optionally as a reusable preview tab (single click in tree/quick open).
+    pub(crate) fn open_preview(&mut self, path: &Path) {
+        if let Some(i) = self.docs.iter().position(|d| d.path.as_deref() == Some(path)) {
+            self.activate(i);
+            self.tree_sel = Some(path.to_path_buf());
+            return;
+        }
+        let existing_preview = self.docs.iter().position(|d| d.preview && !d.dirty && !d.pinned);
+        if let Some(i) = existing_preview {
+            if let Some(old_path) = self.docs[i].path.clone() {
+                let _ = std::fs::remove_file(backup_path(&self.session_path(), &old_path.to_string_lossy()));
+            }
+            let before = self.docs.len();
+            self.open(path);
+            if self.docs.len() == before + 1 && i < before {
+                // Move the freshly opened buffer into the slot the old preview tab occupied.
+                let fresh = self.docs.remove(self.docs.len() - 1);
+                let mut fresh = fresh;
+                fresh.preview = true;
+                self.docs[i] = fresh;
+                self.active = i;
+                self.after_activate();
+            }
+            return;
+        }
+        let before = self.docs.len();
+        self.open(path);
+        if self.docs.len() == before + 1 {
+            if let Some(d) = self.docs.last_mut() {
+                d.preview = true;
+            }
+        }
+    }
+
+    /// Pin the active preview tab (editing or double activation turns it into a normal tab).
+    pub(crate) fn pin_active(&mut self) {
+        if let Some(d) = self.docs.get_mut(self.active) {
+            d.preview = false;
+        }
+    }
+
+    pub(crate) fn save(&mut self) {
+        let Some(doc) = self.docs.get(self.active) else { return };
+        let Some(path) = doc.path.clone() else {
+            let mut input = TextEdit::new(self.root.join("untitled.md").to_string_lossy().to_string());
+            input.set_single_line(true);
+            self.save_as = Some(input);
+            return;
+        };
+        self.save_path(path);
+    }
+
+    /// Write the active buffer to `path`, honouring its EOL, BOM and encoding, then adopt the
+    /// path and name so Save As turns an untitled buffer into a real file.
+    pub(crate) fn save_path(&mut self, path: PathBuf) {
+        let (mut text, eol, bom, encoding, read_only) = match self.docs.get(self.active) {
+            Some(doc) => (doc.edit.text.clone(), doc.eol, doc.bom, doc.encoding, doc.read_only),
+            None => return,
+        };
+        if read_only {
+            self.note = self.t("msg.read_only_refuse").to_string();
+            return;
+        }
+        if self.config.trim_on_save {
+            if let Some(trimmed) = liditor_core::text::trim_trailing_whitespace(&text) {
+                text = trimmed;
+                let caret = self.docs[self.active].edit.focus;
+                let d = &mut self.docs[self.active];
+                d.edit.set_selection(0, d.edit.text.len());
+                d.edit.insert(&text);
+                d.edit.set_caret(caret.min(d.edit.text.len()));
+            }
+        }
+        if let Err(e) = encoding::write_file(&path, &text, eol, bom, encoding) {
+            self.note = format!("{}: {e}", self.t("msg.save_failed"));
+            return;
+        }
+        let name = name_of(&path);
+        let lang = doc_language(&path, &text);
+        let saved_name;
+        {
+            let doc = &mut self.docs[self.active];
+            doc.path = Some(path.clone());
+            doc.name = name;
+            doc.lang = lang;
+            doc.saved = text.clone();
+            doc.dirty = false;
+            doc.conflict = false;
+            doc.read_only = false;
+            doc.preview = false;
+            doc.stamp = std::fs::metadata(&path).ok().and_then(|m| m.modified().ok());
+            saved_name = doc.name.clone();
+        }
+        self.note = format!("{} {saved_name}", self.t("msg.saved"));
+        self.save_as = None;
+        let _ = std::fs::remove_file(backup_path(&self.session_path(), &path.to_string_lossy()));
+        self.save_local_history(&path, &text);
+        self.save_session();
+        self.notify_saved(&path, &text);
+        if self.pending_format_save {
+            self.pending_format_save = false;
+            self.format_document();
+        }
+    }
+
+    pub(crate) fn close(&mut self, i: usize) {
+        if i >= self.docs.len() {
+            return;
+        }
+        if self.docs.len() <= 1 {
+            self.note = self.t("msg.last_tab").to_string();
+            return;
+        }
+        if self.docs[i].dirty && self.close_armed != Some(i) {
+            self.close_armed = Some(i);
+            self.note = format!("{} — {}", self.docs[i].name, self.t("msg.unsaved_close"));
+            return;
+        }
+        self.close_armed = None;
+        let doc = self.docs.remove(i);
+        if let Some(p) = &doc.path {
+            let _ = std::fs::remove_file(backup_path(&self.session_path(), &p.to_string_lossy()));
+        }
+        self.closed_tabs.push(ClosedTab { path: doc.path.clone(), text: doc.edit.text.clone() });
+        if self.closed_tabs.len() > 20 {
+            self.closed_tabs.remove(0);
+        }
+        if let Some(p) = &doc.path {
+            self.notify_closed(p);
+        }
+        if self.active >= self.docs.len() {
+            self.active = self.docs.len() - 1;
+        }
+        if self.split == Some(i) {
+            self.split = None;
+        } else if let Some(sp) = self.split {
+            if sp > i {
+                self.split = Some(sp - 1);
+            }
+        }
+        self.after_activate();
+    }
+
+    /// Close clean tabs other than the active one for which `should_close` holds. Tab indices
+    /// are the indices before any closing starts. The active tab stays active.
+    pub(crate) fn close_clean_tabs(&mut self, mut should_close: impl FnMut(usize) -> bool) {
+        let active_key = self.docs.get(self.active).map(|d| (d.path.clone(), d.name.clone()));
+        let mut selected: Vec<usize> = Vec::new();
+        for i in 0..self.docs.len() {
+            if i == self.active || i >= self.docs.len() {
+                continue;
+            }
+            if should_close(i) && !self.docs[i].dirty {
+                selected.push(i);
+            }
+        }
+        for i in selected.into_iter().rev() {
+            if i >= self.docs.len() || i == self.active || self.docs.len() <= 1 {
+                continue;
+            }
+            let doc = self.docs.remove(i);
+            if let Some(p) = &doc.path {
+                let _ = std::fs::remove_file(backup_path(&self.session_path(), &p.to_string_lossy()));
+            }
+            self.closed_tabs.push(ClosedTab { path: doc.path.clone(), text: doc.edit.text.clone() });
+            if self.closed_tabs.len() > 20 {
+                self.closed_tabs.remove(0);
+            }
+            if let Some(sp) = self.split {
+                if sp == i {
+                    self.split = None;
+                } else if sp > i {
+                    self.split = Some(sp - 1);
+                }
+            }
+        }
+        if let Some((path, name)) = active_key {
+            if let Some(pos) = self.docs.iter().position(|d| d.path == path && d.name == name) {
+                self.active = pos;
+            }
+        }
+        if self.active >= self.docs.len() {
+            self.active = self.docs.len().saturating_sub(1);
+        }
+        self.save_session();
+        self.after_activate();
+    }
+
+    pub(crate) fn reopen_closed_tab(&mut self) {
+        let Some(tab) = self.closed_tabs.pop() else { return };
+        match tab.path {
+            Some(p) if p.is_file() => {
+                self.open(&p);
+            }
+            Some(p) => {
+                self.new_doc_with(tab.text, Some(name_of(&p)));
+            }
+            None => self.new_doc_with(tab.text, None),
+        }
+    }
+
+    pub(crate) fn new_doc(&mut self) {
+        self.new_doc_with(String::new(), None);
+    }
+
+    pub(crate) fn new_doc_with(&mut self, text: String, recovered_name: Option<String>) {
+        let n = self.docs.len() + 1;
+        let mut edit = TextEdit::new(text);
+        edit.set_line_home_end(true);
+        edit.set_caret(0);
+        let saved = String::new();
+        let dirty = !edit.text.is_empty();
+        let lang = Some("markdown");
+        let name = recovered_name.unwrap_or_else(|| format!("untitled-{n}.md"));
+        self.docs.push(Doc {
+            path: None,
+            name,
+            edit,
+            lang,
+            saved,
+            dirty,
+            stamp: None,
+            eol: Eol::Lf,
+            bom: false,
+            encoding: TextEncoding::Utf8,
+            read_only: false,
+            conflict: false,
+            folds: Vec::new(),
+            fold_state: FoldState::new(),
+            folds_dirty: true,
+            lsp_folds: Vec::new(),
+            pinned: false,
+            preview: false,
+        });
+        self.active = self.docs.len() - 1;
+        self.after_activate();
+    }
+
+    pub(crate) fn caret(&self) -> (usize, usize) {
+        match self.docs.get(self.active) {
+            Some(d) => d.caret_line_col(),
+            None => (1, 1),
+        }
+    }
+
+    /// Switch the workspace root without restarting the window. Language servers are dropped and
+    /// restarted for the new root on the next frame.
+    pub(crate) fn switch_root(&mut self, dir: PathBuf) {
+        if !dir.is_dir() {
+            self.note = format!("{}: {}", self.t("msg.not_a_folder"), dir.to_string_lossy());
+            return;
+        }
+        for client in self.lsp.iter_mut() {
+            if let Some(wake) = &self.wake {
+                let _ = wake;
+            }
+            client.shutdown();
+        }
+        self.lsp.clear();
+        self.lsp_tried.clear();
+        self.docs.clear();
+        self.active = 0;
+        self.split = None;
+        self.root = dir;
+        self.remember_workspace(self.root.clone());
+        self.files = scan_files(&self.root);
+        self.tree_expanded = HashSet::from([self.root.clone()]);
+        self.tree_sel = None;
+        self.find = None;
+        self.search = None;
+        self.palette = None;
+        self.locations = None;
+        self.peek = None;
+        self.problems_open = false;
+        self.outline.clear();
+        self.outline_doc = None;
+        let first = self
+            .files
+            .iter()
+            .find(|p| p.extension().and_then(|e| e.to_str()) == Some("md"))
+            .or(self.files.first())
+            .cloned();
+        match first {
+            Some(p) => self.open(&p),
+            None => self.new_doc(),
+        }
+        let folder = self.root.file_name().and_then(|n| n.to_str()).unwrap_or("folder").to_string();
+        self.note = format!("{} {folder} ({} {})", self.t("msg.opened"), self.files.len(), self.t("msg.text_files"));
+        self.save_session();
+    }
+
+    pub(crate) fn toggle_split(&mut self) {
+        if self.split.is_some() {
+            self.split = None;
+            self.note = "split closed".into();
+            return;
+        }
+        let other = (0..self.docs.len()).find(|i| *i != self.active);
+        match other {
+            Some(i) => {
+                self.split = Some(i);
+                self.note = "split: side by side".into();
+            }
+            None => self.note = "need a second tab for split".into(),
+        }
+    }
+}
+
+/// The markdown preview follows the active buffer: rebuild sections only when the text moved.
+impl App {
+    pub(crate) fn sync_preview(&mut self) {
+        let text = self.docs.get(self.active).map(|d| d.edit.text.clone()).unwrap_or_default();
+        self.preview_text = text.clone();
+        self.preview_blocks = markdown_sections(&text).into_iter().map(|(_, c)| c).collect();
+        self.preview_doc = self.active;
+        self.preview_section = 0;
+        self.preview_dirty = false;
+    }
+}
+
+impl App {
+    /// Reconcile buffers with disk and refresh the file list every second.
+    pub(crate) fn watch_disk(&mut self, t: f64) -> bool {
+        if t - self.last_watch < 1.0 {
+            return false;
+        }
+        self.last_watch = t;
+        let mut changed = false;
+        for i in 0..self.docs.len() {
+            let Some(path) = self.docs[i].path.clone() else { continue };
+            let Ok(meta) = std::fs::metadata(&path) else { continue };
+            let stamp = meta.modified().ok();
+            if self.docs[i].stamp == stamp {
+                continue;
+            }
+            if self.docs[i].dirty {
+                self.docs[i].stamp = stamp;
+                self.docs[i].conflict = true;
+                let name = self.docs[i].name.clone();
+                self.note = format!("{name} {}", self.t("msg.disk_changed"));
+            } else {
+                changed |= self.reload_from_disk(i);
+            }
+        }
+        let files = scan_files(&self.root);
+        if files != self.files {
+            self.files = files;
+            changed = true;
+        }
+        changed
+    }
+
+    /// Auto save after the configured delay or on focus loss.
+    pub(crate) fn maybe_autosave(&mut self, t: f64, force: bool) {
+        let mode = self.config.auto_save;
+        if mode == AutoSaveMode::Off {
+            return;
+        }
+        let Some(doc) = self.docs.get(self.active) else { return };
+        if !doc.dirty || doc.path.is_none() || doc.read_only {
+            return;
+        }
+        let due = match mode {
+            AutoSaveMode::Off => false,
+            AutoSaveMode::OnFocusChange => force,
+            AutoSaveMode::AfterDelay => t - self.last_edit_at >= (self.config.auto_save_delay_ms as f64 / 1000.0),
+        };
+        if due {
+            self.save();
+        }
+    }
+}
+
+/// Poll: drain pending commands, apply settings, watch disk/session, refresh preview, drive LSP.
+pub(crate) fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
+    let mut changed = false;
+    if let Some(key) = s.pending_focus.take() {
+        tx.focus(&key, false);
+        changed = true;
+    }
+    if s.edit_stamp_pending {
+        s.edit_stamp_pending = false;
+        s.last_edit_at = t;
+    }
+    if let Some(name) = s.pending_command.take() {
+        s.palette = None;
+        s.run_command(&name, tx);
+        if s.pending_focus.is_none() && !crate::keys::typing_in_overlay(s) && s.rename_prompt.is_none() && s.encoding_prompt.is_none() {
+            tx.focus("editor", false);
+        }
+        changed = true;
+    }
+    if s.aa_dirty {
+        tx.set_font_smoothing(s.current_smoothing().0);
+        s.aa_dirty = false;
+        changed = true;
+    }
+    changed |= s.watch_disk(t);
+    s.maybe_autosave(t, false);
+    let fingerprint = s.fingerprint();
+    if fingerprint != s.last_fingerprint {
+        s.last_fingerprint = fingerprint;
+        s.save_session();
+    }
+    // Preview: one comparison per 0.18 s when visible; rebuild only when the text moved.
+    if s.preview_doc != s.active {
+        s.sync_preview();
+        changed = true;
+    } else if s.preview && t - s.preview_at > 0.18 {
+        s.preview_at = t;
+        let stale = s.docs.get(s.active).map(|d| d.edit.text != s.preview_text).unwrap_or(false);
+        if stale || s.preview_dirty {
+            let text = s.docs.get(s.active).map(|d| d.edit.text.clone()).unwrap_or_default();
+            s.preview_text = text.clone();
+            s.preview_blocks = markdown_sections(&text).into_iter().map(|(_, c)| c).collect();
+            s.preview_dirty = false;
+            changed = true;
+        }
+    }
+    if s.preview {
+        if let Some(d) = s.docs.get(s.active) {
+            let sec = section_at(&d.edit.text, d.edit.focus);
+            if sec != s.preview_section {
+                s.preview_section = sec;
+                tx.scroll_into_view(format!("preview-sec-{sec}"));
+                changed = true;
+            }
+        }
+    }
+    s.ensure_lsp();
+    changed |= s.pump_lsp(t);
+    if t - s.git_at >= 2.0 {
+        s.git_at = t;
+        let fresh = crate::git::read_status(&s.root);
+        if fresh != s.git {
+            s.git = fresh;
+            changed = true;
+        }
+    }
+    changed |= s.refresh_folds();
+    changed |= s.poll_search();
+    changed
+}
+
+/// Which language to announce for a buffer: Rune's syntax registry, with MATLAB/Objective-C
+/// disambiguated by content for `.m` files.
+pub(crate) fn doc_language(path: &Path, text: &str) -> Option<&'static str> {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    if ext.eq_ignore_ascii_case("m") && looks_like_matlab(text) {
+        return Some("matlab");
+    }
+    rune_kit::syntax::lang_for_path(&path.to_string_lossy())
+}
+
+pub(crate) fn looks_like_matlab(text: &str) -> bool {
+    let head: String = text.chars().take(4096).collect();
+    if head.contains("#import") || head.contains("#include") || head.contains("@interface") || head.contains("@implementation") {
+        return false;
+    }
+    head.lines().map(str::trim_start).any(|l| {
+        let w = l.split_whitespace().next().unwrap_or("");
+        w == "function" || w == "classdef" || w == "end" || w.starts_with('%') || l.ends_with("...")
+    })
+}

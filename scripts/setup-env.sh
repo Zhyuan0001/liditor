@@ -12,7 +12,7 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO="${REPO:-$HERE/../../rune}"
+PROJECT="${PROJECT:-$HERE/..}"
 ENV_DIR="${ENV_DIR:-$HOME/rune-env}"
 TOOLCHAIN="${TOOLCHAIN:-1.99.1}"   # 与 rust-toolchain.toml / rune 保持一致
 DEB_URL="${DEB_URL:-http://mirrors.aliyun.com/ubuntu/pool/main/m/mesa/mesa-vulkan-drivers_23.2.1-1ubuntu3.1~22.04.4_amd64.deb}"
@@ -71,9 +71,9 @@ done
 
 log "自检"
 . "$ENV_DIR/env.sh"
-if [ -x "$REPO/target/debug/editor-lite" ]; then
-  ( cd "$REPO" && EDITOR_ROOT=. EDITOR_LSP=off ./target/debug/editor-lite --size 600x420 --at 0.6 --snap /tmp/editor-lite-env.png )
-  ls -lh /tmp/editor-lite-env.png && echo "OK：无 sudo / 无 GPU 也能出图"
+if [ -x "$PROJECT/target/debug/liditor" ]; then
+  ( cd "$PROJECT" && LIDITOR_ROOT=. LIDITOR_LSP=off ./target/debug/liditor --size 600x420 --at 0.6 --snap /tmp/liditor-env.png )
+  ls -lh /tmp/liditor-env.png && echo "OK：无 sudo / 无 GPU 也能出图"
 else
-  echo "还没构建 editor-lite，构建后再跑：cargo build && ./target/debug/editor-lite --snap /tmp/x.png"
+  echo "还没构建 liditor，构建后再跑：cargo build -p liditor-app && ./target/debug/liditor --snap /tmp/x.png"
 fi

@@ -1,0 +1,490 @@
+//! Key matching and dispatch. App-level shortcuts share the command ids from
+//! `liditor_ui::commands`, user overrides from `[keys]` run first, and the editor's own callback
+//! handles keys that Rune's text field would otherwise consume (`Alt+Left/Right/Up/Down`).
+
+use rune::{Key, KeyEvent, Tx};
+
+use crate::app::App;
+use crate::files::{mono_family, open_save_as, pick_file, pick_folder, SANS_FONTS};
+use crate::search_ops::{Palette, Search};
+use crate::vim_ops::VimMode;
+
+/// True when a key event matches a shortcut string like `"Ctrl+Shift+P"`.
+pub(crate) fn key_matches(e: &KeyEvent, combo: &str) -> bool {
+    let mut want = combo.split('+').map(|p| p.trim().to_ascii_lowercase()).collect::<Vec<_>>();
+    let key = want.pop().unwrap_or_default();
+    let ctrl = want.iter().any(|m| m == "ctrl");
+    let shift = want.iter().any(|m| m == "shift");
+    let alt = want.iter().any(|m| m == "alt");
+    let name = match &e.key {
+        Key::Text(t) if t == " " => "space".into(),
+        Key::Text(t) => t.to_ascii_lowercase(),
+        Key::Escape => "esc".into(),
+        Key::Enter => "enter".into(),
+        Key::Tab => "tab".into(),
+        Key::Backspace => "backspace".into(),
+        Key::Delete => "delete".into(),
+        Key::Up => "up".into(),
+        Key::Down => "down".into(),
+        Key::Left => "left".into(),
+        Key::Right => "right".into(),
+        Key::Function(n) => format!("f{n}"),
+        _ => return false,
+    };
+    let named = match name.as_str() {
+        "esc" => key == "escape" || key == "esc",
+        "enter" => key == "enter" || key == "return",
+        _ => key == name,
+    };
+    named && e.mods.ctrl == ctrl && e.mods.shift == shift && e.mods.alt == alt
+}
+
+/// Ctrl/Cmd + a character, with or without Shift/Alt as checked by the caller.
+fn ctrl_char(e: &KeyEvent, ch: char) -> bool {
+    let typed = matches!(&e.key, Key::Text(t) if (e.mods.cmd || e.mods.ctrl) && t.eq_ignore_ascii_case(&ch.to_string()));
+    e.is_command(ch) || typed
+}
+
+/// A text input owns the keyboard: the `:` line, find/replace, project search, the palette,
+/// go-to-line, save-as, the file-tree prompts and the rename prompt.
+pub(crate) fn typing_in_overlay(s: &App) -> bool {
+    s.ex.is_some()
+        || s.find.is_some()
+        || s.search.is_some()
+        || s.palette.is_some()
+        || s.goto.is_some()
+        || s.save_as.is_some()
+        || s.fs_prompt.is_some()
+        || s.rename_prompt.is_some()
+}
+
+fn open_palette(s: &mut App, tx: &mut Tx, commands: bool) {
+    s.palette = Some(Palette::new(commands));
+    tx.focus("palette-input", false);
+}
+
+pub(crate) fn on_key(s: &mut App, e: &KeyEvent, tx: &mut Tx) -> bool {
+    // 1. An open menu swallows Escape.
+    if s.menu.is_some() && matches!(e.key, Key::Escape) {
+        s.menu = None;
+        return true;
+    }
+    // 2. User key overrides from `config.toml` `[keys]`.
+    let mut custom = None;
+    for (combo, action) in &s.config.keys {
+        if key_matches(e, combo) {
+            custom = Some(action.clone());
+            break;
+        }
+    }
+    if let Some(action) = custom {
+        s.run_command(&action, tx);
+        return true;
+    }
+    // 3. Overlay dismiss keys (the overlay inputs handle their own typing/Escape; these cover
+    //    just the mouse-driven ones).
+    if matches!(e.key, Key::Escape) {
+        if s.completions.take().is_some() {
+            return true;
+        }
+        if s.hover.take().is_some() {
+            return true;
+        }
+        if s.peek.take().is_some() {
+            return true;
+        }
+        if s.locations.take().is_some() {
+            return true;
+        }
+        if s.code_actions.take().is_some() {
+            return true;
+        }
+        if s.signature.take().is_some() {
+            return true;
+        }
+        if s.encoding_prompt.take().is_some() {
+            return true;
+        }
+        if s.diff_open {
+            s.diff_open = false;
+            return true;
+        }
+        if s.history.take().is_some() {
+            return true;
+        }
+        // Overlays whose inputs usually handle Escape themselves also close from anywhere
+        // (e.g. after clicking a button inside the project search panel).
+        if s.search.is_some() {
+            s.cancel_project_search();
+            s.search = None;
+            tx.focus("editor", false);
+            return true;
+        }
+        if s.palette.is_some() {
+            s.palette = None;
+            tx.focus("editor", false);
+            return true;
+        }
+        if s.find.is_some() {
+            s.find = None;
+            tx.focus("editor", false);
+            return true;
+        }
+    }
+    // Lists driven by the mouse also answer Enter/Up/Down so they stay keyboard reachable.
+    if s.locations.is_some() {
+        match e.key {
+            Key::Down => {
+                if let Some(l) = &mut s.locations {
+                    l.index = (l.index + 1).min(l.items.len().saturating_sub(1));
+                }
+                return true;
+            }
+            Key::Up => {
+                if let Some(l) = &mut s.locations {
+                    l.index = l.index.saturating_sub(1);
+                }
+                return true;
+            }
+            Key::Enter => {
+                let idx = s.locations.as_ref().map(|l| l.index).unwrap_or(0);
+                s.accept_location(idx);
+                tx.focus("editor", false);
+                return true;
+            }
+            _ => {}
+        }
+    }
+    if s.code_actions.is_some() && matches!(e.key, Key::Enter) {
+        s.apply_code_action_at(0);
+        tx.focus("editor", false);
+        return true;
+    }
+    // 4. Completion popup keys take priority over editor typing.
+    if s.completions.is_some() {
+        match e.key {
+            Key::Enter | Key::Tab => {
+                let idx = s.completions.as_ref().map(|c| c.index).unwrap_or(0);
+                s.accept_completion(idx);
+                return true;
+            }
+            Key::Up => {
+                s.request_completion_resolve(s.completions.as_ref().map(|c| c.index).unwrap_or(0));
+                s.move_completion(-1);
+                return true;
+            }
+            Key::Down => {
+                s.request_completion_resolve(s.completions.as_ref().map(|c| c.index).unwrap_or(0));
+                s.move_completion(1);
+                return true;
+            }
+            Key::Escape => {
+                s.completions = None;
+                return true;
+            }
+            _ => {}
+        }
+    }
+    // 5. Soft tabs (Tab / Shift+Tab) in the editor, never in overlays or Vim normal mode.
+    if matches!(e.key, Key::Tab) && !e.mods.ctrl && !e.mods.alt && !typing_in_overlay(s) && (!s.vim || s.vim_mode == VimMode::Insert) && !matches!(e.mods.shift, _ if s.menu.is_some()) {
+        if !e.mods.shift {
+            s.insert_soft_tab();
+        } else {
+            s.unindent_current_line();
+        }
+        return true;
+    }
+    // 6. Vim normal/visual mode.
+    if s.vim && !typing_in_overlay(s) && s.vim_cmd(e, tx) {
+        return true;
+    }
+    // 7. Function keys.
+    if let Key::Function(n) = e.key {
+        match n {
+            1 => {
+                open_palette(s, tx, true);
+                return true;
+            }
+            2 => {
+                s.run_command("rename symbol", tx);
+                return true;
+            }
+            8 => {
+                if !s.diag_list().is_empty() {
+                    let delta = if e.mods.shift { -1 } else { 1 };
+                    s.step_diagnostic(delta, e.mods.shift);
+                    tx.focus("editor", false);
+                }
+                return true;
+            }
+            12 => {
+                if e.mods.shift {
+                    s.request_references();
+                } else if e.mods.ctrl || e.mods.cmd {
+                    s.request_implementation();
+                } else if e.mods.alt {
+                    s.request_peek_definition();
+                } else {
+                    s.request_definition();
+                }
+                return true;
+            }
+            _ => {}
+        }
+    }
+    // 8. Ctrl/Alt shortcuts.
+    if e.mods.alt && !e.mods.ctrl && !e.mods.cmd && !e.mods.logo {
+        if matches!(e.key, Key::Left) {
+            s.nav_back();
+            return true;
+        }
+        if matches!(e.key, Key::Right) {
+            s.nav_forward();
+            return true;
+        }
+        if matches!(e.key, Key::Up) && !e.mods.shift && !s.vim {
+            s.move_current_line(-1);
+            return true;
+        }
+        if matches!(e.key, Key::Down) && !e.mods.shift && !s.vim {
+            s.move_current_line(1);
+            return true;
+        }
+        if matches!(e.key, Key::Down) && e.mods.shift {
+            s.duplicate_current_line();
+            return true;
+        }
+        if let Key::Text(t) = &e.key {
+            if t.eq_ignore_ascii_case("z") && !e.mods.shift {
+                s.wrap = !s.wrap;
+                return true;
+            }
+        }
+    }
+    if (e.mods.cmd || e.mods.ctrl) && e.mods.alt {
+        if ctrl_char(e, 'a') && !e.mods.shift {
+            s.cycle_aa();
+            return true;
+        }
+        if ctrl_char(e, 'f') && !e.mods.shift {
+            s.mono = (s.mono + 1) % liditor_core::config::MONO_NAMES.len();
+            tx.set_font_families(SANS_FONTS, mono_family(s.mono));
+            return true;
+        }
+        if ctrl_char(e, 'v') && !e.mods.shift {
+            s.run_command("toggle vim mode", tx);
+            return true;
+        }
+        if matches!(e.key, Key::Up) {
+            if s.add_caret_above() {
+                tx.focus("editor", false);
+            }
+            return true;
+        }
+        if matches!(e.key, Key::Down) {
+            if s.add_caret_below() {
+                tx.focus("editor", false);
+            }
+            return true;
+        }
+        if ctrl_char(e, 't') && !e.mods.shift {
+            s.run_command("workspace symbol", tx);
+            return true;
+        }
+    }
+    if e.mods.ctrl || e.mods.cmd {
+        // Ctrl+Shift combos first, so they never fall into their unshifted siblings.
+        if ctrl_char(e, 'p') && e.mods.shift {
+            open_palette(s, tx, true);
+            return true;
+        }
+        if ctrl_char(e, 'p') && !e.mods.shift && !e.mods.alt {
+            open_palette(s, tx, false);
+            return true;
+        }
+        if ctrl_char(e, 's') && e.mods.shift {
+            open_save_as(s, tx);
+            return true;
+        }
+        if ctrl_char(e, 's') && !e.mods.shift && !e.mods.alt {
+            s.run_command("save", tx);
+            return true;
+        }
+        if ctrl_char(e, 'f') && e.mods.shift && !e.mods.alt {
+            s.search = Some(Search::new());
+            tx.focus("search-input", false);
+            return true;
+        }
+        if ctrl_char(e, 'h') && e.mods.shift && !e.mods.alt {
+            s.search = Some(Search::with_replace(true));
+            tx.focus("search-input", false);
+            return true;
+        }
+        if ctrl_char(e, 'f') && !e.mods.shift && !e.mods.alt {
+            s.open_find(false, tx);
+            return true;
+        }
+        if ctrl_char(e, 'h') && !e.mods.shift && !e.mods.alt {
+            s.open_find(true, tx);
+            return true;
+        }
+        if ctrl_char(e, 'r') && e.mods.shift {
+            s.run_command("reload from disk", tx);
+            return true;
+        }
+        if ctrl_char(e, 'r') && !e.mods.shift {
+            s.run_command("go to symbol", tx);
+            return true;
+        }
+        if ctrl_char(e, 'm') && e.mods.shift {
+            s.run_command("problems panel", tx);
+            return true;
+        }
+        if ctrl_char(e, 'g') && !e.mods.shift && !e.mods.alt {
+            s.run_command("go to line", tx);
+            return true;
+        }
+        if ctrl_char(e, 't') && e.mods.shift {
+            s.run_command("reopen closed tab", tx);
+            return true;
+        }
+        if ctrl_char(e, 't') && !e.mods.shift {
+            s.run_command("toggle theme", tx);
+            return true;
+        }
+        if ctrl_char(e, 'e') && !e.mods.shift && !e.mods.alt {
+            s.run_command("toggle preview", tx);
+            return true;
+        }
+        if ctrl_char(e, 'k') && e.mods.shift {
+            s.run_command("delete line", tx);
+            return true;
+        }
+        if ctrl_char(e, 'k') && !e.mods.shift {
+            s.run_command("hover info", tx);
+            return true;
+        }
+        if ctrl_char(e, 'd') && e.mods.shift {
+            s.run_command("select all occurrences", tx);
+            return true;
+        }
+        if ctrl_char(e, 'd') && !e.mods.shift {
+            s.run_command("select next occurrence", tx);
+            return true;
+        }
+        if ctrl_char(e, 'u') && !e.mods.shift && s.cursor_count() > 1 {
+            s.run_command("undo last cursor", tx);
+            return true;
+        }
+        if ctrl_char(e, '/') && !e.mods.shift {
+            s.run_command("toggle comment", tx);
+            return true;
+        }
+        if ctrl_char(e, '.') && !e.mods.shift {
+            s.run_command("code actions", tx);
+            return true;
+        }
+        if ctrl_char(e, 'l') && !e.mods.shift {
+            s.run_command("select line", tx);
+            return true;
+        }
+        if ctrl_char(e, ' ') && e.mods.shift {
+            s.run_command("signature help", tx);
+            return true;
+        }
+        if ctrl_char(e, ' ') && !e.mods.shift {
+            s.run_command("completion", tx);
+            return true;
+        }
+        if ctrl_char(e, 'b') && !e.mods.shift {
+            s.run_command("toggle sidebar", tx);
+            return true;
+        }
+        if ctrl_char(e, 'w') && !e.mods.shift {
+            s.run_command("close tab", tx);
+            return true;
+        }
+        if ctrl_char(e, 'n') && !e.mods.shift {
+            s.run_command("new file", tx);
+            return true;
+        }
+        if ctrl_char(e, 'o') && e.mods.shift {
+            pick_folder(s, tx);
+            return true;
+        }
+        if ctrl_char(e, 'o') && !e.mods.shift {
+            pick_file(s, tx);
+            return true;
+        }
+        if ctrl_char(e, 'v') && e.mods.shift && !e.mods.alt {
+            tx.read_clipboard(|s: &mut App, content, _tx| {
+                let text = content.text().to_string();
+                if !text.is_empty() {
+                    let d = &mut s.docs[s.active];
+                    let (a, b) = d.edit.range();
+                    d.edit.set_selection(a.min(b), a.max(b));
+                    d.edit.insert(&text);
+                    d.folds_dirty = true;
+                    s.mark_edited();
+                    s.note = s.t("msg.pasted").to_string();
+                }
+            });
+            return true;
+        }
+        if e.is_command('=') || e.is_command('+') {
+            s.run_command("zoom in", tx);
+            return true;
+        }
+        if e.is_command('-') {
+            s.run_command("zoom out", tx);
+            return true;
+        }
+        if e.is_command('0') {
+            s.run_command("reset zoom", tx);
+            return true;
+        }
+        if ctrl_char(e, '\\') && !e.mods.shift {
+            s.run_command("toggle split", tx);
+            return true;
+        }
+    }
+    if e.mods.shift && e.mods.alt && matches!(&e.key, Key::Text(t) if t.eq_ignore_ascii_case("f")) {
+        s.format_document();
+        return true;
+    }
+    false
+}
+
+/// Keys delivered to the focused code editor before Rune's built-in text-field motions.
+pub(crate) fn editor_key(s: &mut App, e: &KeyEvent, tx: &mut Tx) -> bool {
+    // The text field reads Alt+Left/Right as word/line moves; our navigation and line moves
+    // must win while the editor is focused.
+    if e.mods.alt && !e.mods.shift && !e.mods.ctrl && !e.mods.cmd && !e.mods.logo {
+        match e.key {
+            Key::Left => {
+                s.nav_back();
+                return true;
+            }
+            Key::Right => {
+                s.nav_forward();
+                return true;
+            }
+            Key::Up if !s.vim => {
+                s.move_current_line(-1);
+                return true;
+            }
+            Key::Down if !s.vim => {
+                s.move_current_line(1);
+                return true;
+            }
+            _ => {}
+        }
+    }
+    if !s.vim {
+        return false;
+    }
+    if s.vim_mode == VimMode::Insert && !matches!(e.key, Key::Escape) {
+        return false;
+    }
+    s.vim_cmd(e, tx)
+}

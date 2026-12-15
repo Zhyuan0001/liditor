@@ -1,0 +1,13 @@
+[package]
+name = "liditor-editor"
+description = "Editor surface built on Rune's CodeEditor: decorations, folds and text operations"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+rune.workspace = true
+rune-kit.workspace = true
+liditor-core.workspace = true

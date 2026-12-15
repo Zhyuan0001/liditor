@@ -16,7 +16,7 @@ jobs:
   linux:
     # Linux only for the first green run. Windows/macOS are added once this job is stable.
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - name: Rune checkout at the pinned revision
@@ -24,6 +24,8 @@ jobs:
           git clone --filter=blob:none --no-checkout "$RUNE_REPO" ../rune
           git -C ../rune fetch --depth 1 origin "$RUNE_REV"
           git -C ../rune checkout FETCH_HEAD
+      - name: Apply Liditor Rune patches
+        run: bash scripts/apply-rune-patches.sh ../rune
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.99.1"
@@ -41,6 +43,8 @@ jobs:
         run: npm i -g pyright
       - name: Build
         run: cargo build
+      - name: Unit tests (core, lsp, editor, ui)
+        run: cargo test -p liditor-core -p liditor-lsp -p liditor-editor -p liditor-ui
       # The full suite takes close to an hour on a 2-core runner because each pyright case
       # costs minutes. CI runs everything that needs no pyright (including the fake-server
       # cases for multi-language routing), then one live pyright case as a smoke check.
@@ -50,13 +54,13 @@ jobs:
           ICD=$(ls /usr/share/vulkan/icd.d/*lvp*.json 2>/dev/null | head -1)
           echo "using ICD: $ICD"
           VK_ICD_FILENAMES="$ICD" VK_DRIVER_FILES="$ICD" \
-            python3 tests/smoke.py target/debug/editor-lite --fast | tee smoke.log
+            python3 tests/smoke.py target/debug/liditor --fast | tee smoke.log
       - name: One live language-server case
         run: |
           set -o pipefail
           ICD=$(ls /usr/share/vulkan/icd.d/*lvp*.json 2>/dev/null | head -1)
           VK_ICD_FILENAMES="$ICD" VK_DRIVER_FILES="$ICD" \
-            python3 tests/smoke.py target/debug/editor-lite --only=F12 | tee live.log
+            python3 tests/smoke.py target/debug/liditor --only=F12 | tee live.log
       # The run page shows this summary without signing in, so the case count is on record.
       - name: Smoke summary
         if: always()

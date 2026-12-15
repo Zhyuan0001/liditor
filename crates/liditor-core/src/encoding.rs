@@ -1,0 +1,265 @@
+//! Reading and writing files: encoding detection, BOM handling and line endings.
+//!
+//! Internally every buffer is UTF-8 with `\n`. Files are decoded on open and encoded on save
+//! according to the document's encoding, BOM and EOL. Bytes that are not valid UTF-8 are not
+//! silently rewritten: the file opens as read-only until the user explicitly picks an encoding.
+
+use std::path::Path;
+
+use encoding_rs::{Encoding as RsEncoding, GB18030, SHIFT_JIS, UTF_16BE, UTF_16LE, WINDOWS_1252};
+
+use crate::text::{Eol, normalize_newlines, with_eol};
+
+/// A text encoding Liditor can read and write.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TextEncoding {
+    Utf8,
+    Utf16Le,
+    Utf16Be,
+    Gbk,
+    ShiftJis,
+    Latin1,
+}
+
+impl TextEncoding {
+    pub fn label(self) -> &'static str {
+        match self {
+            TextEncoding::Utf8 => "UTF-8",
+            TextEncoding::Utf16Le => "UTF-16 LE",
+            TextEncoding::Utf16Be => "UTF-16 BE",
+            TextEncoding::Gbk => "GBK",
+            TextEncoding::ShiftJis => "Shift-JIS",
+            TextEncoding::Latin1 => "Latin-1",
+        }
+    }
+
+    /// Parse a user-facing encoding name (config value or `Reopen with Encoding` argument).
+    pub fn parse(name: &str) -> Option<TextEncoding> {
+        let key: String = name.chars().filter(|c| !matches!(c, '-' | '_' | ' ')).map(|c| c.to_ascii_lowercase()).collect();
+        match key.as_str() {
+            "utf8" => Some(TextEncoding::Utf8),
+            "utf16le" => Some(TextEncoding::Utf16Le),
+            "utf16be" => Some(TextEncoding::Utf16Be),
+            "gbk" | "gb2312" | "gb18030" => Some(TextEncoding::Gbk),
+            "shiftjis" | "sjis" => Some(TextEncoding::ShiftJis),
+            "latin1" | "iso88591" | "windows1252" => Some(TextEncoding::Latin1),
+            _ => None,
+        }
+    }
+
+    fn codec(self) -> &'static RsEncoding {
+        match self {
+            TextEncoding::Utf8 => encoding_rs::UTF_8,
+            TextEncoding::Utf16Le => UTF_16LE,
+            TextEncoding::Utf16Be => UTF_16BE,
+            TextEncoding::Gbk => GB18030,
+            TextEncoding::ShiftJis => SHIFT_JIS,
+            TextEncoding::Latin1 => WINDOWS_1252,
+        }
+    }
+
+    fn bom_bytes(self) -> &'static [u8] {
+        match self {
+            TextEncoding::Utf8 => &[0xEF, 0xBB, 0xBF],
+            TextEncoding::Utf16Le => &[0xFF, 0xFE],
+            TextEncoding::Utf16Be => &[0xFE, 0xFF],
+            _ => &[],
+        }
+    }
+}
+
+/// The result of decoding a file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Decoded {
+    /// Normalized text: LF line endings, no BOM character.
+    pub text: String,
+    pub eol: Eol,
+    pub bom: bool,
+    pub encoding: TextEncoding,
+    /// True when the bytes were not valid in the detected encoding and were decoded lossily.
+    /// Such a buffer must not be saved back over the file without an explicit decision.
+    pub lossy: bool,
+}
+
+/// Detect the encoding of a byte slice: BOM first, then strict UTF-8. Returns the encoding, whether
+/// a BOM is present and the BOM length. `None` means the bytes are not valid UTF-8 and carry no
+/// recognized BOM.
+pub fn detect(bytes: &[u8]) -> (TextEncoding, bool, usize) {
+    if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        return (TextEncoding::Utf8, true, 3);
+    }
+    if bytes.starts_with(&[0xFF, 0xFE]) {
+        return (TextEncoding::Utf16Le, true, 2);
+    }
+    if bytes.starts_with(&[0xFE, 0xFF]) {
+        return (TextEncoding::Utf16Be, true, 2);
+    }
+    (TextEncoding::Utf8, false, 0)
+}
+
+/// Decode a file's bytes. With `forced` the bytes are decoded with that encoding (the user asked
+/// for it, so the result is never marked lossy). Without it, BOM-marked UTF-8/UTF-16 and valid
+/// UTF-8 are accepted; anything else is decoded as Windows-1252 and marked lossy, leaving the
+/// buffer read-only until the user chooses an encoding.
+pub fn decode(bytes: &[u8], forced: Option<TextEncoding>) -> Decoded {
+    if let Some(enc) = forced {
+        let (body, bom) = match enc.bom_bytes() {
+            b if !b.is_empty() && bytes.starts_with(b) => (&bytes[b.len()..], true),
+            _ => (bytes, false),
+        };
+        let text = decode_with(enc, body).0;
+        return finish(text, enc, bom, false);
+    }
+    let (enc, bom, bom_len) = detect(bytes);
+    let body = &bytes[bom_len..];
+    match enc {
+        TextEncoding::Utf8 => match std::str::from_utf8(body) {
+            Ok(s) => finish(s.to_string(), TextEncoding::Utf8, bom, false),
+            Err(_) => {
+                let (text, _, _) = WINDOWS_1252.decode(body);
+                let mut d = finish(text.into_owned(), TextEncoding::Latin1, bom, true);
+                d.encoding = TextEncoding::Utf8;
+                d
+            }
+        },
+        TextEncoding::Utf16Le | TextEncoding::Utf16Be => {
+            let (text, had_errors) = decode_with(enc, body);
+            finish(text, enc, true, had_errors)
+        }
+        _ => finish(decode_with(enc, body).0, enc, bom, false),
+    }
+}
+
+fn decode_with(enc: TextEncoding, body: &[u8]) -> (String, bool) {
+    let (text, _used, errors) = enc.codec().decode(body);
+    (text.into_owned(), errors)
+}
+
+fn finish(raw: String, encoding: TextEncoding, bom: bool, lossy: bool) -> Decoded {
+    let raw = raw.strip_prefix('\u{feff}').unwrap_or(&raw).to_string();
+    let (text, crlf) = normalize_newlines(&raw);
+    Decoded { text, eol: if crlf { Eol::Crlf } else { Eol::Lf }, bom, encoding, lossy }
+}
+
+/// Encode buffer text (UTF-8, LF line endings) into the bytes to write to disk.
+pub fn encode(text: &str, eol: Eol, bom: bool, encoding: TextEncoding) -> Vec<u8> {
+    let styled = with_eol(text, eol);
+    match encoding {
+        TextEncoding::Utf8 => {
+            let mut out = Vec::with_capacity(styled.len() + 3);
+            if bom {
+                out.extend_from_slice(&[0xEF, 0xBB, 0xBF]);
+            }
+            out.extend_from_slice(styled.as_bytes());
+            out
+        }
+        TextEncoding::Utf16Le | TextEncoding::Utf16Be => {
+            // encoding_rs decodes UTF-16 but has no UTF-16 encoder (its output encoding is UTF-8),
+            // so the code units are written out directly.
+            let le = encoding == TextEncoding::Utf16Le;
+            let mut out = Vec::with_capacity(styled.len() * 2 + 2);
+            if bom {
+                out.extend_from_slice(encoding.bom_bytes());
+            }
+            for unit in styled.encode_utf16() {
+                out.extend_from_slice(&if le { unit.to_le_bytes() } else { unit.to_be_bytes() });
+            }
+            out
+        }
+        _ => {
+            let (body, _, _) = encoding.codec().encode(&styled);
+            let mut out = Vec::with_capacity(body.len() + 2);
+            if bom {
+                out.extend_from_slice(encoding.bom_bytes());
+            }
+            out.extend_from_slice(&body);
+            out
+        }
+    }
+}
+
+/// Read a file's bytes and decode them.
+pub fn read_file(path: &Path, forced: Option<TextEncoding>) -> Result<Decoded, String> {
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    Ok(decode(&bytes, forced))
+}
+
+/// Encode and write a file, creating parent directories when needed.
+pub fn write_file(path: &Path, text: &str, eol: Eol, bom: bool, encoding: TextEncoding) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+    }
+    let bytes = encode(text, eol, bom, encoding);
+    std::fs::write(path, bytes).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn utf8_with_and_without_bom() {
+        let plain = decode(b"hello\nworld", None);
+        assert_eq!(plain.text, "hello\nworld");
+        assert!(!plain.bom);
+        assert_eq!(plain.encoding, TextEncoding::Utf8);
+        assert!(!plain.lossy);
+
+        let with_bom = decode(&[0xEF, 0xBB, 0xBF, b'a', b'\r', b'\n', b'b'], None);
+        assert!(with_bom.bom);
+        assert_eq!(with_bom.text, "a\nb");
+        assert_eq!(with_bom.eol, Eol::Crlf);
+        assert_eq!(
+            encode(&with_bom.text, with_bom.eol, with_bom.bom, with_bom.encoding),
+            vec![0xEF, 0xBB, 0xBF, b'a', b'\r', b'\n', b'b']
+        );
+    }
+
+    #[test]
+    fn invalid_utf8_is_lossy_until_forced() {
+        // "中文" encoded as GBK.
+        let gbk = encode("中文", Eol::Lf, false, TextEncoding::Gbk);
+        assert_eq!(gbk, vec![0xD6, 0xD0, 0xCE, 0xC4]);
+        let guessed = decode(&gbk, None);
+        assert!(guessed.lossy);
+        assert_eq!(guessed.encoding, TextEncoding::Utf8);
+
+        let forced = decode(&gbk, Some(TextEncoding::Gbk));
+        assert!(!forced.lossy);
+        assert_eq!(forced.text, "中文");
+        assert_eq!(forced.encoding, TextEncoding::Gbk);
+        assert_eq!(encode(&forced.text, Eol::Lf, false, TextEncoding::Gbk), gbk);
+    }
+
+    #[test]
+    fn utf16_round_trip_with_bom() {
+        for enc in [TextEncoding::Utf16Le, TextEncoding::Utf16Be] {
+            let bytes = encode("alpha\nbeta", Eol::Crlf, true, enc);
+            let decoded = decode(&bytes, None);
+            assert_eq!(decoded.encoding, enc);
+            assert!(decoded.bom);
+            assert_eq!(decoded.eol, Eol::Crlf);
+            assert_eq!(decoded.text, "alpha\nbeta");
+            assert!(!decoded.lossy);
+            assert_eq!(encode(&decoded.text, decoded.eol, decoded.bom, decoded.encoding), bytes);
+        }
+    }
+
+    #[test]
+    fn crlf_conversion() {
+        assert_eq!(encode("a\nb\n", Eol::Crlf, false, TextEncoding::Utf8), b"a\r\nb\r\n");
+        assert_eq!(encode("a\nb\n", Eol::Lf, false, TextEncoding::Utf8), b"a\nb\n");
+    }
+
+    #[test]
+    fn encoding_names_parse() {
+        assert_eq!(TextEncoding::parse("utf-8"), Some(TextEncoding::Utf8));
+        assert_eq!(TextEncoding::parse("UTF_16LE"), Some(TextEncoding::Utf16Le));
+        assert_eq!(TextEncoding::parse("gbk"), Some(TextEncoding::Gbk));
+        assert_eq!(TextEncoding::parse("shift_jis"), Some(TextEncoding::ShiftJis));
+        assert_eq!(TextEncoding::parse("latin1"), Some(TextEncoding::Latin1));
+        assert_eq!(TextEncoding::parse("klingon"), None);
+    }
+}
