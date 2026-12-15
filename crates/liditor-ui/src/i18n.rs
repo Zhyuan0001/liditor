@@ -301,7 +301,7 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
     ("settings.zoom", "缩放", "Zoom"),
     ("settings.behavior", "行为", "Behavior"),
     ("settings.tab_width", "制表符宽度（软 Tab）", "Tab Width (Soft Tabs)"),
-    ("settings.font_smoothing", "字体平滑", "Font Smoothing"),
+    ("settings.font_smoothing", "字体抗锯齿与平滑", "Font Antialiasing & Smoothing"),
     ("settings.autosave", "自动保存", "Auto Save"),
     ("settings.autosave.off", "关闭", "Off"),
     ("settings.autosave.afterDelay", "延迟后", "After Delay"),
