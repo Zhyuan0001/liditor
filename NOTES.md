@@ -171,6 +171,17 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 - **诊断黑匣子**：新增 `diag.rs`（`LIDITOR_DIAG=1`/`--diag`/`LIDITOR_DIAG_FILE`），记录启动信息（系统/样式/glass/ git 路径）、>16ms poll 阶段明细、慢帧与最大帧、磨砂降级；本地验证输出正常。
 - **测试**：单测 **94 条**（core 48、lsp 15、editor 14、ui 9、app 8）；冒烟 92 条（新增无；坐标测试随 TOP_H 32 调整 y 115→107；SCM 7 条、菜单 4 条、折叠/Alt+Click/列选择/保存全部均回归通过）。
 
+### 第十六批：自适应界面尺寸（整体放大/协调）+ 玻璃交互实测
+
+- 背景：用户反馈整体偏小；Winc 截图中代码行高约 18.7 canvas px，而 Liditor 约 14 canvas px。
+- **UiDensity**：`config.ui_density` = auto（默认）/compact/comfortable/large；`theme::density_scale(density, window_w)`：Auto 在 <760→1.0、<1100→1.08、<1500→1.16、<1900→1.24、≥1900→1.32；`views::view` 用 `scale = zoom * density` 调 `cx.zoom(scale)` 并按 scale 算逻辑视口；600pt 冒烟基线保持 1.0（所有坐标/布局测试不变）；默认窗口改为 1320×880。
+- **设置**：外观→缩放块新增“界面尺寸”4 个胶囊（自动/紧凑/舒适/大，`set-density-*`）+ 说明；搜索“界面尺寸/密度/大小/scale”可定位；`App::set_ui_density` 写回 `config.toml`。
+- **测试**：新增冒烟 `ui density chips apply and persist`；单测 core config 48、ui 10（新增 `density_grows_with_window_and_presets`）；全量单测 96。
+- **玻璃交互实测（`LIDITOR_GLASS=on`，强制不降级）**：
+  - 1200×800 离屏截图约 177s（p99 4425ms），确认 1.16× 密度下顶栏/侧栏/文件图标/字号明显更舒展；
+  - 真实窗口 + computer-use：`--diag` 显示 `glass_on=true forced=true`；点击“预览”切换分栏、点击“设置”打开抽屉。17s 后截屏确认预览排版正确、设置抽屉（分类胶囊/主题色卡/风格卡/磨砂开关/强调色/图标开关/字体 3×3/缩放/界面尺寸）完整清晰；早先 4s 截图看到的文字重叠是 Rune Markdown 入场动画在 1.7s/帧下仅过了 2–3 帧，属于虚拟机软件渲染慢导致的中间态，非渲染缺陷（真 GPU 60fps 下 <0.5s 收敛）。
+- **说明**：玻璃/现代风格的所有交互需 `LIDITOR_GLASS=on` 固定开启并等待数帧后截图，避免自动降级或动画中间态误判。
+
 ### 下一步
 
 1. 批次 C：拆分 overlays.rs、补 ARCHITECTURE.md 复盘、Windows 真机 `--diag` 30 秒验证（等 CI windows job 与便携包实跑）。

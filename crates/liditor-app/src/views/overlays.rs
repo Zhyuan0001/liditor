@@ -1617,7 +1617,7 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme) -> El {
     let show_file_icons = hit(SettingsCat::Appearance, &["settings.file_icons", "图标", "icon", "icons", "文件图标"]);
     let show_lang = hit(SettingsCat::Appearance, &["settings.language", "language", "语言", "中文", "english"]);
     let show_font = hit(SettingsCat::Appearance, &["settings.font", "font", "字体", "system", "dejavu", "liberation", "noto", "lmmono"]);
-    let show_zoom = hit(SettingsCat::Appearance, &["settings.zoom", "zoom", "缩放"]);
+    let show_zoom = hit(SettingsCat::Appearance, &["settings.zoom", "zoom", "缩放", "settings.ui_density", "density", "密度", "尺寸", "大小", "scale"]);
     let show_aa = hit(SettingsCat::Appearance, &["settings.font_smoothing", "smoothing", "平滑", "抗锯齿", "antialias", "aa"]);
     if show_theme || show_style || show_glass || show_accent || show_file_icons || show_lang || show_font || show_zoom || show_aa {
         shown_any = true;
@@ -1848,6 +1848,28 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme) -> El {
                 ),
         );
 
+        // Interface density (auto follows window width / system scale)
+        parts.push(text(s.t("settings.ui_density")).font(type_::SECTION).color(t.text).padding(2.0));
+        let mut dens = row().w_full().gap(3.0);
+        for d in liditor_core::config::UiDensity::ALL {
+            let active = s.config.ui_density == d;
+            let label = theme::density_label(s.lang, d);
+            dens = dens.child(
+                el()
+                    .key(format!("set-density-{}", d.name()))
+                    .role("button")
+                    .label(label)
+                    .h(24.0)
+                    .grow(1.0)
+                    .radius(if sf.modern { sf.radius_xs } else { 5.0 })
+                    .center()
+                    .fill(if active { p.accent } else if sf.modern { p.text.alpha(0.07) } else { t.control_off })
+                    .child(text(label).font(type_::SECTION).color(if active { p.bg } else { t.text_secondary }))
+                    .on_press(move |s: &mut App| s.set_ui_density(d)),
+            );
+        }
+        parts.push(dens);
+        parts.push(text(s.t("settings.density_hint")).font(type_::SECTION).color(t.text_secondary));
         }
         if show_aa {
         // Font smoothing

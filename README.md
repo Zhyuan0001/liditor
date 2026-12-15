@@ -44,6 +44,7 @@ docs/               公开文档（Windows 手工验证清单等）
   Vim 子集（Normal/Insert/Visual、操作符/文本对象/计数/重复/Ctrl+R 重做/`/` 搜索与 n/N/`*` `#`/`:s`、`:e`、`:bn`、`:bp`；
   `^` `e` `gg`/`G`（带计数）、`f`/`t`/`F`/`T`、`J`、`~`、`X`/`D`/`C`/`s`/`S`/`r<char>`、`>>`/`<<` 缩进）。
 - **渲染辅助** — 缩进参考线、配对括号彩虹着色、光标所在括号匹配高亮、跳到匹配括号命令。
+- **界面尺寸（自适应密度）** — 默认 `ui_density = "auto"`：随窗口宽度放大整体字号、行高、控件与面板（<760pt 紧凑 1.0×，<1100 1.08×，<1500 1.16×，<1900 1.24×，≥1900 1.32×），并与系统 DPI 逻辑缩放叠加；设置“外观 → 界面尺寸”可固定为 紧凑/舒适(1.16×)/大(1.32×)；默认窗口 1320×880；与“缩放”相乘做细调。
 - **个性化** — 主题 4 套、7 种强调色（`accent = "#RRGGBB"` 覆盖当前主题强调色与选中色，可恢复默认）、
   9 档等宽字体栈（system/dejavu/liberation/noto/lmmono/jetbrains/fira/cascadia/sfmono，缺失时回退 DejaVu）、
   **字体抗锯齿/平滑选择**（`font_smoothing = "auto" | "gray" | "dilated" | "rgb" | "off" | "slug"`，默认跟随系统；`Ctrl+Alt+A` 或设置“字体抗锯齿与平滑”循环切换，写入 `config.toml`）、
@@ -130,7 +131,8 @@ accent = "default"       # 强调色（#RRGGBB 或 default）
 file_icons = true        # 文件类型彩色图标
 font_smoothing = "auto"  # auto | gray | dilated | rgb | off | slug
 font = "system"          # system | dejavu | liberation | noto | lmmono
-zoom = 1.0
+zoom = 1.0               # 细调缩放（与 ui_density 相乘）
+ui_density = "auto"      # auto | compact | comfortable | large（整体界面尺寸）
 wrap = false
 vim = false
 vim_system_clipboard = true

@@ -488,6 +488,12 @@ impl App {
         theme::palette_with_accent(self.theme, self.config.accent.as_deref())
     }
 
+    /// Switch the overall interface density and persist it.
+    pub(crate) fn set_ui_density(&mut self, density: liditor_core::config::UiDensity) {
+        self.config.ui_density = density;
+        self.persist("ui_density", density.name());
+    }
+
     /// Set or clear (`None`) the accent colour override and persist it.
     pub(crate) fn set_accent(&mut self, accent: Option<&str>) {
         self.config.accent = accent.map(str::to_string);

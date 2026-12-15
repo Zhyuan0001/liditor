@@ -46,7 +46,7 @@ fn main() {
         setup: Some(app::setup),
         poll: Some(app::poll),
         on_key: Some(keys::on_key),
-        ..rune::AppSpec::new("Liditor", (1180.0, 900.0), app::init, views::view)
+        ..rune::AppSpec::new("Liditor", (1320.0, 880.0), app::init, views::view)
     };
     // Draw the titlebar inside the view on every platform: one 32pt band with the brand and
     // menus (drag region) and Rune-drawn caption buttons / macOS traffic lights over the ends.
