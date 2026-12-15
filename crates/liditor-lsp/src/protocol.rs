@@ -756,6 +756,15 @@ pub fn normalize_uri_key(uri: &str) -> String {
     while p.len() > 3 && p.ends_with('/') {
         p.pop();
     }
+    let enc = encode_uri_path(&p);
+    if enc.starts_with('/') {
+        format!("file://{enc}")
+    } else {
+        format!("file:///{enc}")
+    }
+}
+
+fn encode_uri_path(p: &str) -> String {
     let mut enc = String::with_capacity(p.len() + 8);
     for ch in p.chars() {
         match ch {
@@ -766,11 +775,7 @@ pub fn normalize_uri_key(uri: &str) -> String {
             other => enc.push(other),
         }
     }
-    if enc.starts_with('/') {
-        format!("file://{enc}")
-    } else {
-        format!("file:///{enc}")
-    }
+    enc
 }
 
 /// Convert a path to a `file://` URI (normalized key form, without Windows `\\?\` prefixes).
@@ -781,7 +786,7 @@ pub fn path_to_uri(path: &Path) -> String {
         return normalize_uri_key(&u.to_string());
     }
     let slashed = abs.to_string_lossy().replace('\\', "/");
-    normalize_uri_key(&format!("file:///{}", slashed.trim_start_matches('/')))
+    format!("file:///{}", encode_uri_path(slashed.trim_start_matches('/')))
 }
 
 fn percent_decode(s: &str) -> String {
