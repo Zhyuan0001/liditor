@@ -107,6 +107,69 @@ impl AutoSaveMode {
     }
 }
 
+/// Visual surface style. `Classic` is the square, flat, compact chrome; `Modern` adds rounded
+/// corners, soft shadows, translucent frosted panels and ambient gradients.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum StyleChoice {
+    Classic,
+    Modern,
+}
+
+impl StyleChoice {
+    pub const ALL: [StyleChoice; 2] = [StyleChoice::Modern, StyleChoice::Classic];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            StyleChoice::Classic => "classic",
+            StyleChoice::Modern => "modern",
+        }
+    }
+
+    pub fn parse(s: &str) -> StyleChoice {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "classic" | "square" | "simple" | "flat" => StyleChoice::Classic,
+            _ => StyleChoice::Modern,
+        }
+    }
+}
+
+/// How a Markdown document is shown: source only, rendered preview only, live stacked editing
+/// (source above, preview below in one column), or side-by-side split.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MarkdownMode {
+    Source,
+    Split,
+    Preview,
+    Live,
+}
+
+impl MarkdownMode {
+    /// Chip order in the settings panel: preview, source, live edit, split.
+    pub const ALL: [MarkdownMode; 4] = [MarkdownMode::Preview, MarkdownMode::Source, MarkdownMode::Live, MarkdownMode::Split];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            MarkdownMode::Source => "source",
+            MarkdownMode::Split => "split",
+            MarkdownMode::Preview => "preview",
+            MarkdownMode::Live => "live",
+        }
+    }
+
+    pub fn parse(s: &str) -> MarkdownMode {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "split" | "double" | "side" => MarkdownMode::Split,
+            "preview" | "read" => MarkdownMode::Preview,
+            "live" | "wysiwyg" | "edit" => MarkdownMode::Live,
+            _ => MarkdownMode::Source,
+        }
+    }
+
+    pub fn previews(self) -> bool {
+        !matches!(self, MarkdownMode::Source)
+    }
+}
+
 /// One `[lsp]` entry: the language or extension key and the command line to run.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LspEntry {
@@ -121,7 +184,12 @@ pub const MONO_NAMES: [&str; 5] = ["system", "dejavu", "liberation", "noto", "lm
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
     pub theme: ThemeChoice,
+    pub style: StyleChoice,
     pub lang: Language,
+    pub markdown_mode: MarkdownMode,
+    pub git_blame: bool,
+    pub git_gutter_marks: bool,
+    pub lsp_enabled: bool,
     pub font: usize,
     pub zoom: f32,
     pub wrap: bool,
@@ -143,7 +211,12 @@ impl Default for Config {
     fn default() -> Config {
         Config {
             theme: ThemeChoice::Night,
+            style: StyleChoice::Modern,
             lang: Language::Zh,
+            markdown_mode: MarkdownMode::Source,
+            git_blame: true,
+            git_gutter_marks: true,
+            lsp_enabled: true,
             font: 0,
             zoom: 1.0,
             wrap: false,
@@ -224,6 +297,11 @@ impl Config {
             let val = v.trim().trim_matches('"').trim_matches('\'');
             match (section, key) {
                 ("", "theme") => c.theme = ThemeChoice::parse(val),
+                ("", "style") => c.style = StyleChoice::parse(val),
+                ("", "markdown_mode") => c.markdown_mode = MarkdownMode::parse(val),
+                ("", "git_blame") => c.git_blame = parse_bool(val, true),
+                ("", "git_gutter_marks") => c.git_gutter_marks = parse_bool(val, true),
+                ("", "lsp_enabled") => c.lsp_enabled = parse_bool(val, true),
                 ("", "font") => {
                     c.font = MONO_NAMES.iter().position(|n| n.eq_ignore_ascii_case(val)).unwrap_or_else(|| val.parse().unwrap_or(0)).min(MONO_NAMES.len() - 1);
                 }
@@ -595,5 +673,24 @@ lua = "off"
         let c = Config::parse("font = \"system\" # trailing\ntheme = \"mirage\"\n");
         assert_eq!(c.theme, ThemeChoice::Mirage);
         assert_eq!(c.font, 0);
+    }
+
+    #[test]
+    fn style_and_markdown_mode_round_trip() {
+        let cfg = Config::parse("style = \"classic\"\nmarkdown_mode = \"live\"\ngit_blame = false\nlsp_enabled = false\n");
+        assert_eq!(cfg.style, StyleChoice::Classic);
+        assert_eq!(cfg.markdown_mode, MarkdownMode::Live);
+        assert!(!cfg.git_blame);
+        assert!(cfg.git_gutter_marks);
+        assert!(!cfg.lsp_enabled);
+        assert_eq!(StyleChoice::parse("square"), StyleChoice::Classic);
+        assert_eq!(StyleChoice::parse("whatever"), StyleChoice::Modern);
+        assert_eq!(MarkdownMode::parse("preview"), MarkdownMode::Preview);
+        assert_eq!(MarkdownMode::parse("split"), MarkdownMode::Split);
+        assert_eq!(MarkdownMode::parse("live"), MarkdownMode::Live);
+        assert_eq!(MarkdownMode::parse(""), MarkdownMode::Source);
+        assert_eq!(Config::default().style, StyleChoice::Modern);
+        let out = set_top_level("lang = \"zh\"\n", "style", "classic");
+        assert_eq!(Config::parse(&out).style, StyleChoice::Classic);
     }
 }

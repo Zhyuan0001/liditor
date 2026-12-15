@@ -164,7 +164,7 @@ const HELP_ROWS: &[Row] = &[
 pub(crate) fn dynamic_label(s: &crate::app::App, label: &'static str) -> &'static str {
     match label {
         "preview" => {
-            if s.preview {
+            if s.md_mode.previews() {
                 "menu.view.preview_off"
             } else {
                 "menu.view.preview_on"

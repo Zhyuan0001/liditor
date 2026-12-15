@@ -288,7 +288,9 @@ pub(crate) fn preview_divider(t: &tok::Theme, view_w: f32) -> El {
 /// incremental.
 pub(crate) fn preview_pane(s: &App, k: &Kit, t: &tok::Theme, height: f32, frac: f32) -> El {
     let blocks = if s.preview_doc == s.active { s.preview_blocks.clone() } else { Vec::new() };
-    let mut list = col().w_full().gap(6.0).padding(16.0);
+    let sf = s.surface_style();
+    let p = s.palette_colors();
+    let mut list = col().w_full().gap(8.0).padding(if sf.modern { 20.0 } else { 16.0 });
     for (i, chunk) in blocks.into_iter().enumerate() {
         list = list.child(
             col()
@@ -297,20 +299,26 @@ pub(crate) fn preview_pane(s: &App, k: &Kit, t: &tok::Theme, height: f32, frac: 
                 .child(Markdown::new(&chunk).selectable(true).scroll_wide(true).build(k)),
         );
     }
-    col()
-        .grow(frac)
-        .shrink()
-        .h_full()
-        .fill(t.card)
-        .child(
-            col()
-                .key("preview-scroll")
-                .w_full()
-                .h(height)
-                .grow(1.0)
-                .scroll(ScrollSpec { stick_bottom: false })
-                .child(list),
-        )
+    let mut pane = col().grow(frac).shrink().h_full();
+    pane = if sf.modern {
+        pane.fill(p.surface.alpha(0.62))
+            .backdrop_blur(sf.blur)
+            .radius(sf.radius)
+            .border(1.0, p.text.alpha(0.08))
+            .continuous_corners()
+            .padding(6.0)
+    } else {
+        pane.fill(t.card)
+    };
+    pane.child(
+        col()
+            .key("preview-scroll")
+            .w_full()
+            .h(height)
+            .grow(1.0)
+            .scroll(ScrollSpec { stick_bottom: false })
+            .child(list),
+    )
 }
 
 /// LSP overlays rendered under the editor area: completion popup, hover card, signature help.

@@ -4,7 +4,7 @@
 //! Zed One Dark / Ayu Mirage / Gruvbox accents). One [`Palette`] feeds both our own rows
 //! and the `Kit` / `SyntaxTheme` handed to Rune components, so chrome and code never drift apart.
 
-use liditor_core::config::{Language, ThemeChoice};
+use liditor_core::config::{Language, MarkdownMode, StyleChoice, ThemeChoice};
 use rune::color::hex;
 use rune::{Color, tok};
 use rune_kit::syntax::{Syntax, SyntaxTheme};
@@ -51,6 +51,33 @@ impl Palette {
     pub fn accent_soft(&self, alpha: f32) -> Color {
         self.accent.alpha(alpha)
     }
+}
+
+/// Shape, elevation and translucency tokens for the two visual styles.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Surface {
+    pub modern: bool,
+    /// Large container radius (panels, overlays, menus).
+    pub radius: f32,
+    /// Medium control radius (buttons, inputs, tabs).
+    pub radius_sm: f32,
+    /// Small chip / badge radius.
+    pub radius_xs: f32,
+    pub glass: bool,
+    pub blur: f32,
+    pub shadow: bool,
+}
+
+pub fn surface(style: StyleChoice) -> Surface {
+    match style {
+        StyleChoice::Classic => Surface { modern: false, radius: 4.0, radius_sm: 3.0, radius_xs: 2.0, glass: false, blur: 0.0, shadow: false },
+        StyleChoice::Modern => Surface { modern: true, radius: 14.0, radius_sm: 9.0, radius_xs: 6.0, glass: true, blur: 22.0, shadow: true },
+    }
+}
+
+/// Fill for a translucent glass surface in the modern style, opaque in classic.
+pub fn panel_fill(p: &Palette, style: StyleChoice, base: Color, alpha: f32) -> Color {
+    if style == StyleChoice::Modern { base.alpha(alpha) } else { base }
 }
 
 pub fn palette(choice: ThemeChoice) -> Palette {
@@ -239,6 +266,26 @@ pub fn syntax_theme(choice: ThemeChoice) -> SyntaxTheme {
                 .with(Syntax::Punctuation, p.muted)
         })
     })
+}
+
+/// Localized surface style name.
+pub fn style_label(lang: Language, style: StyleChoice) -> &'static str {
+    let key = match style {
+        StyleChoice::Modern => "style.modern",
+        StyleChoice::Classic => "style.classic",
+    };
+    tr(lang, key)
+}
+
+/// Localized name of a Markdown view mode.
+pub fn md_mode_label(lang: Language, mode: MarkdownMode) -> &'static str {
+    let key = match mode {
+        MarkdownMode::Source => "md.mode_source",
+        MarkdownMode::Split => "md.mode_split",
+        MarkdownMode::Preview => "md.mode_preview",
+        MarkdownMode::Live => "md.mode_live",
+    };
+    tr(lang, key)
 }
 
 /// Localized theme name for settings chips and the status bar.
