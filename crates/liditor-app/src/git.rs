@@ -505,7 +505,7 @@ u UU N... 100644 100644 100644 100644 aaa bbb ccc conflict.rs\0";
         init.arg("-C").arg(&dir).args(["init", "-q", "-b", "main"]);
         genv(&mut init);
         assert!(init.status().unwrap().success());
-        for (k, v) in [("user.name", "Smoke"), ("user.email", "smoke@example.com")] {
+        for (k, v) in [("user.name", "Smoke"), ("user.email", "smoke@example.com"), ("core.autocrlf", "false")] {
             let mut cfgc = Command::new("git");
             cfgc.arg("-C").arg(&dir).args(["config", k, v]);
             genv(&mut cfgc);
