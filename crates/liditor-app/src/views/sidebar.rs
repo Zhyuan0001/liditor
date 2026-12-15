@@ -565,9 +565,26 @@ fn git_row(s: &App, index: usize, f: &crate::git::GitFile, staged_section: bool,
     let toggle_key = if staged_section { format!("git-unstage-{index}") } else { format!("git-stage-{index}") };
     let diff_btn = small(diff_key, s.t("sidebar.scm_diff"), false).on_press(move |s: &mut App| s.open_git_diff(index, staged_section));
     let toggle_btn = small(toggle_key, toggle_label, !staged_section).on_press(move |s: &mut App| s.git_stage_index(index, staged_section));
+    let open_btn = row()
+        .key(format!("git-open-{index}"))
+        .role("button")
+        .label(&name)
+        .grow(1.0)
+        .h(22.0)
+        .items_center()
+        .gap(4.0)
+        .fill(t.card.alpha(0.0))
+        .hover_fill(t.control_off)
+        .child(text(f.badge().to_string()).font(type_::MONO_CAPTION).color(color))
+        .child(text(&name).font(type_::LABEL).color(t.text).grow(1.0))
+        .on_press(move |s: &mut App| {
+            if full.is_file() {
+                s.open(&full);
+            }
+        });
     let mut r = row()
         .key(format!("git-file-{index}"))
-        .role("button")
+        .role("group")
         .label(&name)
         .w_full()
         .h(24.0)
@@ -577,16 +594,11 @@ fn git_row(s: &App, index: usize, f: &crate::git::GitFile, staged_section: bool,
         .radius(4.0)
         .fill(t.card)
         .hover_fill(t.control_off)
-        .child(text(f.badge().to_string()).font(type_::MONO_CAPTION).color(color))
-        .child(text(&name).font(type_::LABEL).color(t.text).grow(1.0))
+        .child(open_btn)
         .child(diff_btn)
         .child(toggle_btn);
     if !staged_section {
         r = r.child(small(format!("git-discard-{index}"), s.t("sidebar.scm_discard"), false).on_press(move |s: &mut App| s.git_ask_discard(index)));
     }
-    r.on_press(move |s: &mut App| {
-        if full.is_file() {
-            s.open(&full);
-        }
-    })
+    r
 }

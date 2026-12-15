@@ -149,6 +149,46 @@ impl App {
         p
     }
 
+    /// Index of the last character of the word at or after `pos` (Vim's `e` motion).
+    pub(crate) fn vim_word_end(&self, pos: usize) -> usize {
+        let t = &self.docs[self.active].edit.text;
+        let isw = |c: char| c.is_alphanumeric() || c == '_';
+        let n = t.len();
+        if n == 0 {
+            return 0;
+        }
+        let mut i = pos.min(n.saturating_sub(1));
+        let c0 = t[i..].chars().next().unwrap_or(' ');
+        if isw(c0) {
+            loop {
+                let c = t[i..].chars().next().unwrap();
+                let next = i + c.len_utf8();
+                if next >= n || !isw(t[next..].chars().next().unwrap()) {
+                    return i;
+                }
+                i = next;
+            }
+        }
+        while i < n {
+            let c = t[i..].chars().next().unwrap();
+            if isw(c) {
+                break;
+            }
+            i += c.len_utf8();
+        }
+        if i >= n {
+            return n.saturating_sub(1);
+        }
+        loop {
+            let c = t[i..].chars().next().unwrap();
+            let next = i + c.len_utf8();
+            if next >= n || !isw(t[next..].chars().next().unwrap()) {
+                return i;
+            }
+            i = next;
+        }
+    }
+
     pub(crate) fn vim_line_end(&self, pos: usize) -> usize {
         let t = &self.docs[self.active].edit.text;
         match t[pos.min(t.len())..].find('\n') {
@@ -256,6 +296,76 @@ impl App {
         }
         if let VimMode::Insert = self.vim_mode {
             return false;
+        }
+
+        // Pending character takes the next literal key: r<char> replaces, f/t/F/T finds.
+        if matches!(self.vim_pending, Some('r' | 'f' | 't' | 'F' | 'T')) {
+            let pending = self.vim_pending.take().unwrap_or('r');
+            let n = if self.vim_count == 0 { 1 } else { self.vim_count };
+            self.vim_count = 0;
+            if let Key::Text(text) = k {
+                if let Some(ch) = text.chars().next() {
+                    let caret = self.docs[self.active].edit.focus;
+                    match pending {
+                        'r' => {
+                            let doc_text = self.docs[self.active].edit.text.clone();
+                            let caret = caret.min(doc_text.len());
+                            let mut end = caret;
+                            for _ in 0..n {
+                                if end >= doc_text.len() {
+                                    break;
+                                }
+                                let c = doc_text[end..].chars().next().unwrap();
+                                if c == '\n' {
+                                    break;
+                                }
+                                end += c.len_utf8();
+                            }
+                            if end > caret {
+                                let len = doc_text[caret..end].chars().count().max(1);
+                                let replacement: String = std::iter::repeat(ch).take(len).collect();
+                                let d = &mut self.docs[self.active];
+                                d.edit.set_selection(caret, end);
+                                d.edit.insert(&replacement);
+                                d.folds_dirty = true;
+                                let after = caret + replacement.len();
+                                self.vim_move_to(after.min(self.docs[self.active].edit.text.len()));
+                            }
+                        }
+                        'f' | 't' | 'F' | 'T' => {
+                            let doc_text = self.docs[self.active].edit.text.clone();
+                            let caret = caret.min(doc_text.len());
+                            let (line, _) = self.vim_line_col(caret);
+                            let ls = self.vim_line_start(line);
+                            let le = self.vim_line_end(ls);
+                            let found = match pending {
+                                'f' | 't' => doc_text[caret.min(le)..le]
+                                    .char_indices()
+                                    .skip(1)
+                                    .find(|(_, c)| *c == ch)
+                                    .map(|(i, _)| caret.min(le) + i),
+                                _ => doc_text[ls..caret.max(ls)]
+                                    .char_indices()
+                                    .rev()
+                                    .find(|(_, c)| *c == ch)
+                                    .map(|(i, _)| ls + i),
+                            };
+                            if let Some(pos) = found {
+                                let target = if pending == 't' {
+                                    self.vim_step_chars(pos, -1)
+                                } else if pending == 'T' {
+                                    self.vim_step_chars(pos, 1)
+                                } else {
+                                    pos
+                                };
+                                self.vim_move_to(target);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            return true;
         }
 
         if let Some((op, n)) = self.vim_op {
@@ -385,13 +495,18 @@ impl App {
                 self.vim_move_to(p);
             }
             Key::Text(t) if t == "G" => {
-                let p = self.vim_line_start(self.vim_lines() - 1);
+                let last = self.vim_lines().saturating_sub(1);
+                let line = if self.vim_count > 1 { (self.vim_count - 1).min(last) } else { last };
+                let p = self.vim_line_start(line);
                 self.vim_move_to(p);
             }
             Key::Text(t) if t == "g" => {
                 if self.vim_pending == Some('g') {
                     self.vim_pending = None;
-                    self.vim_move_to(0);
+                    let last = self.vim_lines().saturating_sub(1);
+                    let line = if self.vim_count > 0 { (self.vim_count - 1).min(last) } else { 0 };
+                    let p = self.vim_line_start(line);
+                    self.vim_move_to(p);
                 } else {
                     self.vim_pending = Some('g');
                 }
@@ -435,6 +550,155 @@ impl App {
                 let e = &mut self.docs[self.active];
                 e.edit.set_selection(back, back);
                 self.vim_mode = VimMode::Insert;
+            }
+            Key::Text(t) if t == "^" => {
+                let (line, _) = self.vim_line_col(caret);
+                let ls = self.vim_line_start(line);
+                let le = self.vim_line_end(ls);
+                let text = &self.docs[self.active].edit.text;
+                let mut p = ls;
+                while p < le && matches!(text.as_bytes()[p], b' ' | b'\t') {
+                    p += 1;
+                }
+                self.vim_move_to(p);
+            }
+            Key::Text(t) if t == "e" => {
+                let mut p = caret;
+                for _ in 0..count {
+                    p = self.vim_word_end(p);
+                }
+                self.vim_move_to(p);
+            }
+            Key::Text(t) if t == "J" => {
+                let (line, _) = self.vim_line_col(caret);
+                let ls = self.vim_line_start(line);
+                let le = self.vim_line_end(ls);
+                let text = self.docs[self.active].edit.text.clone();
+                let next_start = (le + 1).min(text.len());
+                if next_start < text.len() {
+                    let next_end = text[next_start..].find('\n').map(|i| next_start + i).unwrap_or(text.len());
+                    let next = text[next_start..next_end].trim_start();
+                    let left = text[ls..le].trim_end();
+                    let sep = if left.is_empty() || next.is_empty() { "" } else { " " };
+                    let joined = format!("{left}{sep}{next}");
+                    let d = &mut self.docs[self.active];
+                    d.edit.set_selection(ls, next_end);
+                    d.edit.insert(&joined);
+                    d.folds_dirty = true;
+                    let at = ls + left.len();
+                    self.vim_move_to(at);
+                }
+            }
+            Key::Text(t) if t == "~" => {
+                let text = self.docs[self.active].edit.text.clone();
+                let mut i = caret.min(text.len());
+                let mut out = String::new();
+                for _ in 0..count {
+                    if i >= text.len() {
+                        break;
+                    }
+                    let c = text[i..].chars().next().unwrap();
+                    if c == '\n' {
+                        break;
+                    }
+                    if c.is_uppercase() {
+                        out.extend(c.to_lowercase());
+                    } else {
+                        out.extend(c.to_uppercase());
+                    }
+                    i += c.len_utf8();
+                }
+                if !out.is_empty() {
+                    let d = &mut self.docs[self.active];
+                    d.edit.set_selection(caret, i);
+                    d.edit.insert(&out);
+                    d.folds_dirty = true;
+                    let after = (caret + out.len()).min(self.docs[self.active].edit.text.len());
+                    self.vim_move_to(after);
+                }
+            }
+            Key::Text(t) if t == "X" => {
+                let p = self.vim_step_chars(caret, -(count as isize));
+                self.vim_apply_op('d', p, caret, false, tx);
+                self.vim_repeat = Some(VimRepeat::Char('d', count));
+            }
+            Key::Text(t) if t == "D" => {
+                let end = self.vim_line_end(caret);
+                self.vim_apply_op('d', caret, end, false, tx);
+                self.vim_repeat = Some(VimRepeat::Char('d', 1));
+            }
+            Key::Text(t) if t == "C" => {
+                let end = self.vim_line_end(caret);
+                self.vim_apply_op('c', caret, end, false, tx);
+                self.vim_mode = VimMode::Insert;
+            }
+            Key::Text(t) if t == "s" => {
+                let q = self.vim_step_chars(caret, count as isize);
+                self.vim_apply_op('c', caret, q, false, tx);
+                self.vim_mode = VimMode::Insert;
+            }
+            Key::Text(t) if t == "S" => {
+                let (line, _) = self.vim_line_col(caret);
+                let ls = self.vim_line_start(line);
+                let le = self.vim_line_end(ls);
+                self.vim_apply_op('c', ls, le, false, tx);
+                self.vim_mode = VimMode::Insert;
+            }
+            Key::Text(t) if t == "r" => {
+                self.vim_pending = Some('r');
+            }
+            Key::Text(t) if t == "f" || t == "t" || t == "F" || t == "T" => {
+                self.vim_pending = Some(t.chars().next().unwrap());
+            }
+            Key::Text(t) if t == "*" || t == "#" => {
+                let text = &self.docs[self.active].edit.text;
+                let caret = caret.min(text.len());
+                if let Some((a, b)) = word_range_at(text, caret) {
+                    if b > a {
+                        let word = text[a..b].to_string();
+                        self.vim_search = Some(word);
+                        self.vim_move_to(a);
+                        self.vim_search_step(t == "*", count);
+                    }
+                }
+            }
+            Key::Text(t) if t == ">" || t == "<" => {
+                let ch = t.chars().next().unwrap();
+                if self.vim_pending == Some(ch) {
+                    self.vim_pending = None;
+                    let (line, _) = self.vim_line_col(caret);
+                    let ls = self.vim_line_start(line);
+                    let le = self.vim_line_end(ls);
+                    let tw = self.config.tab_width.max(1);
+                    if ch == '>' {
+                        let indent = " ".repeat(tw * count);
+                        let d = &mut self.docs[self.active];
+                        d.edit.set_selection(ls, ls);
+                        d.edit.insert(&indent);
+                        d.folds_dirty = true;
+                        self.vim_move_to(ls + indent.len());
+                    } else {
+                        let text = &self.docs[self.active].edit.text;
+                        let mut remove = 0usize;
+                        for b in text[ls..le].bytes() {
+                            if (b == b' ' || b == b'\t') && remove < tw * count {
+                                remove += 1;
+                            } else {
+                                break;
+                            }
+                        }
+                        if remove > 0 {
+                            let d = &mut self.docs[self.active];
+                            d.edit.set_selection(ls, ls + remove);
+                            d.edit.insert("");
+                            d.folds_dirty = true;
+                        }
+                        self.vim_move_to(ls);
+                    }
+                    self.vim_count = 0;
+                    return true;
+                }
+                self.vim_pending = Some(ch);
             }
             Key::Text(t) if t == "/" => {
                 self.find = Some(Find::new(false));
