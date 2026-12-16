@@ -28,7 +28,7 @@ crates/
   liditor-ui/       i18n 中英文案表、命令表、10 套主题 token、可复用组件
   liditor-app/      二进制入口 `liditor`：应用状态、服务编排、视图（shell/sidebar/editor/overlays/*）与按键分发
 assets/             图标源 SVG、多尺寸 PNG/ICO、图标概念稿
-tests/              tests/smoke.py 无头回归 + tests/fake_lsp.py 替身语言服务器
+tests/              tests/smoke.py 无头回归 + tests/feel.py 帧/手感基线 + tests/fake_lsp.py 替身语言服务器
 scripts/            打包（portable/deb）与无 GPU 环境脚本
 docs/               公开文档（Windows 手工验证清单、架构与平台复盘 ARCHITECTURE.md）
 ```
@@ -53,10 +53,10 @@ docs/               公开文档（Windows 手工验证清单、架构与平台�
   **字体抗锯齿/平滑选择**（`font_smoothing = "auto" | "gray" | "dilated" | "rgb" | "off" | "slug"`，默认跟随系统；`Ctrl+Alt+A` 或设置“字体抗锯齿与平滑”循环切换，写入 `config.toml`）、
   文件类型彩色图标（资源管理器与标签页，可在设置关闭 `file_icons = false`）。
 - **跨平台窗口与性能** — 自绘标题栏（Windows/macOS 由 Rune 接管窗口框架与窗口按钮；Linux 在 Wayland 与 X11 下均去掉系统标题栏、由 Rune 绘制窗口按钮与 5pt 边缘缩放带，标题栏可拖动/双击最大化/右键窗口菜单；`RUNE_LINUX_FRAME=0` 可保留原生框架；左上角品牌与菜单为拖拽区）；
-  Windows 默认关闭磨砂（`glass_effects` 默认 false，可在设置开启），并采用 12 帧滑窗慢帧降级（≥5 帧 >60ms 自动关闭，`LIDITOR_GLASS=on` 可固定开启）；
+  Windows 默认关闭磨砂（`glass_effects` 默认 false，可在设置开启）；每帧按 Rune 实际渲染后端（`Cx::renderer_kind()`）门控：CPU 渲染（软件 Vulkan/lavapipe/WARP 或 CPU-first 阶段）时自动停用磨砂与氛围特效，避免模糊层把窗口交给软件 GPU，硬件 GPU 接管后自动恢复；`LIDITOR_GLASS=on` 可强制开启（截图/视觉检查）；
   Git 全部 CLI 调用在后台单线程执行（`git_worker`，UI 线程零阻塞，非仓库退避 10s）；所有子进程在 Windows 使用 `CREATE_NO_WINDOW`；
   Windows 字体栈默认 Segoe UI / Microsoft YaHei UI / Cascadia Mono / Consolas；URI 键归一化（盘符小写、`%3A`、`\?\`）；图标透明圆角。
-- **诊断日志** — `LIDITOR_DIAG=1` 或 `--diag` 将启动信息、慢 poll 阶段耗时、慢帧与磨砂降级事件写入状态目录 `diag.log`（`LIDITOR_DIAG_FILE` 可指定路径）；`Windows 真机 30 秒黑匣子` 用。
+- **诊断日志** — `LIDITOR_DIAG=1` 或 `--diag` 将启动信息、渲染后端切换与慢 poll 阶段耗时写入状态目录 `diag.log`（`LIDITOR_DIAG_FILE` 可指定路径），供 `Windows 真机 30 秒黑匣子` 用；真实帧/交互耗时请用 Rune 自带工具（`RUNE_COMMIT_BUDGET_MS=8`、`RUNE_PERF=1`、`RUNE_FRAME_LOG`）。
 - **界面风格** — `style = "modern"`（圆角现代：圆角卡片、磨砂玻璃面板、氛围渐变背景、柔影、连续曲率）与
   `style = "classic"`（方正简洁：直角、扁平、高对比、紧凑）；顶栏左上角为折角书页图标 + 菜单（文件/编辑/选择/视图/转到/帮助），
   右侧为预览/设置胶囊按钮；可在设置或命令面板（“切换界面风格”）即时切换并保存。现代风格包含：磨砂玻璃面板
@@ -204,12 +204,14 @@ cargo test -p liditor-core -p liditor-lsp -p liditor-editor -p liditor-ui -p lid
 python3 tests/smoke.py target/debug/liditor --fast
 python3 tests/smoke.py target/debug/liditor --only=find
 cargo run --release -p liditor-core --example bench   # 10 万行文本 / 1 万文件微基准
+# 手感/性能基线（Rune 帧日志；需带 perf feature 的 release 构建）
+CARGO_PROFILE_RELEASE_DEBUG=0 cargo build --release -p liditor-app --features perf
+python3 tests/feel.py target/release/liditor --out /tmp/feel.json
 ```
 
 - 无头运行：`LIDITOR_ROOT=/path cargo run -p liditor-app`；
   `liditor --tree out.json --at 1.5` 导出无障碍树并退出；冒烟脚本驱动**调试版**二进制。
-- **性能**：`debug` 构建未优化，在纯软件 Vulkan（lavapipe）的虚拟机上每帧可能数百毫秒，触控/输入会明显迟滞；日常使用请构建并运行 `release`：
-  `CARGO_PROFILE_RELEASE_DEBUG=0 cargo build --release -p liditor-app` → `target/release/liditor`。有硬件 GPU 的 Windows 演示机应直接使用便携 release 包。
+- **性能与手感**：日常使用请跑 `release`（`CARGO_PROFILE_RELEASE_DEBUG=0 cargo build --release -p liditor-app` → `target/release/liditor`）。在无硬件 GPU 的虚拟机（lavapipe/WARP）上，Liditor 通过 Rune 的 CPU-first 光栅器渲染，并按 `Cx::renderer_kind()` 自动暂停磨砂/氛围特效（见上），避免被软件 Vulkan 接管；本机 release 实测编辑区输入→呈现 p50 约 5–8ms，查找/面板输入 p98 约 22–26ms，冷启动首帧约 70–80ms。深入测量用 Rune 环境变量：`RUNE_COMMIT_BUDGET_MS=8`（慢 commit 相位）、`RUNE_PERF=1`（输入→呈现 OTLP 遥测，默认发往 `127.0.0.1:27686`）、`RUNE_FRAME_LOG=file`（逐帧 JSON，需 `perf`/`frame-profile` 构建，`tests/feel.py` 已封装）。`--diag` 只记录启动信息、渲染后端切换与慢 `poll` 阶段，不再把 `poll` 间隔当帧耗时。
 - `cargo build --release -p liditor-app` 生成便携二进制；`scripts/package-portable.sh` 打便携归档。
 
 ## 许可

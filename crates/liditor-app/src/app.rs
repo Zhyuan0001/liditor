@@ -246,11 +246,14 @@ pub(crate) struct App {
     pub key_record: Option<usize>,
     pub md_mode: liditor_core::config::MarkdownMode,
     pub md_last_preview: liditor_core::config::MarkdownMode,
-    /// True when surface effects were auto-disabled (software renderer or slow frames).
+    /// True when glass was turned off from the startup software-render hint (`LIDITOR_GLASS=off`
+    /// or a lavapipe/llvmpipe ICD in the environment). Runtime CPU rendering is tracked by
+    /// `renderer_cpu` instead, so hardware GPU handover can re-enable glass automatically.
     pub glass_degraded: bool,
     pub glass_forced: bool,
-    pub glass_window: Vec<f32>,
-    pub last_poll_at: Option<std::time::Instant>,
+    /// Whether Rune is currently presenting with its CPU renderer, synced from
+    /// `Cx::renderer_kind()` at the top of every view build.
+    pub renderer_cpu: std::cell::Cell<bool>,
     pub preview_text: String,
     pub preview_blocks: Vec<String>,
     pub preview_doc: usize,
@@ -454,6 +457,22 @@ fn software_render_hint() -> bool {
     false
 }
 
+/// Whether frosted glass and ambient effects should draw. Glass is skipped while Rune draws on
+/// the CPU renderer: a blurred overlay inside a fade/layer would otherwise hit
+/// `NeedsGpu::BackdropBlur` and hand the window to a software Vulkan adapter (lavapipe/WARP).
+/// `LIDITOR_GLASS=on` (`forced`) overrides both the startup hint and the CPU renderer.
+fn glass_effective(
+    style: liditor_core::config::StyleChoice,
+    glass_effects: bool,
+    forced: bool,
+    degraded: bool,
+    renderer_cpu: bool,
+) -> bool {
+    style == liditor_core::config::StyleChoice::Modern
+        && glass_effects
+        && (forced || (!degraded && !renderer_cpu))
+}
+
 /// A pending "discard changes" confirmation: `(path, untracked)` pairs.
 #[derive(Clone, Debug)]
 pub(crate) struct GitDiscard {
@@ -505,16 +524,24 @@ impl App {
 
     /// Whether frosted glass and ambient effects are currently drawn.
     pub(crate) fn glass_on(&self) -> bool {
-        self.style == liditor_core::config::StyleChoice::Modern && self.config.glass_effects && !self.glass_degraded
+        glass_effective(self.style, self.config.glass_effects, self.glass_forced, self.glass_degraded, self.renderer_cpu.get())
     }
 
-    /// Toggle the manual frosted-glass preference; turning it on clears an automatic downgrade.
+    /// Keep `renderer_cpu` in step with Rune's active renderer for this window.
+    pub(crate) fn sync_renderer(&self, kind: rune::RendererKind) -> bool {
+        let cpu = kind.is_cpu();
+        let changed = self.renderer_cpu.replace(cpu) != cpu;
+        if changed {
+            crate::diag::log(format!("renderer cpu={cpu}"));
+        }
+        changed
+    }
+
+    /// Toggle the manual frosted-glass preference; turning it on clears the startup hint.
     pub(crate) fn toggle_glass_effects(&mut self) {
         self.config.glass_effects = !self.config.glass_effects;
         if self.config.glass_effects {
             self.glass_degraded = false;
-            self.glass_window.clear();
-            self.last_poll_at = None;
         }
         self.persist("glass_effects", if self.config.glass_effects { "true" } else { "false" });
     }
@@ -897,8 +924,7 @@ pub(crate) fn init() -> App {
         md_last_preview: if config.markdown_mode.previews() { config.markdown_mode } else { liditor_core::config::MarkdownMode::Split },
         glass_degraded: software_render_hint() && !glass_forced_hint(),
         glass_forced: glass_forced_hint(),
-        glass_window: Vec::new(),
-        last_poll_at: None,
+        renderer_cpu: std::cell::Cell::new(false),
         preview_text: String::new(),
         preview_blocks: Vec::new(),
         preview_doc: usize::MAX,
@@ -1039,12 +1065,11 @@ pub(crate) fn init() -> App {
     app.sync_preview();
     app.refresh_outline();
     crate::diag::log(format!(
-        "startup root={} style={:?} glass_effects={} glass_degraded={} glass_on={} forced={} git={}",
+        "startup root={} style={:?} glass_effects={} glass_degraded={} forced={} git={}",
         app.root.display(),
         app.style,
         app.config.glass_effects,
         app.glass_degraded,
-        app.glass_on(),
         app.glass_forced,
         crate::git::resolved_git_binary().display()
     ));
@@ -1628,31 +1653,6 @@ pub(crate) fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
         s.save_session();
     }
     mark!("disk");
-    // Sliding-window slow-frame guard: if at least 5 of the last 12 frames took over 60 ms
-    // while glass effects are on (software renderer, resize storms, WARP), drop the frosted
-    // effects for the rest of the session without touching config. `LIDITOR_GLASS=on` pins it.
-    let now = std::time::Instant::now();
-    if let Some(prev) = s.last_poll_at {
-        let dt = now.duration_since(prev).as_secs_f64() * 1000.0;
-        crate::diag::frame(dt as f32);
-        if s.glass_on() && !s.glass_forced && dt < 5000.0 {
-            s.glass_window.push(dt as f32);
-            if s.glass_window.len() > 12 {
-                s.glass_window.remove(0);
-            }
-            let slow = s.glass_window.iter().filter(|ms| **ms > 60.0).count();
-            if s.glass_window.len() >= 8 && slow >= 5 {
-                let n = s.glass_window.len();
-                s.glass_degraded = true;
-                s.glass_window.clear();
-                s.note = s.t("msg.glass_degraded").to_string();
-                crate::diag::log(format!("glass degraded: {slow}/{n} frames over 60 ms"));
-                changed = true;
-            }
-        }
-    }
-    s.last_poll_at = Some(now);
-    mark!("frame");
     // Preview: one comparison per 0.18 s when visible; rebuild only when the text moved.
     if s.preview_doc != s.active {
         s.sync_preview();
@@ -1687,6 +1687,7 @@ pub(crate) fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     changed |= s.refresh_folds();
     changed |= s.poll_search();
     mark!("rest");
+    let _ = lap;
     if diag_on {
         let total = poll_start.elapsed().as_secs_f64() * 1000.0;
         if total > 16.0 {
@@ -1716,6 +1717,27 @@ pub(crate) fn looks_like_matlab(text: &str) -> bool {
         let w = l.split_whitespace().next().unwrap_or("");
         w == "function" || w == "classdef" || w == "end" || w.starts_with('%') || l.ends_with("...")
     })
+}
+
+#[cfg(test)]
+mod glass_tests {
+    use super::*;
+    use liditor_core::config::StyleChoice;
+
+    #[test]
+    fn glass_pauses_on_cpu_renderer_and_forced_overrides_it() {
+        // Modern + enabled draws on a GPU, but pauses while Rune presents from the CPU renderer.
+        assert!(glass_effective(StyleChoice::Modern, true, false, false, false));
+        assert!(!glass_effective(StyleChoice::Modern, true, false, false, true));
+        // LIDITOR_GLASS=on overrides both the CPU renderer and the startup hint.
+        assert!(glass_effective(StyleChoice::Modern, true, true, false, true));
+        assert!(glass_effective(StyleChoice::Modern, true, true, true, true));
+        // Config off and classic style never draw glass, even when forced.
+        assert!(!glass_effective(StyleChoice::Modern, false, true, false, false));
+        assert!(!glass_effective(StyleChoice::Classic, true, true, false, false));
+        // The startup software hint keeps glass off even when a GPU reports in later.
+        assert!(!glass_effective(StyleChoice::Modern, true, false, true, false));
+    }
 }
 
 #[cfg(test)]

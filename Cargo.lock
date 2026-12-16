@@ -2670,6 +2670,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "procwatch"
+version = "0.1.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "profiling"
 version = "1.0.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2925,6 +2932,7 @@ dependencies = [
  "parley",
  "png 0.18.1",
  "pollster",
+ "procwatch",
  "raw-window-handle",
  "rfd",
  "rune-core",

@@ -67,8 +67,10 @@ Windows 上都只需秒级；所有与渲染相关的验证走无头冒烟（`te
 
 - `StyleChoice::{Modern,Classic}` 决定 `theme::surface(style)` 的圆角/模糊/阴影 token；视图读取
   `s.surface_style()` / `s.glass_on()` / `s.palette_colors()` 而不直接判断主题枚举。
-- 磨砂默认按平台开启（Windows 默认关闭）；`LIDITOR_GLASS=on/off` 可强制覆盖；12 帧滑窗中
-  ≥5 帧超过 60ms 会自动降级并记录诊断日志，强制开启时不降级。
+- 磨砂默认按平台开启（Windows 默认关闭）；每帧在 `view()` 开头用 `Cx::renderer_kind()` 同步
+  `App.renderer_cpu`，CPU 渲染（未接管 GPU 的 CPU-first 阶段或软件适配器）时 `glass_on()` 返回
+  false，避免带淡入层的 `backdrop_blur` 触发 `NeedsGpu::BackdropBlur` 把窗口交给 lavapipe/WARP；
+  硬件 GPU 接管后自动恢复。`LIDITOR_GLASS=on/off` 可强制覆盖（`on` 时即使 CPU 渲染也绘制磨砂，供截图/检查）。
 - 可调体感均写入 `config.toml`：`theme` `accent` `file_icons` `font_smoothing` `ui_density`
   `style` `glass_effects` `font` `font_primary` `font_fallback` `zoom` 等。
 - 字体：`mono_stack(preset, primary, fallback)` 组合主字体/回退字体的逗号列表；本机字体通过

@@ -77,7 +77,7 @@ pub fn surface(style: StyleChoice) -> Surface {
 }
 
 /// Fill for a translucent glass surface in the modern style, opaque in classic.
-pub fn panel_fill(p: &Palette, style: StyleChoice, base: Color, alpha: f32) -> Color {
+pub fn panel_fill(_p: &Palette, style: StyleChoice, base: Color, alpha: f32) -> Color {
     if style == StyleChoice::Modern { base.alpha(alpha) } else { base }
 }
 

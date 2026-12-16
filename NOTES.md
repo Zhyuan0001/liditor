@@ -253,3 +253,12 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 2. 性能：基准脚本（启动首帧/RSS/大文件）、启动异步扫描、大文件视口评估；Windows 真机 `--diag` 30 秒验证。
 3. CLI `file:line:col` / `-` / `--wait`、项目 `.liditor/config.toml`、便携 `data/` 目录。
 4. P2 预览（CSV 表格/图片 SVG）、Vim 余项；v0.4.0 发布与文档收口。
+
+### 第二十四批：运行时渲染后端门控（P0）+ 诊断口径修正 + 手感基线 `tests/feel.py`
+
+- **磨砂/特效按真实渲染后端门控**：`App.renderer_cpu: Cell<bool>` 在 `views::view()` 开头由 `s.sync_renderer(cx.renderer_kind())` 同步；`glass_effective(style, glass_effects, forced, degraded, renderer_cpu)` 纯函数决定 `glass_on()`——CPU 渲染（CPU-first 阶段/软件适配器未接管时）自动停用磨砂/氛围特效，避免淡入/弹层里的 `backdrop_blur` 命中 `NeedsGpu::BackdropBlur` 把窗口交给 lavapipe/WARP；硬件 GPU 接管后自动恢复；`LIDITOR_GLASS=on` 仍可强制。设置外观在 `glass_degraded || renderer_cpu` 时显示「已自动降级」与新的 CPU 渲染说明文案（移除 `msg.glass_degraded`）。单测 `glass_pauses_on_cpu_renderer_and_forced_overrides_it`（app 单测 12 条）。
+- **诊断口径修正**：删除 `diag::frame()` 与 `poll` 里的 12 帧滑窗降级（其依据的 poll 间隔包含空闲/光标闪烁周期，会误判且旧「600ms/帧」结论即源于此）；`--diag` 只记录启动信息、`renderer cpu=` 切换与慢 `poll` 阶段；启动行不再打印尚未同步渲染器时的 `glass_on`。
+- **实测（release 0.4.0-dev，1320×880，本 VM）**：`RUNE_CPU_FIRST=only`/CPU 渲染档编辑区打字 5.0ms p50 / 7.7ms p98；find-input p98 22ms、palette-input p98 26ms（均 `cause=queued`）。仅开玻璃（`LIDITOR_GLASS=on`）时 `Ctrl+F` 后加载 `libvulkan_lvp.so` 并接管：首键 817ms（queue_wait 407 + encode 408）、后续 62/56ms encode。门控后默认配置（`glass_effects=true`、无 `LIDITOR_GLASS`、无 VK 环境变量、`RUNE_CPU_FIRST=auto`）：diag 显示 `renderer cpu=true` 且无切回 GPU；编辑区打字 p50 7.6ms / p98 11.1ms，find-input p98 23.2ms、palette-input p98 24.9ms（encode 1.4–12ms，无接管）。
+- **手感基线 `tests/feel.py` + `perf` feature**：`liditor-app` 新增 `perf = ["rune/frame-profile"]`；feel.py 用无头 `--script` 跑 `startup / typing / navigation / overlays` 四场景，解析 `RUNE_FRAME_LOG` 的逐帧 `update_ms`、六相位 CPU、commits/CommitWhy，门槛：暖帧 update p95 ≤16.7ms、max ≤60ms、暖帧 commits ≤ max(4, 2×事件数)。release+perf 实测：startup 冷 43.9ms / 暖 p95 0.79ms；typing 冷 45.7ms / 暖 p50 0.48 / p95 10.3 / max 17.2ms（13 commits）；navigation p95 7.1 / max 11.4ms；overlays p95 6.4 / max 27.7ms，四场景全过。
+- **回归**：`glass effects toggle filters settings and persists off`、`surface style chips switch to classic and persist`、`settings modules overview toggles modules and persists` 冒烟全过；单测全量见提交；README/ARCHITECTURE 同步（移除 12 帧滑窗描述，补 `--features perf` + `tests/feel.py` 用法）。
+- **说明**：`rune-target/release/liditor-perf` 为 perf 构建（含 tooling/frame-profile），供 feel.py 使用；`rune-target/release/liditor` 仍为无 perf 的便携构建。后续 P1：`memo` 静态 chrome、异步 `scan_files`、大工作区/树虚拟化、`--trace` 无位移断言与多尺寸矩阵。
