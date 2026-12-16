@@ -313,6 +313,9 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
     ("settings.theme_create_failed", "创建主题失败", "theme create failed"),
     ("settings.theme_imported", "已导入主题", "imported theme"),
     ("settings.theme_import_failed", "导入主题失败", "theme import failed"),
+    ("settings.modules", "模块", "Modules"),
+    ("settings.modules_desc", "常用模块集中开关，改动即时写入 config.toml", "Quick switches for common modules; changes persist to config.toml"),
+    ("settings.modules_hint", "更多选项见 外观 / 编辑器 / Git 与 LSP 分类", "More options in the Appearance / Editor / Git & LSP categories"),
     ("settings.font", "等宽字体预设", "Monospace Preset"),
     ("settings.font_primary", "主字体（英文/等宽优先，可逗号分隔）", "Primary Font (Latin/mono first, comma separated)"),
     ("settings.font_primary_ph", "如 JetBrains Mono, Fira Code", "e.g. JetBrains Mono, Fira Code"),
@@ -360,6 +363,8 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
     ("status.reload_disk", "磁盘已变：重载", "disk changed: reload"),
     ("status.overwrite_disk", "覆盖", "overwrite"),
     ("status.problems", "问题", "Problems"),
+    ("status.chars", "字符", "chars"),
+    ("status.words", "词", "words"),
     // Find / replace
     ("find.title", "查找", "Find"),
     ("find.placeholder", "在此文件中搜索", "Search in this file"),

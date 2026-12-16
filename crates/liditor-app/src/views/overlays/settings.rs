@@ -585,26 +585,42 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme) -> El {
         let trim_label = format!("{}: {}", s.t("settings.trim_on_save"), s.t(if s.config.trim_on_save { "settings.on" } else { "settings.off" }));
         let guides_label = format!("{}: {}", s.t("settings.indent_guides"), s.t(if s.config.indent_guides { "settings.on" } else { "settings.off" }));
         let ws_label = format!("{}: {}", s.t("settings.show_whitespace"), s.t(if s.config.show_whitespace { "settings.on" } else { "settings.off" }));
-        let mut tab_row = row().w_full().gap(4.0);
-        for w in [2usize, 4, 8] {
-            let active = s.config.tab_width == w;
-            tab_row = tab_row.child(
+        let step_btn = |key: &'static str, label: &'static str, delta: isize| -> El {
+            el()
+                .key(key)
+                .role("button")
+                .label(label)
+                .size(30.0, 24.0)
+                .radius(if sf.modern { sf.radius_xs } else { 5.0 })
+                .center()
+                .fill(if sf.modern { p.text.alpha(0.07) } else { t.control_off })
+                .child(text(label).font(type_::SECTION).color(t.text))
+                .on_press(move |s: &mut App| {
+                    let next = (s.config.tab_width as isize + delta).clamp(1, 8) as usize;
+                    if next != s.config.tab_width {
+                        s.config.tab_width = next;
+                        s.persist("tab_width", &next.to_string());
+                    }
+                })
+        };
+        let tab_value = format!("{}", s.config.tab_width);
+        let tab_row = row()
+            .w_full()
+            .gap(4.0)
+            .items_center()
+            .child(step_btn("set-tab-dec", "−", -1))
+            .child(
                 el()
-                    .key(format!("set-tab-{w}"))
-                    .role("button")
-                    .label(&format!("{w}"))
-                    .h(24.0)
+                    .key("set-tab-value")
+                    .label(&tab_value)
                     .grow(1.0)
+                    .h(24.0)
                     .radius(if sf.modern { sf.radius_xs } else { 5.0 })
                     .center()
-                    .fill(if active { p.accent } else if sf.modern { p.text.alpha(0.07) } else { t.control_off })
-                    .child(text(format!("{w}")).font(type_::SECTION).color(if active { p.bg } else { t.text_secondary }))
-                    .on_press(move |s: &mut App| {
-                        s.config.tab_width = w;
-                        s.persist("tab_width", &w.to_string());
-                    }),
-            );
-        }
+                    .fill(if sf.modern { p.text.alpha(0.04) } else { t.bg })
+                    .child(text(&tab_value).font(type_::SECTION).color(t.text)),
+            )
+            .child(step_btn("set-tab-inc", "+", 1));
         let parts = vec![
             row()
                 .w_full()
@@ -618,6 +634,8 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme) -> El {
                     s.vim_mode = if s.vim { crate::vim_ops::VimMode::Normal } else { crate::vim_ops::VimMode::Insert };
                     s.persist("vim", if s.vim { "true" } else { "false" });
                 })),
+            text(format!("{}  (1–8)", s.t("settings.tab_width"))).font(type_::SECTION).color(t.text).padding(2.0),
+            tab_row,
             toggle("set-autosave", autosave_label, s.config.auto_save != liditor_core::config::AutoSaveMode::Off, &p, &sf, &|s: &mut App| {
                 s.config.auto_save = match s.config.auto_save {
                     liditor_core::config::AutoSaveMode::Off => liditor_core::config::AutoSaveMode::AfterDelay,
@@ -641,8 +659,6 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme) -> El {
                     s.config.show_whitespace = !s.config.show_whitespace;
                     s.persist("show_whitespace", if s.config.show_whitespace { "true" } else { "false" });
                 })),
-            text(s.t("settings.tab_width")).font(type_::SECTION).color(t.text).padding(2.0),
-            tab_row,
         ];
         body = body.child(card(s.t("settings.editor"), s.t("settings.editor_desc"), parts));
     }
@@ -742,6 +758,50 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme) -> El {
                 .on_press(|s: &mut App| s.help_open = true),
         ];
         body = body.child(card(s.t("settings.keys"), s.t("settings.keymap_desc"), parts));
+    }
+
+    // ------------------------------------------------------------ modules overview
+    if hit(
+        SettingsCat::All,
+        &["settings.modules", "模块", "module", "modules", "总览", "overview", "功能开关"],
+    ) {
+        shown_any = true;
+        let blame_label = format!("{}: {}", s.t("settings.git_blame"), s.t(if s.config.git_blame { "settings.on" } else { "settings.off" }));
+        let marks_label = format!("{}: {}", s.t("settings.git_marks"), s.t(if s.config.git_gutter_marks { "settings.on" } else { "settings.off" }));
+        let lsp_label = format!("{}: {}", s.t("settings.lsp_enabled"), s.t(if s.config.lsp_enabled { "settings.on" } else { "settings.off" }));
+        let icons_label = format!("{}: {}", s.t("settings.file_icons"), s.t(if s.config.file_icons { "settings.on" } else { "settings.off" }));
+        let glass_label = format!("{}: {}", s.t("settings.glass"), s.t(if s.config.glass_effects { "settings.on" } else { "settings.off" }));
+        let parts = vec![
+            row()
+                .w_full()
+                .gap(4.0)
+                .child(toggle("mod-git-blame", blame_label, s.config.git_blame, &p, &sf, &|s: &mut App| {
+                    s.config.git_blame = !s.config.git_blame;
+                    s.persist("git_blame", if s.config.git_blame { "true" } else { "false" });
+                    s.blame_key = None;
+                }))
+                .child(toggle("mod-git-marks", marks_label, s.config.git_gutter_marks, &p, &sf, &|s: &mut App| {
+                    s.config.git_gutter_marks = !s.config.git_gutter_marks;
+                    s.persist("git_gutter_marks", if s.config.git_gutter_marks { "true" } else { "false" });
+                })),
+            row()
+                .w_full()
+                .gap(4.0)
+                .child(toggle("mod-lsp", lsp_label, s.config.lsp_enabled, &p, &sf, &|s: &mut App| {
+                    s.config.lsp_enabled = !s.config.lsp_enabled;
+                    s.persist("lsp_enabled", if s.config.lsp_enabled { "true" } else { "false" });
+                    if s.config.lsp_enabled {
+                        s.lsp_tried.clear();
+                    }
+                }))
+                .child(toggle("mod-file-icons", icons_label, s.config.file_icons, &p, &sf, &|s: &mut App| {
+                    s.config.file_icons = !s.config.file_icons;
+                    s.persist("file_icons", if s.config.file_icons { "true" } else { "false" });
+                })),
+            toggle("mod-glass", glass_label, s.config.glass_effects, &p, &sf, &|s: &mut App| s.toggle_glass_effects()),
+            text(s.t("settings.modules_hint")).font(type_::SECTION).color(t.text_secondary),
+        ];
+        body = body.child(card(s.t("settings.modules"), s.t("settings.modules_desc"), parts));
     }
 
     if !q.is_empty() && !shown_any {

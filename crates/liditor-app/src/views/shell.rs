@@ -1,5 +1,6 @@
 //! Top bar, tabs, status bar and the dropdown menus.
 
+use liditor_core::text::text_stats;
 use liditor_ui::commands::primary_key;
 use rune::tok::{self, type_};
 use rune::{El, col, el, oklcha, row, text};
@@ -310,13 +311,20 @@ pub(crate) fn status_text(s: &App, line: usize, column: usize, selected: usize) 
         out.push_str(&format!("  ({selected})"));
     }
     let wrap_part = if s.wrap { format!("  {}", s.t("status.wrap")) } else { String::new() };
+    let stats_part = if d.edit.text.len() <= 300 * 1024 {
+        let (chars, words) = text_stats(&d.edit.text);
+        format!("    {chars} {} · {words} {}", s.t("status.chars"), s.t("status.words"))
+    } else {
+        String::new()
+    };
     out.push_str(&format!(
-        "    {}    {} {}    {}{}    {}",
+        "    {}    {} {}    {}{}{}    {}",
         d.lang.unwrap_or(s.t("status.plain")),
         active_line_count(s),
         s.t("status.lines"),
         if d.dirty { s.t("status.modified") } else { s.t("status.saved") },
         wrap_part,
+        stats_part,
         s.theme_display_name(),
     ));
     let cursors = s.cursor_count();

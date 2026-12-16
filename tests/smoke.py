@@ -1209,6 +1209,38 @@ CASES = [
         "has": ['"name": "custom.toml"', "我的主题"],
         "value_has": ["[colors]", "[syntax]", 'name = "我的主题"'],
     },
+    {
+        "name": "status bar shows character and word counts",
+        "events": [],
+        "at": 0.8,
+        "has": ["58 字符", "9 词"],
+    },
+    {
+        "name": "settings modules overview toggles modules and persists",
+        "events": [
+            key("p", 0.2, cmd=True, shift=True),
+            typed("搜索设置", 0.45),
+            key("Enter", 0.85),
+            typed("模块", 1.15),
+            click("mod-glass", 1.65),
+        ],
+        "at": 2.3,
+        "config_written": ['glass_effects = "false"'],
+        "has": ['"key": "mod-git-blame"', '"key": "mod-git-marks"', '"key": "mod-lsp"', '"key": "mod-file-icons"', "磨砂玻璃与氛围特效: 关"],
+    },
+    {
+        "name": "tab width stepper increments and persists",
+        "events": [
+            key("p", 0.2, cmd=True, shift=True),
+            typed("搜索设置", 0.45),
+            key("Enter", 0.85),
+            typed("制表符", 1.15),
+            click("set-tab-inc", 1.65),
+        ],
+        "at": 2.3,
+        "config_written": ['tab_width = "5"'],
+        "has": ['"key": "set-tab-dec"', '"key": "set-tab-value"', '"key": "set-tab-inc"'],
+    },
 ]
 
 
