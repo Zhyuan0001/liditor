@@ -618,7 +618,7 @@ pub(crate) fn lsp_overlay(s: &App, t: &tok::Theme, anchor: Option<(f32, f32, f32
     el().w(0.0).h(0.0)
 }
 
-fn anchor_panel(mut panel: El, anchor: Option<(f32, f32, f32)>, height_hint: f32, width: f32, area_w: f32, area_h: f32) -> El {
+fn anchor_panel(panel: El, anchor: Option<(f32, f32, f32)>, height_hint: f32, width: f32, area_w: f32, area_h: f32) -> El {
     if let Some((x, y, top)) = anchor {
         let x = x.clamp(8.0, (area_w - width - 8.0).max(8.0));
         let mut y = y;

@@ -11,6 +11,11 @@ publish = false
 name = "liditor"
 path = "src/main.rs"
 
+[features]
+# Compiles Rune's `frame-profile`/headless tooling so `RUNE_FRAME_LOG` writes per-frame
+# phase timings; used by `tests/feel.py`. Off in release/portable builds.
+perf = ["rune/frame-profile"]
+
 [dependencies]
 rune.workspace = true
 rune-kit.workspace = true

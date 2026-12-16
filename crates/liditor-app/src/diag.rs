@@ -1,18 +1,18 @@
-//! Optional diagnostics (`LIDITOR_DIAG=1` or `--diag`): appends startup facts, slow poll phases
-//! and frame timings to `diag.log` in the state directory (or `LIDITOR_DIAG_FILE`). Off by
-//! default and free (one atomic load) when disabled.
+//! Optional diagnostics (`LIDITOR_DIAG=1` or `--diag`): appends startup facts and slow poll phases
+//! to `diag.log` in the state directory (or `LIDITOR_DIAG_FILE`). Off by default and free (one
+//! atomic load) when disabled. Frame and interaction timings come from Rune's own tools
+//! (`RUNE_COMMIT_BUDGET_MS`, `RUNE_PERF=1`, `RUNE_FRAME_LOG`), not from poll gaps.
 
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static LOG: OnceLock<Mutex<std::fs::File>> = OnceLock::new();
 static START: OnceLock<Instant> = OnceLock::new();
-static MAX_FRAME_BITS: AtomicU64 = AtomicU64::new(0);
 
 /// Enable diagnostics when `force_arg` (`--diag`) or `LIDITOR_DIAG=1` is set.
 pub(crate) fn init(force_arg: bool) {
@@ -59,18 +59,5 @@ pub(crate) fn log(msg: impl AsRef<str>) {
             let _ = writeln!(file, "[{t:8.3}s] {}", msg.as_ref());
             let _ = file.flush();
         }
-    }
-}
-
-/// Record a frame interval (wall time between polls) and log slow frames / a moving maximum.
-pub(crate) fn frame(ms: f32) {
-    if !enabled() {
-        return;
-    }
-    let bits = ms.max(0.0).to_bits() as u64;
-    let prev = MAX_FRAME_BITS.fetch_max(bits, Ordering::Relaxed);
-    let prev_ms = f32::from_bits(prev as u32);
-    if ms > 60.0 && (ms > prev_ms * 1.05 || ms >= 500.0) {
-        log(format!("frame {ms:.1} ms (max {:.1} ms)", ms.max(prev_ms)));
     }
 }

@@ -24,6 +24,7 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     let scale = (s.zoom * density).clamp(0.5, 3.0);
     cx.zoom(scale);
     s.sync_system_dark(cx.system_dark());
+    s.sync_renderer(cx.renderer_kind());
     let t = s.tokens();
     let k = s.kit();
     let insets = cx.chrome_insets();

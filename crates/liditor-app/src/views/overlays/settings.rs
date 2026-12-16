@@ -305,14 +305,14 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme) -> El {
         }
         if show_glass {
             let on = s.config.glass_effects;
-            let degraded = s.glass_degraded && on && s.style == StyleChoice::Modern;
-            let label = if degraded {
+            let auto_off = on && s.style == StyleChoice::Modern && !s.glass_forced && (s.glass_degraded || s.renderer_cpu.get());
+            let label = if auto_off {
                 format!("{}: {} ({})", s.t("settings.glass"), s.t("settings.on"), s.t("settings.glass_auto"))
             } else {
                 format!("{}: {}", s.t("settings.glass"), s.t(if on { "settings.on" } else { "settings.off" }))
             };
             parts.push(toggle("set-glass", label, on, &p, &sf, &|s: &mut App| s.toggle_glass_effects()));
-            if s.glass_degraded {
+            if auto_off {
                 parts.push(text(s.t("settings.glass_degraded")).font(type_::SECTION).color(p.warning));
             }
         }
