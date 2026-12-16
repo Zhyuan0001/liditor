@@ -272,3 +272,12 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
   - `scan_files` 本机 0.5ms，不值得改异步；真正占启动的是 Rune 事件循环/首帧初始化（~40ms）。
   - **大文档已知限制**：500KB/5200 行 `.rs` 键入 commit 约 200–247ms（`text_cpu` ~73ms/键、layout ~67–75ms），视图 CPU 7–10ms；根因是 Rune `TextSystem::layout_blocks` 以整段文本为缓存键，任何编辑重排整个 `TextEdit`（Rune `research/27-long-note-editing.md` 已记录，200KB 在 M4 Pro 约 46ms）。需上游按段复合布局或 Liditor 大文件模式，已写入研究文档待跟进。
 - 测试：`tests/layout.py` 6/6 PASS；单测沿用 106 条；触达文件 `app.rs`（init/setup/poll/字段）、README、NOTES、私有测试文档/研究文档。
+
+### 验证记录（2026-12-17 凌晨）：CI + 全量冒烟 + 最新代码基线复测
+
+- **CI**：`d2d1ce0`（P0）与 `43ea37f`（P1）在 `main` 与 `v0.3-refactor` 的 Linux+Windows CI 均 success。
+- **全量冒烟**：`python3 tests/smoke.py <debug/liditor> --fast` → **105/105 通过**（3729.7s，8 条 pyright 用例因环境未安装 pyright-langserver 跳过）；0 失败。
+- **最新代码（`43ea37f`）release+perf 复测**：
+  - `tests/feel.py` 四场景全过：startup 冷 44.55ms / 暖 p95 0.52ms；typing 冷 40.41 / 暖 p50 0.45 / p95 5.98 / max 6.56ms（13 commits）；navigation p95 5.48 / max 9.17ms；overlays p95 4.84 / max 12.89ms。
+  - `tests/layout.py` 6/6 PASS。
+- 单测 106 全过；`rune-target/release/liditor` 为最新无 perf 构建，`rune-target/release/liditor-perf` 为最新 perf 构建（供 feel.py；`cargo build --release -p liditor-app --features perf`）。
