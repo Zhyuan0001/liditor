@@ -241,6 +241,9 @@ pub(crate) struct App {
     pub font_primary_input: TextEdit,
     pub font_fallback_input: TextEdit,
     pub local_fonts: Vec<String>,
+    /// Receives the local font families discovered on a background thread in `setup`; empty
+    /// until the first poll after they arrive.
+    pub local_fonts_rx: Option<std::sync::mpsc::Receiver<Vec<String>>>,
     pub help_open: bool,
     pub key_map_open: bool,
     pub key_record: Option<usize>,
@@ -874,14 +877,17 @@ pub(crate) fn system_smoothing() -> (FontSmoothing, &'static str) {
 
 /// Startup: root from `LIDITOR_ROOT` / `EDITOR_ROOT` / cwd, config, first file and session restore.
 pub(crate) fn init() -> App {
+    let t0 = std::time::Instant::now();
     let root = liditor_core::config::env_any(&["LIDITOR_ROOT", "EDITOR_ROOT"])
         .map(PathBuf::from)
         .or_else(|| std::env::current_dir().ok())
         .unwrap_or_else(|| PathBuf::from("."));
     let files = scan_files(&root);
+    let scan_ms = t0.elapsed().as_secs_f64() * 1000.0;
     let config = Config::load();
     let custom_themes = liditor_core::theme_file::load_custom_themes();
     let custom_theme = config.custom_theme.clone().filter(|id| custom_themes.iter().any(|t| &t.id == id));
+    let prep_ms = t0.elapsed().as_secs_f64() * 1000.0;
     let mut app = App {
         root: root.clone(),
         files,
@@ -916,7 +922,8 @@ pub(crate) fn init() -> App {
             e.set_single_line(true);
             e
         },
-        local_fonts: crate::files::discover_local_fonts(),
+        local_fonts: Vec::new(),
+        local_fonts_rx: None,
         help_open: false,
         key_map_open: false,
         key_record: None,
@@ -1040,6 +1047,7 @@ pub(crate) fn init() -> App {
         pending_command: None,
         config,
     };
+    let built_ms = t0.elapsed().as_secs_f64() * 1000.0;
     // The session has the last word over config (it restores buffers, look and editor prefs).
     app.restore_session();
     app.sync_system_dark(true);
@@ -1064,6 +1072,13 @@ pub(crate) fn init() -> App {
     }
     app.sync_preview();
     app.refresh_outline();
+    if crate::diag::enabled() {
+        crate::diag::log(format!(
+            "init scan={scan_ms:.1}ms prep={prep_ms:.1}ms build={built_ms:.1}ms total={:.1}ms files={} fonts=deferred",
+            t0.elapsed().as_secs_f64() * 1000.0,
+            app.files.len()
+        ));
+    }
     crate::diag::log(format!(
         "startup root={} style={:?} glass_effects={} glass_degraded={} forced={} git={}",
         app.root.display(),
@@ -1077,6 +1092,15 @@ pub(crate) fn init() -> App {
 }
 
 pub(crate) fn setup(s: &mut App, wake: Waker) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    s.local_fonts_rx = Some(rx);
+    let w = wake.clone();
+    std::thread::spawn(move || {
+        let fonts = crate::files::discover_local_fonts();
+        if tx.send(fonts).is_ok() {
+            w();
+        }
+    });
     s.wake = Some(wake);
     s.ensure_lsp();
 }
@@ -1618,6 +1642,12 @@ pub(crate) fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
         };
     }
     let mut changed = false;
+    let loaded_fonts = s.local_fonts_rx.as_ref().and_then(|rx| rx.try_recv().ok());
+    if let Some(fonts) = loaded_fonts {
+        s.local_fonts = fonts;
+        s.local_fonts_rx = None;
+        changed = true;
+    }
     if let Some(key) = s.pending_focus.take() {
         tx.focus(&key, false);
         changed = true;

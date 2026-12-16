@@ -28,7 +28,7 @@ crates/
   liditor-ui/       i18n 中英文案表、命令表、10 套主题 token、可复用组件
   liditor-app/      二进制入口 `liditor`：应用状态、服务编排、视图（shell/sidebar/editor/overlays/*）与按键分发
 assets/             图标源 SVG、多尺寸 PNG/ICO、图标概念稿
-tests/              tests/smoke.py 无头回归 + tests/feel.py 帧/手感基线 + tests/fake_lsp.py 替身语言服务器
+tests/              tests/smoke.py 无头回归 + tests/feel.py 帧/手感基线 + tests/layout.py 控件无位移/多尺寸检查 + tests/fake_lsp.py 替身语言服务器
 scripts/            打包（portable/deb）与无 GPU 环境脚本
 docs/               公开文档（Windows 手工验证清单、架构与平台复盘 ARCHITECTURE.md）
 ```
@@ -203,6 +203,7 @@ cargo build -p liditor-app               # 产物 target/debug/liditor
 cargo test -p liditor-core -p liditor-lsp -p liditor-editor -p liditor-ui -p liditor-app
 python3 tests/smoke.py target/debug/liditor --fast
 python3 tests/smoke.py target/debug/liditor --only=find
+python3 tests/layout.py target/debug/liditor   # 顶栏/标签无位移 + 900x600 / 1320x880 适配（--trace）
 cargo run --release -p liditor-core --example bench   # 10 万行文本 / 1 万文件微基准
 # 手感/性能基线（Rune 帧日志；需带 perf feature 的 release 构建）
 CARGO_PROFILE_RELEASE_DEBUG=0 cargo build --release -p liditor-app --features perf
@@ -211,7 +212,7 @@ python3 tests/feel.py target/release/liditor --out /tmp/feel.json
 
 - 无头运行：`LIDITOR_ROOT=/path cargo run -p liditor-app`；
   `liditor --tree out.json --at 1.5` 导出无障碍树并退出；冒烟脚本驱动**调试版**二进制。
-- **性能与手感**：日常使用请跑 `release`（`CARGO_PROFILE_RELEASE_DEBUG=0 cargo build --release -p liditor-app` → `target/release/liditor`）。在无硬件 GPU 的虚拟机（lavapipe/WARP）上，Liditor 通过 Rune 的 CPU-first 光栅器渲染，并按 `Cx::renderer_kind()` 自动暂停磨砂/氛围特效（见上），避免被软件 Vulkan 接管；本机 release 实测编辑区输入→呈现 p50 约 5–8ms，查找/面板输入 p98 约 22–26ms，冷启动首帧约 70–80ms。深入测量用 Rune 环境变量：`RUNE_COMMIT_BUDGET_MS=8`（慢 commit 相位）、`RUNE_PERF=1`（输入→呈现 OTLP 遥测，默认发往 `127.0.0.1:27686`）、`RUNE_FRAME_LOG=file`（逐帧 JSON，需 `perf`/`frame-profile` 构建，`tests/feel.py` 已封装）。`--diag` 只记录启动信息、渲染后端切换与慢 `poll` 阶段，不再把 `poll` 间隔当帧耗时。
+- **性能与手感**：日常使用请跑 `release`（`CARGO_PROFILE_RELEASE_DEBUG=0 cargo build --release -p liditor-app` → `target/release/liditor`）。在无硬件 GPU 的虚拟机（lavapipe/WARP）上，Liditor 通过 Rune 的 CPU-first 光栅器渲染，并按 `Cx::renderer_kind()` 自动暂停磨砂/氛围特效（见上），避免被软件 Vulkan 接管；本机 release 实测编辑区输入→呈现 p50 约 5–8ms，查找/面板输入 p98 约 22–26ms，冷启动首帧约 70–80ms。深入测量用 Rune 环境变量：`RUNE_COMMIT_BUDGET_MS=8`（慢 commit 相位）、`RUNE_PERF=1`（输入→呈现 OTLP 遥测，默认发往 `127.0.0.1:27686`）、`RUNE_FRAME_LOG=file`（逐帧 JSON，需 `perf`/`frame-profile` 构建，`tests/feel.py` 已封装）。`--diag` 只记录启动信息（含 `init scan/prep/build/total` 阶段耗时）、渲染后端切换与慢 `poll` 阶段，不再把 `poll` 间隔当帧耗时；本机字体列表在 `setup` 后台线程发现（`local_fonts_rx`），不阻塞首帧。
 - `cargo build --release -p liditor-app` 生成便携二进制；`scripts/package-portable.sh` 打便携归档。
 
 ## 许可

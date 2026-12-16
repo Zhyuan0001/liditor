@@ -262,3 +262,13 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 - **手感基线 `tests/feel.py` + `perf` feature**：`liditor-app` 新增 `perf = ["rune/frame-profile"]`；feel.py 用无头 `--script` 跑 `startup / typing / navigation / overlays` 四场景，解析 `RUNE_FRAME_LOG` 的逐帧 `update_ms`、六相位 CPU、commits/CommitWhy，门槛：暖帧 update p95 ≤16.7ms、max ≤60ms、暖帧 commits ≤ max(4, 2×事件数)。release+perf 实测：startup 冷 43.9ms / 暖 p95 0.79ms；typing 冷 45.7ms / 暖 p50 0.48 / p95 10.3 / max 17.2ms（13 commits）；navigation p95 7.1 / max 11.4ms；overlays p95 6.4 / max 27.7ms，四场景全过。
 - **回归**：`glass effects toggle filters settings and persists off`、`surface style chips switch to classic and persist`、`settings modules overview toggles modules and persists` 冒烟全过；单测全量见提交；README/ARCHITECTURE 同步（移除 12 帧滑窗描述，补 `--features perf` + `tests/feel.py` 用法）。
 - **说明**：`rune-target/release/liditor-perf` 为 perf 构建（含 tooling/frame-profile），供 feel.py 使用；`rune-target/release/liditor` 仍为无 perf 的便携构建。后续 P1：`memo` 静态 chrome、异步 `scan_files`、大工作区/树虚拟化、`--trace` 无位移断言与多尺寸矩阵。
+
+### 第二十五批：启动字体后台发现 + 控件的无位移/多尺寸契约 + 大文档实测
+
+- **启动**：`discover_local_fonts()`（`fc-list`/`reg query` 子进程）移出 `init` 关键路径——`setup` 里起后台线程发现并通过 `local_fonts_rx` + `Waker` 回传，`poll` 收到后填充 `local_fonts` 并触发重绘；`init` 末尾新增 `--diag` 阶段日志 `init scan/prep/build/total ... fonts=deferred`。本机 release 实测 `init scan=0.5ms prep=0.5ms build=0.7ms total=0.9ms`（字体发现约 10ms 已移出；启动仍受事件循环/首帧主导，`renderer cpu=true` 在 ~0.06s）。冒烟 `font settings show custom primary fallback and local fonts` 通过（32.9s）。
+- **控件无位移 / 多尺寸契约 `tests/layout.py`**：解析 Rune `--trace`（`m` 新元素路径、`e` 每帧几何变更 rect，单位 pt）。6 条用例全过：切预览三次时顶栏 `menu-file/toggle-preview/settings-toggle` 与 `tab-0/new-tab` 矩形唯一不变；输入首字变脏时 `tab-0/close-0/new-tab` 宽度不动（脏点槽预留生效）；打开查找（`find-panel`）与设置抽屉（`settings`/`set-cat-all`/`settings-close`）不移动顶栏；900×600 与 1320×880 下上述锚点均在视口内。可在改 UI 后直接重跑防"按钮乱跳"。
+- **实测结论（调整原 P1 计划）**：
+  - 暖帧键入 commit 仅约 **2ms**（`RUNE_COMMIT_BUDGET_MS=1.5`：view 0.7–0.9、layout 0.7–0.8、text 0.6、apply 0.1），静态 chrome 用 `memo` 的收益不足 1ms 且需维护易漏的版本哈希，暂不引入；后续如工作区很大再针对侧栏做。
+  - `scan_files` 本机 0.5ms，不值得改异步；真正占启动的是 Rune 事件循环/首帧初始化（~40ms）。
+  - **大文档已知限制**：500KB/5200 行 `.rs` 键入 commit 约 200–247ms（`text_cpu` ~73ms/键、layout ~67–75ms），视图 CPU 7–10ms；根因是 Rune `TextSystem::layout_blocks` 以整段文本为缓存键，任何编辑重排整个 `TextEdit`（Rune `research/27-long-note-editing.md` 已记录，200KB 在 M4 Pro 约 46ms）。需上游按段复合布局或 Liditor 大文件模式，已写入研究文档待跟进。
+- 测试：`tests/layout.py` 6/6 PASS；单测沿用 106 条；触达文件 `app.rs`（init/setup/poll/字段）、README、NOTES、私有测试文档/研究文档。
