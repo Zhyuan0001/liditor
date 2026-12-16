@@ -605,6 +605,16 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
     ("branches.title", "切换分支", "Switch Branch"),
     ("branches.hint", "选择要切换到的本地分支", "Pick a local branch to switch to"),
     ("branches.empty", "没有本地分支", "No local branches"),
+    ("ctx.definition", "转到定义", "Go to Definition"),
+    ("ctx.references", "查找引用", "Find All References"),
+    ("ctx.rename", "重命名符号", "Rename Symbol"),
+    ("ctx.format", "格式化文档", "Format Document"),
+    ("ctx.compare", "与已保存内容比较", "Compare with Saved"),
+    ("ctx.commands", "命令面板", "Command Palette"),
+    ("ctx.cut", "剪切", "Cut"),
+    ("ctx.copy", "复制", "Copy"),
+    ("ctx.paste", "粘贴", "Paste"),
+    ("ctx.select_all", "全选", "Select All"),
 ];
 
 /// Look up `key` for `lang`; unknown keys fall back to the key itself.

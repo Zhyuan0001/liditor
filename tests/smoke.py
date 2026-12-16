@@ -209,6 +209,10 @@ def click(name, t):
     return {"t": t, "type": "click", "key": name}
 
 
+def secondary_click(name, t):
+    return {"t": t, "type": "secondary-click", "key": name}
+
+
 CASES = [
     {
         "name": "opens the first markdown file",
@@ -1266,6 +1270,32 @@ CASES = [
         "at": 2.3,
         "config_written": ['tab_width = "5"'],
         "has": ['"key": "set-tab-dec"', '"key": "set-tab-value"', '"key": "set-tab-inc"'],
+    },
+    {
+        "name": "editor context menu shows navigation edit and command items",
+        "events": [*open_by_palette("notes", 0.2), secondary_click("editor", 0.95)],
+        "at": 1.5,
+        "has": [
+            '"key": "ctx-liditor.definition"',
+            '"key": "ctx-liditor.commands"',
+            "转到定义",
+            "查找引用",
+            "重命名符号",
+            "格式化文档",
+            "命令面板",
+            "全选",
+            "剪切",
+        ],
+    },
+    {
+        "name": "editor context menu runs command palette",
+        "events": [
+            *open_by_palette("notes", 0.2),
+            secondary_click("editor", 0.95),
+            click("ctx-liditor.commands", 1.55),
+        ],
+        "at": 2.3,
+        "has": ['"key": "palette-panel"', '"key": "palette-input"'],
     },
 ]
 

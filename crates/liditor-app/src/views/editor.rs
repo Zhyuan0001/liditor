@@ -100,6 +100,45 @@ pub(crate) fn editor_doc(s: &App, idx: usize, k: &Kit, t: &tok::Theme, height: f
         .change_marks(change_marks)
         .on_fold_toggle(move |s: &mut App, line: u32| s.toggle_fold_line(idx, line))
         .on_key(keys::editor_key)
+        .field_menu(
+            move |s: &mut App, ctx: &rune::FieldMenuContext, _default_menu: rune::PopupMenu| {
+                let item = |id: &str, label: &str, keys: &str| {
+                    let item = rune::PopupItem::new(id, label);
+                    match keys.parse::<rune::Shortcut>() {
+                        Ok(sc) => item.key_equivalent(sc),
+                        Err(_) => item,
+                    }
+                };
+                let (a, b) = ctx.selection();
+                let selected = a != b;
+                let read_only = s.docs.get(idx).is_some_and(|d| d.read_only);
+                rune::PopupMenu::new()
+                    .item(item("liditor.definition", s.t("ctx.definition"), "F12"))
+                    .item(item("liditor.references", s.t("ctx.references"), "Shift+F12"))
+                    .item(item("liditor.rename", s.t("ctx.rename"), "F2"))
+                    .item(item("liditor.format", s.t("ctx.format"), "Shift+Alt+F"))
+                    .separator()
+                    .item(item("liditor.compare", s.t("ctx.compare"), ""))
+                    .item(item("liditor.commands", s.t("ctx.commands"), "Ctrl+Shift+P"))
+                    .separator()
+                    .item(rune::PopupItem::new("cut", s.t("ctx.cut")).enabled(selected && !read_only))
+                    .item(rune::PopupItem::new("copy", s.t("ctx.copy")).enabled(selected))
+                    .item(rune::PopupItem::new("paste", s.t("ctx.paste")).enabled(!read_only))
+                    .item(rune::PopupItem::new("select-all", s.t("ctx.select_all")))
+            },
+            |s: &mut App, id: &str, _ctx: &rune::FieldMenuContext, tx: &mut rune::Tx| {
+                let cmd = match id {
+                    "liditor.definition" => "go to definition",
+                    "liditor.references" => "go to references",
+                    "liditor.rename" => "rename symbol",
+                    "liditor.format" => "format document",
+                    "liditor.compare" => "compare with saved",
+                    "liditor.commands" => "command palette",
+                    _ => return,
+                };
+                s.run_command(cmd, tx);
+            },
+        )
         .on_edit(move |s: &mut App| &mut s.docs[idx].edit)
         .on_change(move |s: &mut App, _tx| s.after_editor_change(idx))
         .on_focus_change(|s: &mut App, focused, _tx| {

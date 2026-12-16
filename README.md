@@ -43,6 +43,7 @@ docs/               公开文档（Windows 手工验证清单、架构与平台�
   Ctrl+Alt+↑/↓ 增删上下光标、Ctrl+U 撤销上一个光标、Alt+Click 追加光标、Shift+Alt+拖动列选择）、
   Vim 子集（Normal/Insert/Visual、操作符/文本对象/计数/重复/Ctrl+R 重做/`/` 搜索与 n/N/`*` `#`/`:s`、`:e`、`:bn`、`:bp`；
   `^` `e` `gg`/`G`（带计数）、`f`/`t`/`F`/`T`、`J`、`~`、`X`/`D`/`C`/`s`/`S`/`r<char>`、`>>`/`<<` 缩进）。
+- **编辑器右键菜单** — 右键打开 VS Code/Winc 风格上下文菜单：转到定义（F12）、查找引用（Shift+F12）、重命名符号（F2）、格式化文档（Shift+Alt+F）、与已保存内容比较、命令面板（Ctrl+Shift+P），以及剪切/复制/粘贴/全选（按选区与只读状态启用）；Linux 无原生弹出菜单时由应用内 `rune_kit::Menu` 渲染，选中项经 `Tx::resolve_field_menu` 执行。
 - **渲染辅助** — 缩进参考线、配对括号彩虹着色、光标所在括号匹配高亮、跳到匹配括号命令。
 - **界面尺寸（自适应密度）** — 默认 `ui_density = "auto"`：随窗口宽度放大整体字号、行高、控件与面板（<760pt 紧凑 1.0×，<1100 1.08×，<1500 1.16×，<1900 1.24×，≥1900 1.32×），并与系统 DPI 逻辑缩放叠加；设置“外观 → 界面尺寸”可固定为 紧凑/舒适(1.16×)/大(1.32×)；默认窗口 1320×880；与“缩放”相乘做细调。
 - **状态栏** — 行/列、语言、行数、保存态、换行、字符数与词数（CJK 逐字、拉丁/数字按词；>300 KB 文档跳过统计）、当前主题名、多光标数、诊断计数与内联 blame；右侧为提示消息与 EOL/BOM/编码/只读芯片。
@@ -50,7 +51,7 @@ docs/               公开文档（Windows 手工验证清单、架构与平台�
   9 档等宽字体预设 + **自定义字体列表**（`font_primary` 英文/等宽主字体、`font_fallback` 中文/回退字体，均支持逗号分隔多字体按优先级；设置里直接输入或从“本机字体”列表点击“主/回退”选用；`fc-list`/Windows 注册表自动发现本机字体；自定义时自动追加平台默认 CJK 回退与 `monospace`；可一键恢复预设）、
   **字体抗锯齿/平滑选择**（`font_smoothing = "auto" | "gray" | "dilated" | "rgb" | "off" | "slug"`，默认跟随系统；`Ctrl+Alt+A` 或设置“字体抗锯齿与平滑”循环切换，写入 `config.toml`）、
   文件类型彩色图标（资源管理器与标签页，可在设置关闭 `file_icons = false`）。
-- **跨平台窗口与性能** — 自绘标题栏（Windows/macOS/Wayland 由 Rune 接管窗口框架与窗口按钮，X11 保留桌面原生标题栏；左上角品牌与菜单为拖拽区）；
+- **跨平台窗口与性能** — 自绘标题栏（Windows/macOS 由 Rune 接管窗口框架与窗口按钮；Linux 在 Wayland 与 X11 下均去掉系统标题栏、由 Rune 绘制窗口按钮与 5pt 边缘缩放带，标题栏可拖动/双击最大化/右键窗口菜单；`RUNE_LINUX_FRAME=0` 可保留原生框架；左上角品牌与菜单为拖拽区）；
   Windows 默认关闭磨砂（`glass_effects` 默认 false，可在设置开启），并采用 12 帧滑窗慢帧降级（≥5 帧 >60ms 自动关闭，`LIDITOR_GLASS=on` 可固定开启）；
   Git 全部 CLI 调用在后台单线程执行（`git_worker`，UI 线程零阻塞，非仓库退避 10s）；所有子进程在 Windows 使用 `CREATE_NO_WINDOW`；
   Windows 字体栈默认 Segoe UI / Microsoft YaHei UI / Cascadia Mono / Consolas；URI 键归一化（盘符小写、`%3A`、`\?\`）；图标透明圆角。
@@ -179,7 +180,7 @@ lua = "off"
 
 ## 已知限制（0.3.0 开发版）
 
-- 折叠后的原行号映射、gutter 折叠箭头与点击、`Alt+Click`/`Shift+Alt+拖动` 列选择、gutter Git 变更条由 `patches/rune/` 的 0001/0002/0003 补丁提供（`scripts/setup-rune.sh` 会自动应用；未打补丁时退化为旧行为）。
+- 折叠后的原行号映射、gutter 折叠箭头与点击、`Alt+Click`/`Shift+Alt+拖动` 列选择、gutter Git 变更条、X11 自绘标题栏由 `patches/rune/` 的 0001/0002/0003/0004 补丁提供（`scripts/apply-rune-patches.sh` 会应用；未打补丁时退化为旧行为）。
 - Git：按文件/全部/按 hunk 暂存或取消暂存、提交/amend、差异视图、放弃更改确认、gutter 变更条与本地分支切换；未实现按行勾选暂存、图形化提交图、提交历史分页/搜索；提交/amend/blame 依赖本机 `git` 与已配置的作者身份。
 - Markdown 的“预览编辑”为单栏上下实时预览（非 Typora 式逐块所见即所得编辑）；嵌入 HTML 暂不渲染。
 - 多于两栏的分屏、文件树键盘导航与右键菜单、代码片段、Minimap/Sticky Scroll、跨文件替换 diff 预览，以及 Git 提交图/历史分页与 LSP/Vim 的进一步细化在后续阶段。

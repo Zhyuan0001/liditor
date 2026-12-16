@@ -176,13 +176,72 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
                     ),
             );
     }
-    root
+    let mut layers = Vec::new();
+    field_menu_overlay(s, &k, scale, &mut layers);
+    let mut root = root
         .child(top)
         .child(tabs)
         .child(body)
         .child(status)
         .child(shell::menu_scrim(s))
-        .child(shell::menu_overlay(s, &t, insets))
+        .child(shell::menu_overlay(s, &t, insets));
+    for layer in layers {
+        root = root.child(layer);
+    }
+    root
+}
+
+/// Mounts Rune's pending field menu request (editor right-click) as an in-window
+/// `rune_kit::Menu` on platforms without native pop-up menus.
+fn field_menu_overlay(s: &App, k: &rune_kit::Kit, scale: f32, layer: &mut Vec<El>) {
+    let Some(req) = &s.field_menu else { return };
+    let (x, y) = (req.point().x / scale.max(0.1), req.point().y / scale.max(0.1));
+    let mut menu = rune_kit::Menu::new("field-menu")
+        .label("Context Menu")
+        .at(x, y)
+        .open(true)
+        .on_close(|s: &mut App| {
+            s.field_menu = None;
+        });
+    for entry in req.menu().entries() {
+        match entry {
+            rune::PopupEntry::Separator => {
+                menu = menu.separator();
+            }
+            rune::PopupEntry::Item(item) => {
+                let id = item.id().to_owned();
+                let mut row = rune_kit::MenuItem::new(item.title().to_owned())
+                    .key(format!("ctx-{}", item.id()))
+                    .disabled(!item.is_enabled());
+                if item.is_checked() {
+                    row = row.checked(true);
+                }
+                if let Some(shortcut) = item.key_equivalent_shortcut() {
+                    row = row.shortcut(pretty_shortcut(&shortcut.to_string()));
+                }
+                row = row.on_select_tx(move |s: &mut App, tx: &mut rune::Tx| {
+                    s.field_menu = None;
+                    tx.resolve_field_menu(Some(&id));
+                });
+                menu = menu.item(row);
+            }
+            _ => {}
+        }
+    }
+    let _ = menu.build(k, layer);
+}
+
+fn pretty_shortcut(raw: &str) -> String {
+    raw.split('+')
+        .map(|part| match part.to_ascii_lowercase().as_str() {
+            "ctrl" | "control" | "mod" | "cmd" | "command" => "Ctrl".to_string(),
+            "shift" => "Shift".to_string(),
+            "alt" | "option" => "Alt".to_string(),
+            "meta" | "super" | "win" => "Super".to_string(),
+            _ => part.to_ascii_uppercase(),
+        })
+        .collect::<Vec<_>>()
+        .join("+")
 }
 
 /// A reusable centered modal card used by the overlay views.
