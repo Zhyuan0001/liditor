@@ -212,11 +212,16 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 - 测试：core **52**（新增 4：TOML 往返/目录扫描与不覆盖/VS Code 映射/浅色与 id 清洗）、ui **11**（新增自定义配色覆盖）；冒烟新增 3 条并通过：自定义主题加载并持久化（47.4s）、新建主题模板打开（26.2s）、自定义主题重启保持（15.9s）；主题回归 5 条全过。冒烟总数 **100**（92 fast + 8 pyright）。
 - 说明：导入对话框依赖系统文件选择器，无头冒烟不覆盖；映射写入与解析由 core 单测覆盖。
 
+### 第二十批：模块总览 + 状态栏字数 + 制表符数字步进器
+
+- **状态栏字数**：`liditor-core::text::text_stats(text) -> (chars, words)`（CJK 汉字/假名/谚文逐字计词，其余字母数字/下划线连续段计 1 词）；状态栏在语言/行数/保存态/换行后、主题名前显示 `N 字符 · M 词`，文档 >300KB 时跳过以免每帧扫描；新增 `status.chars`/`status.words` 文案。
+- **设置“模块”总览**：全部页底部（或搜索“模块/module/总览”）显示模块卡片，集中开关 Git blame（`mod-git-blame`）、Gutter 变更条（`mod-git-marks`）、LSP 自动启动（`mod-lsp`）、文件图标（`mod-file-icons`）、磨砂玻璃（`mod-glass`），复用既有持久化与副作用逻辑（清 blame 缓存、清 lsp_tried 等）。
+- **数字步进器**：编辑器分类的制表符宽度由 2/4/8 芯片改为 `− / 数值 / +` 步进器（`set-tab-dec`/`set-tab-value`/`set-tab-inc`，范围 1–8，写回 `tab_width`），并上移到换行/Vim 行之后便于找到；缩放仍为既有 −/百分比/+/重置步进器。
+- 测试：core **53**（新增 `text_stats_counts_chars_and_mixed_words`）、ui 11、app 9、lsp 15、editor 14，共 **102** 单测；冒烟新增 3 条并通过：状态栏字数（13.2s）、模块总览开关持久化（42.3s）、制表符步进器持久化（42.7s）；回归设置搜索与磨砂开关通过。冒烟总数 **103**（95 fast + 8 pyright）。
+
 ### 下一步
 
-1. 第十八批外观 P0：编辑区右上角 Markdown 四视图图标组；主题缩略预览卡 + 扩展至 8–10 套浅深主题；快速打开/命令面板命中数与右对齐路径；数字步进器。
-2. 自定义主题文件（TOML）+ 新建/导入 VS Code 主题；设置“模块”总览页；状态栏字数；首次启动设置页。
-3. Git：按 hunk 暂存、本地分支列表/切换、提交历史图线/分页/搜索。
-4. 性能：基准脚本（启动首帧/RSS/大文件）、启动异步扫描、大文件视口评估；Windows 真机 `--diag` 30 秒验证。
-5. CLI `file:line:col` / `-` / `--wait`、项目 `.liditor/config.toml`、便携 `data/` 目录。
-6. P2 预览（CSV 表格/图片 SVG）、Vim 余项；v0.4.0 发布与文档收口。
+1. Git：按 hunk 暂存、本地分支列表/切换、提交历史图线/分页/搜索。
+2. 性能：基准脚本（启动首帧/RSS/大文件）、启动异步扫描、大文件视口评估；Windows 真机 `--diag` 30 秒验证。
+3. CLI `file:line:col` / `-` / `--wait`、项目 `.liditor/config.toml`、便携 `data/` 目录。
+4. P2 预览（CSV 表格/图片 SVG）、Vim 余项；v0.4.0 发布与文档收口。

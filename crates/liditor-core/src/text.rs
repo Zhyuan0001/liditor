@@ -54,6 +54,36 @@ pub fn line_count(text: &str) -> usize {
     text.lines().count().max(1)
 }
 
+fn is_cjk_word(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x3040..=0x30FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xAC00..=0xD7AF | 0xF900..=0xFAFF | 0x20000..=0x2A6DF
+    )
+}
+
+/// `(characters, words)` for the status bar. CJK ideographs, kana and Hangul count as one word
+/// each; other alphanumeric runs (including `_`) count as one word.
+pub fn text_stats(text: &str) -> (usize, usize) {
+    let mut words = 0usize;
+    let mut in_word = false;
+    let mut chars = 0usize;
+    for c in text.chars() {
+        chars += 1;
+        if is_cjk_word(c) {
+            words += 1;
+            in_word = false;
+        } else if c.is_alphanumeric() || c == '_' {
+            if !in_word {
+                words += 1;
+                in_word = true;
+            }
+        } else {
+            in_word = false;
+        }
+    }
+    (chars, words)
+}
+
 /// Byte offset for an LSP position (0-based line, UTF-16 column). A column past the end of the
 /// line clamps to the line end; a line past the end clamps to the end of the text. A column that
 /// splits a surrogate pair lands after the whole character.
@@ -413,5 +443,15 @@ mod tests {
         assert_eq!(step_chars(text, text.len(), -1), 5);
         assert_eq!(step_chars(text, 1, -5), 0);
         assert_eq!(step_chars(text, 1, 99), text.len());
+    }
+
+    #[test]
+    fn text_stats_counts_chars_and_mixed_words() {
+        assert_eq!(text_stats(""), (0, 0));
+        assert_eq!(text_stats("hello world"), (11, 2));
+        assert_eq!(text_stats("变量名 abc_1 + 2"), (13, 5));
+        assert_eq!(text_stats("你好，世界！"), (6, 4));
+        let alpha = "# Alpha\n\nRune is here.\n\n```mermaid\ngraph LR\n  A --> B\n```\n";
+        assert_eq!(text_stats(alpha), (58, 9));
     }
 }
