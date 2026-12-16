@@ -21,6 +21,24 @@ pub(crate) struct GitFile {
     pub orig: Option<PathBuf>,
 }
 
+/// One hunk of a single-file unstaged diff, with the file header already folded into `patch`
+/// so it can be fed straight to `git apply --cached`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DiffHunk {
+    pub summary: String,
+    pub adds: usize,
+    pub dels: usize,
+    pub patch: String,
+}
+
+/// One local branch row in the branch picker.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct GitBranch {
+    pub name: String,
+    pub current: bool,
+    pub upstream: Option<String>,
+}
+
 /// Repository status snapshot.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct GitStatus {
@@ -313,6 +331,63 @@ pub(crate) fn diff_versions(root: &Path, rel: &Path, staged: bool) -> (String, S
     }
 }
 
+/// Split a single-file `git diff` into hunks; every hunk carries the shared file header so its
+/// patch applies on its own with `git apply --cached`.
+pub(crate) fn parse_file_hunks(diff: &str) -> Vec<DiffHunk> {
+    let mut header = String::new();
+    let mut raw: Vec<(String, String, usize, usize)> = Vec::new();
+    for line in diff.lines() {
+        if line.starts_with("@@ ") {
+            let summary: String = line.chars().take(36).collect();
+            raw.push((summary, format!("{line}\n"), 0, 0));
+        } else if let Some(last) = raw.last_mut() {
+            last.1.push_str(line);
+            last.1.push('\n');
+            if line.starts_with('+') {
+                last.2 += 1;
+            } else if line.starts_with('-') {
+                last.3 += 1;
+            }
+        } else {
+            header.push_str(line);
+            header.push('\n');
+        }
+    }
+    raw.into_iter()
+        .map(|(summary, body, adds, dels)| DiffHunk { summary, adds, dels, patch: format!("{header}{body}") })
+        .collect()
+}
+
+/// Unstaged hunks of `rel` (`git diff` with 3 lines of context).
+pub(crate) fn file_hunks(root: &Path, rel: &Path) -> Vec<DiffHunk> {
+    let rel = rel_str(rel);
+    let Ok(out) = hidden_command(git_program())
+        .arg("-C")
+        .arg(clean_root(root))
+        .args(["diff", "--no-color", "--unified=3", "--", &rel])
+        .output()
+    else {
+        return Vec::new();
+    };
+    if !out.status.success() {
+        return Vec::new();
+    }
+    parse_file_hunks(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// Apply a patch to the index only (`git apply --cached`), leaving the worktree untouched.
+pub(crate) fn apply_cached_patch(root: &Path, patch: &str) -> Result<(), String> {
+    let mut cmd = hidden_command(git_program());
+    cmd.arg("-C").arg(clean_root(root)).args(["apply", "--cached", "--whitespace=nowarn", "-"]);
+    cmd.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped());
+    let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(patch.as_bytes()).map_err(|e| e.to_string())?;
+    }
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    if out.status.success() { Ok(()) } else { Err(stderr_line(&out.stderr)) }
+}
+
 /// Parse `git diff --unified=0` output into `(0-based line, kind)` marks: 0 = modified,
 /// 1 = added, 2 = deleted (anchored to the line before the deletion point).
 pub(crate) fn parse_unified0_marks(diff: &str) -> Vec<(u32, u8)> {
@@ -386,6 +461,53 @@ pub(crate) fn log_entries(root: &Path, limit: usize) -> Vec<(String, String, Str
         return Vec::new();
     }
     parse_log(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// Parse `git for-each-ref --format=%(refname:short)\t%(HEAD)\t%(upstream:short)` output.
+pub(crate) fn parse_branches(raw: &str) -> Vec<GitBranch> {
+    raw.lines()
+        .filter_map(|line| {
+            let mut parts = line.split('\t');
+            let name = parts.next()?.trim();
+            if name.is_empty() {
+                return None;
+            }
+            let head = parts.next().unwrap_or("").trim();
+            let upstream = parts.next().unwrap_or("").trim();
+            Some(GitBranch {
+                name: name.to_string(),
+                current: head == "*",
+                upstream: (!upstream.is_empty()).then(|| upstream.to_string()),
+            })
+        })
+        .collect()
+}
+
+/// Local branches with the current one first, then alphabetical.
+pub(crate) fn list_branches(root: &Path) -> Vec<GitBranch> {
+    let Ok(out) = run_git(root, &["for-each-ref", "--format=%(refname:short)\t%(HEAD)\t%(upstream:short)", "refs/heads"]) else {
+        return Vec::new();
+    };
+    if !out.status.success() {
+        return Vec::new();
+    }
+    let mut list = parse_branches(&String::from_utf8_lossy(&out.stdout));
+    list.sort_by(|a, b| b.current.cmp(&a.current).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+    list
+}
+
+/// Switch the worktree to an existing local branch.
+pub(crate) fn switch_branch(root: &Path, name: &str) -> Result<(), String> {
+    let out = run_git(root, &["switch", name])?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let err = stderr_line(&out.stderr);
+    if err.contains("is not a git command") {
+        let fallback = run_git(root, &["checkout", name])?;
+        return if fallback.status.success() { Ok(()) } else { Err(stderr_line(&fallback.stderr)) };
+    }
+    Err(err)
 }
 
 /// Full `git show` text for a commit (header, stat and patch) for the read-only patch tab.
@@ -547,6 +669,74 @@ u UU N... 100644 100644 100644 100644 aaa bbb ccc conflict.rs\0";
         assert!(!dir.join("scratch.txt").exists());
         let st = read_status(&dir);
         assert!(st.files.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parses_file_hunks_and_branches() {
+        let diff = "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,3 +1,3 @@\n-a\n+b\n c\n@@ -8,3 +8,4 @@\n d\n+e\n f\n";
+        let hunks = parse_file_hunks(diff);
+        assert_eq!(hunks.len(), 2);
+        assert_eq!((hunks[0].adds, hunks[0].dels), (1, 1));
+        assert_eq!((hunks[1].adds, hunks[1].dels), (1, 0));
+        assert!(hunks[0].patch.starts_with("diff --git a/x b/x"));
+        assert!(!hunks[0].patch.contains("@@ -8"));
+        assert!(parse_file_hunks("").is_empty());
+        let branches = parse_branches("main\t*\torigin/main\nfeature\t\torigin/feature\nlocal\t\t\n");
+        assert_eq!(branches.len(), 3);
+        assert!(branches[0].current);
+        assert_eq!(branches[0].upstream.as_deref(), Some("origin/main"));
+        assert_eq!(branches[2].upstream, None);
+    }
+
+    #[test]
+    fn stages_one_hunk_and_switches_branches_in_a_real_repo() {
+        let dir = std::env::temp_dir().join(format!("liditor-git-hunks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let run = |args: &[&str]| {
+            let mut c = Command::new("git");
+            c.arg("-C").arg(&dir).args(args);
+            c.env("GIT_AUTHOR_NAME", "Smoke")
+                .env("GIT_AUTHOR_EMAIL", "smoke@example.com")
+                .env("GIT_COMMITTER_NAME", "Smoke")
+                .env("GIT_COMMITTER_EMAIL", "smoke@example.com");
+            assert!(c.status().unwrap().success(), "git {args:?} failed");
+        };
+        run(&["init", "-q", "-b", "main"]);
+        run(&["config", "user.name", "Smoke"]);
+        run(&["config", "user.email", "smoke@example.com"]);
+        run(&["config", "core.autocrlf", "false"]);
+        let original: String = (0..14).map(|i| format!("line {i}\n")).collect();
+        std::fs::write(dir.join("a.txt"), &original).unwrap();
+        assert!(stage_all(&dir).is_ok());
+        run(&["commit", "-qm", "init"]);
+        run(&["branch", "aaa-feature"]);
+
+        let branches = list_branches(&dir);
+        assert_eq!(branches.first().map(|b| (b.name.as_str(), b.current)), Some(("main", true)));
+        assert!(branches.iter().any(|b| b.name == "aaa-feature"));
+        assert!(switch_branch(&dir, "aaa-feature").is_ok());
+        let branches = list_branches(&dir);
+        assert_eq!(branches.first().map(|b| (b.name.as_str(), b.current)), Some(("aaa-feature", true)));
+        assert!(switch_branch(&dir, "main").is_ok());
+
+        let modified = original.replacen("line 0", "line zero", 1).replacen("line 10", "line ten", 1);
+        std::fs::write(dir.join("a.txt"), &modified).unwrap();
+        let hunks = file_hunks(&dir, Path::new("a.txt"));
+        assert_eq!(hunks.len(), 2, "hunks: {:?}", hunks.iter().map(|h| &h.summary).collect::<Vec<_>>());
+        assert!(apply_cached_patch(&dir, &hunks[0].patch).is_ok());
+        let idx = index_text(&dir, Path::new("a.txt"));
+        assert!(idx.contains("line zero"));
+        assert!(idx.contains("line 10\n"));
+        assert!(!idx.contains("line ten"));
+        let remaining = file_hunks(&dir, Path::new("a.txt"));
+        assert_eq!(remaining.len(), 1);
+        assert!(apply_cached_patch(&dir, &remaining[0].patch).is_ok());
+        assert_eq!(index_text(&dir, Path::new("a.txt")), modified);
+        assert_eq!(worktree_text(&dir, Path::new("a.txt")), modified);
+        let st = read_status(&dir);
+        assert!(st.files.iter().any(|f| f.path == PathBuf::from("a.txt") && f.staged() && !f.unstaged()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -747,13 +937,20 @@ impl App {
                 }
                 true
             }
-            GitEvent::Diff { rel, staged, old, new } => {
+            GitEvent::Diff { rel, staged, old, new, hunks } => {
                 if old == new {
+                    if self.diff_open && self.diff_file.as_ref().is_some_and(|(p, s)| *s == staged && rel_posix(p) == rel_posix(&rel)) {
+                        self.diff_open = false;
+                        self.diff_file = None;
+                        self.diff_hunks.clear();
+                    }
                     self.note = self.t("diff.no_change").to_string();
                 } else {
                     let label = self.t(if staged { "git.staged_label" } else { "git.worktree_label" });
                     self.diff_title = format!("{} — {} ({label})", self.t("git.diff_title"), rel.to_string_lossy());
                     self.diff.set_files(vec![rune_kit::diff::FileDiff::from_texts(rel.to_string_lossy().to_string(), &old, &new)]);
+                    self.diff_file = Some((rel, staged));
+                    self.diff_hunks = hunks;
                     self.diff_open = true;
                 }
                 true
@@ -768,6 +965,8 @@ impl App {
                         .collect();
                     self.diff_title = format!("{} ({})", self.t("git.diff_all_title"), files.len());
                     self.diff.set_files(files);
+                    self.diff_file = None;
+                    self.diff_hunks.clear();
                     self.diff_open = true;
                 }
                 true
@@ -790,6 +989,39 @@ impl App {
                 }
                 let short: String = subject.chars().take(28).collect();
                 self.note = format!("{} {hash} {short}", self.t("msg.commit_opened"));
+                true
+            }
+            GitEvent::StageHunk { rel, result } => {
+                match result {
+                    Ok(()) => {
+                        self.note = self.t("msg.hunk_staged").to_string();
+                        self.force_git_refresh();
+                        if self.diff_open
+                            && self
+                                .diff_file
+                                .as_ref()
+                                .is_some_and(|(p, staged)| !*staged && rel_posix(p) == rel_posix(&rel))
+                        {
+                            self.queue_git(GitRequest::Diff { root: self.root.clone(), rel, staged: false });
+                        }
+                    }
+                    Err(e) => self.note = format!("{}: {e}", self.t("msg.hunk_failed")),
+                }
+                true
+            }
+            GitEvent::Branches(list) => {
+                self.branches = Some(list);
+                true
+            }
+            GitEvent::Switched { name, result } => {
+                self.branches = None;
+                match result {
+                    Ok(()) => {
+                        self.note = format!("{}: {name}", self.t("msg.branched"));
+                        self.force_git_refresh();
+                    }
+                    Err(e) => self.note = e,
+                }
                 true
             }
         }
@@ -843,6 +1075,35 @@ impl App {
 
     pub(crate) fn git_unstage_everything(&mut self) {
         self.queue_git(GitRequest::UnstageAll { root: self.root.clone() });
+    }
+
+    /// Stage only the `index`-th unstaged hunk of the file currently shown in the diff view.
+    pub(crate) fn git_stage_hunk(&mut self, index: usize) {
+        let Some(hunk) = self.diff_hunks.get(index).cloned() else { return };
+        let Some((rel, staged)) = self.diff_file.clone() else { return };
+        if staged {
+            return;
+        }
+        self.queue_git(GitRequest::StageHunk { root: self.root.clone(), rel, patch: hunk.patch });
+    }
+
+    /// Ask the worker for local branches; the picker overlay opens when the event arrives.
+    pub(crate) fn open_branches(&mut self) {
+        if self.git.is_repo {
+            self.queue_git(GitRequest::Branches { root: self.root.clone() });
+        }
+    }
+
+    /// Switch to a local branch on the worker; the overlay closes immediately and the result is
+    /// reported in the status bar.
+    pub(crate) fn switch_branch(&mut self, name: &str) {
+        if self.git.branch.as_deref() == Some(name) {
+            self.branches = None;
+            return;
+        }
+        let name = name.to_string();
+        self.branches = None;
+        self.queue_git(GitRequest::SwitchBranch { root: self.root.clone(), name });
     }
 
     /// Refresh gutter change marks for the active buffer's git diff against HEAD (throttled).

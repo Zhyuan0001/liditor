@@ -791,6 +791,32 @@ CASES = [
         "value_has": ["Author: Smoke", "init"],
     },
     {
+        "name": "diff view stages one hunk at a time",
+        "events": [
+            click("side-tab-scm", 0.3),
+            click("git-diff-0", 1.0),
+            click("hunk-stage-0", 2.0),
+        ],
+        "at": 3.6,
+        "git": True,
+        "git_modify_head": True,
+        "git_index_has": ["# Alpha Changed"],
+        "has": ["已暂存所选块", "hunk-stage-0"],
+        "lacks": ["hunk-stage-1"],
+    },
+    {
+        "name": "branch picker switches to another local branch",
+        "events": [
+            click("side-tab-scm", 0.3),
+            click("branch-switch", 0.9),
+            click("branch-row-1", 1.6),
+        ],
+        "at": 2.8,
+        "git": True,
+        "git_branches": ["aaa-feature"],
+        "has": ["已切换到分支: aaa-feature", "aaa-feature"],
+    },
+    {
         "name": "lightweight definition jumps across files without LSP",
         "events": [
             *open_by_palette("main", 0.2),
@@ -1298,6 +1324,13 @@ def main():
                 subprocess.run(["git", "-C", root, "config", "user.email", "smoke@example.com"], check=True, env=genv)
                 subprocess.run(["git", "-C", root, "add", "-A"], check=True, env=genv)
                 subprocess.run(["git", "-C", root, "commit", "-qm", "init"], check=True, env=genv)
+                for branch in case.get("git_branches", []):
+                    subprocess.run(["git", "-C", root, "branch", branch], check=True, env=genv)
+                if case.get("git_modify_head"):
+                    alpha = os.path.join(root, "alpha.md")
+                    text = open(alpha, encoding="utf-8").read()
+                    with open(alpha, "w", encoding="utf-8") as f:
+                        f.write(text.replace("# Alpha", "# Alpha Changed", 1))
                 with open(os.path.join(root, "alpha.md"), "a", encoding="utf-8") as f:
                     f.write("\nchanged\n")
                 with open(os.path.join(root, "new.txt"), "w", encoding="utf-8") as f:
@@ -1359,6 +1392,9 @@ def main():
                     assert any(n[0] == role and (not key_ or n[1] == key_) and n[2] == name
                                and (value is None or n[3] == value) for n in nodes(tree)), \
                         f"no {role} node named {name!r}"
+                for needle in case.get("git_index_has", []):
+                    idx = subprocess.run(["git", "-C", root, "show", ":alpha.md"], capture_output=True, text=True).stdout
+                    assert needle in idx, f"index missing {needle!r}: {idx!r}"
                 if "wrote" in case:
                     needle = case["wrote"]
                     assert any(

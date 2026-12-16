@@ -65,6 +65,8 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
         overlays::diff_view(s, &k, &t)
     } else if s.history.is_some() {
         overlays::history_view(s, &t)
+    } else if s.branches.is_some() {
+        overlays::branches_view(s, &t)
     } else if s.palette.is_some() {
         overlays::palette_view(s, &t)
     } else if s.search.is_some() {

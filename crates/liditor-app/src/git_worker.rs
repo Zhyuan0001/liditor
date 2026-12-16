@@ -5,8 +5,9 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use crate::git::{
-    GitStatus, blame_line, commit, commit_patch, diff_line_marks, diff_versions, discard_paths,
-    log_entries, read_status, stage_all, stage_paths, unstage_all, unstage_paths, worktree_text,
+    DiffHunk, GitBranch, GitStatus, apply_cached_patch, blame_line, commit, commit_patch, diff_line_marks, diff_versions,
+    discard_paths, file_hunks, list_branches, log_entries, read_status, stage_all, stage_paths, switch_branch,
+    unstage_all, unstage_paths, worktree_text,
 };
 
 #[derive(Debug)]
@@ -22,6 +23,9 @@ pub(crate) enum GitRequest {
     Diff { root: PathBuf, rel: PathBuf, staged: bool },
     DiffAll { root: PathBuf, entries: Vec<(PathBuf, bool, bool)> },
     CommitPatch { root: PathBuf, hash: String, subject: String },
+    StageHunk { root: PathBuf, rel: PathBuf, patch: String },
+    Branches { root: PathBuf },
+    SwitchBranch { root: PathBuf, name: String },
 }
 
 #[derive(Debug)]
@@ -34,9 +38,12 @@ pub(crate) enum GitEvent {
     UnstageAll(Result<(), String>),
     Commit { message: String, result: Result<(), String> },
     Discard { paths: Vec<(PathBuf, bool)>, result: Result<usize, String> },
-    Diff { rel: PathBuf, staged: bool, old: String, new: String },
+    Diff { rel: PathBuf, staged: bool, old: String, new: String, hunks: Vec<DiffHunk> },
     DiffAll(Vec<(String, String, String)>),
     CommitPatch { hash: String, subject: String, patch: String },
+    StageHunk { rel: PathBuf, result: Result<(), String> },
+    Branches(Vec<GitBranch>),
+    Switched { name: String, result: Result<(), String> },
 }
 
 pub(crate) struct GitWorker {
@@ -85,7 +92,8 @@ fn worker(rx: Receiver<GitRequest>, tx: Sender<GitEvent>) {
             }
             GitRequest::Diff { root, rel, staged } => {
                 let (old, new) = diff_versions(&root, &rel, staged);
-                GitEvent::Diff { rel, staged, old, new }
+                let hunks = if staged { Vec::new() } else { file_hunks(&root, &rel) };
+                GitEvent::Diff { rel, staged, old, new, hunks }
             }
             GitRequest::DiffAll { root, entries } => {
                 let mut out = Vec::new();
@@ -106,6 +114,15 @@ fn worker(rx: Receiver<GitRequest>, tx: Sender<GitEvent>) {
             GitRequest::CommitPatch { root, hash, subject } => {
                 let patch = commit_patch(&root, &hash);
                 GitEvent::CommitPatch { hash, subject, patch }
+            }
+            GitRequest::StageHunk { root, rel, patch } => {
+                let result = apply_cached_patch(&root, &patch);
+                GitEvent::StageHunk { rel, result }
+            }
+            GitRequest::Branches { root } => GitEvent::Branches(list_branches(&root)),
+            GitRequest::SwitchBranch { root, name } => {
+                let result = switch_branch(&root, &name);
+                GitEvent::Switched { name, result }
             }
         };
         if tx.send(ev).is_err() {

@@ -612,15 +612,35 @@ fn source_control(s: &App, t: &tok::Theme) -> El {
     if !s.git_log.is_empty() {
         body = body.child(el().w_full().h(1.0).fill(t.control_off)).child(history);
     }
+    let mut scm_head = row()
+        .w_full()
+        .h(28.0)
+        .items_center()
+        .justify_between()
+        .padding(10.0)
+        .child(text(s.t("sidebar.scm")).font(type_::SECTION).color(t.text_secondary));
+    if let Some(branch) = &s.git.branch {
+        let sf = s.surface_style();
+        scm_head = scm_head.child(
+            el()
+                .key("branch-switch")
+                .role("button")
+                .label(s.t("branches.title"))
+                .h(20.0)
+                .padding(6.0)
+                .radius(if sf.modern { sf.radius_xs } else { 4.0 })
+                .center()
+                .fill(t.control_off)
+                .hover_fill(t.hover)
+                .child(text(format!("⎇ {branch}")).font(type_::SECTION).color(p.accent))
+                .on_press(|s: &mut App| s.open_branches()),
+        );
+    }
     col()
         .key("scm-panel")
         .w_full()
         .grow(1.0)
-        .child(
-            row().w_full().h(28.0).items_center().justify_between().padding(10.0)
-                .child(text(s.t("sidebar.scm")).font(type_::SECTION).color(t.text_secondary))
-                .child(text(s.git.branch.clone().unwrap_or_default()).font(type_::SECTION).color(p.accent)),
-        )
+        .child(scm_head)
         .child(commit_box)
         .child(col().key("scm-scroll").w_full().grow(1.0).scroll(ScrollSpec { stick_bottom: false }).child(body))
 }

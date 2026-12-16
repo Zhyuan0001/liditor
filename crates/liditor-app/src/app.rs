@@ -311,6 +311,12 @@ pub(crate) struct App {
     pub git_marks_path: Option<PathBuf>,
     pub git_marks_at: f64,
     pub diff_title: String,
+    /// Unstaged hunks of the single file currently shown in the diff view.
+    pub diff_hunks: Vec<crate::git::DiffHunk>,
+    /// `(relative path, staged)` of the single-file diff on screen, when any.
+    pub diff_file: Option<(PathBuf, bool)>,
+    /// Local branches shown in the branch picker overlay while it is open.
+    pub branches: Option<Vec<crate::git::GitBranch>>,
     pub workspace_symbols: Vec<liditor_lsp::protocol::WorkspaceSymbol>,
     pub edit_stamp_pending: bool,
     pub diff: rune_kit::diff::DiffState,
@@ -870,6 +876,9 @@ pub(crate) fn init() -> App {
         git_marks_path: None,
         git_marks_at: -10.0,
         diff_title: String::new(),
+        diff_hunks: Vec::new(),
+        diff_file: None,
+        branches: None,
         workspace_symbols: Vec::new(),
         edit_stamp_pending: false,
         diff: rune_kit::diff::DiffState::default(),

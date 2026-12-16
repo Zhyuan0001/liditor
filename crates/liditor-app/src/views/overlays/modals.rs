@@ -433,7 +433,7 @@ pub(crate) fn code_actions_view(s: &App, t: &tok::Theme) -> El {
 pub(crate) fn diff_view(s: &App, k: &rune_kit::Kit, t: &tok::Theme) -> El {
     let p = s.palette_colors();
     let view = rune_kit::diff::DiffView::new(|s: &App| &s.diff, |s: &mut App| &mut s.diff).build(s, k);
-    col()
+    let mut root = col()
         .key("diff")
         .w_full()
         .h_full()
@@ -459,8 +459,108 @@ pub(crate) fn diff_view(s: &App, k: &rune_kit::Kit, t: &tok::Theme) -> El {
                         .child(text(s.t("diff.close")).font(type_::SECTION).color(p.bg))
                         .on_press(|s: &mut App| s.diff_open = false),
                 ),
-        )
-        .child(col().key("diff-body").w_full().grow(1.0).scroll(ScrollSpec { stick_bottom: false }).child(view))
+        );
+    // Per-hunk staging for a single unstaged file diff.
+    if !s.diff_hunks.is_empty() && s.diff_file.as_ref().is_some_and(|(_, staged)| !staged) {
+        let mut hlist = col().w_full().gap(2.0);
+        for (i, h) in s.diff_hunks.iter().enumerate() {
+            hlist = hlist.child(
+                row()
+                    .key(format!("hunk-row-{i}"))
+                    .w_full()
+                    .h(22.0)
+                    .items_center()
+                    .gap(6.0)
+                    .padding(4.0)
+                    .radius(4.0)
+                    .fill(t.card)
+                    .child(text(format!("#{}  {}", i + 1, h.summary)).font(type_::MONO_CAPTION).color(t.text_secondary).grow(1.0))
+                    .child(text(format!("+{} -{}", h.adds, h.dels)).font(type_::SECTION).color(t.text_secondary))
+                    .child(
+                        el()
+                            .key(format!("hunk-stage-{i}"))
+                            .role("button")
+                            .label(s.t("diff.stage_hunk"))
+                            .h(18.0)
+                            .padding(5.0)
+                            .radius(4.0)
+                            .center()
+                            .fill(p.accent)
+                            .child(text(s.t("diff.stage_hunk")).font(type_::SECTION).color(p.bg))
+                            .on_press(move |s: &mut App| s.git_stage_hunk(i)),
+                    ),
+            );
+        }
+        let h = (s.diff_hunks.len().min(3) as f32) * 24.0 + 6.0;
+        root = root.child(col().key("diff-hunks").w_full().h(h).gap(2.0).scroll(ScrollSpec { stick_bottom: false }).child(hlist));
+    }
+    root.child(col().key("diff-body").w_full().grow(1.0).scroll(ScrollSpec { stick_bottom: false }).child(view))
+}
+
+/// Local branch picker opened from the Source Control header.
+pub(crate) fn branches_view(s: &App, t: &tok::Theme) -> El {
+    let Some(list) = &s.branches else { return el() };
+    let p = s.palette_colors();
+    let sf = s.surface_style();
+    let mut rows = col().w_full().gap(2.0);
+    if list.is_empty() {
+        rows = rows.child(text(s.t("branches.empty")).font(type_::LABEL).color(t.text_secondary).padding(8.0));
+    }
+    for (i, b) in list.iter().enumerate() {
+        let name = b.name.clone();
+        let current = b.current;
+        let upstream = b.upstream.clone().unwrap_or_default();
+        let mut row_el = row()
+            .key(format!("branch-row-{i}"))
+            .role("button")
+            .label(&b.name)
+            .w_full()
+            .h(26.0)
+            .items_center()
+            .gap(8.0)
+            .padding(6.0)
+            .radius(if sf.modern { sf.radius_xs } else { 4.0 })
+            .fill(if current { p.accent.alpha(0.16) } else { t.card })
+            .hover_fill(t.control_off)
+            .child(text(if current { "●" } else { "○" }).font(type_::SECTION).color(if current { p.accent } else { t.text_secondary }))
+            .child(text(&b.name).font(type_::LABEL).color(if current { p.accent } else { t.text }).grow(1.0))
+            .child(text(upstream).font(type_::SECTION).color(t.text_secondary))
+            .on_press(move |s: &mut App| s.switch_branch(&name));
+        if sf.modern {
+            row_el = row_el.continuous_corners();
+        }
+        rows = rows.child(row_el);
+    }
+    centered_panel(
+        s,
+        t,
+        420.0,
+        col()
+            .key("branches-panel")
+            .w_full()
+            .gap(8.0)
+            .child(
+                row()
+                    .w_full()
+                    .justify_between()
+                    .items_center()
+                    .child(text(s.t("branches.title")).font(type_::TITLE).color(t.text))
+                    .child(
+                        el()
+                            .key("branches-close")
+                            .role("button")
+                            .label(s.t("common.close"))
+                            .size(22.0, 22.0)
+                            .radius(if sf.modern { 11.0 } else { 4.0 })
+                            .center()
+                            .fill(t.control_off)
+                            .child(text("×").font(type_::LABEL).color(t.text_secondary))
+                            .on_press(|s: &mut App| s.branches = None),
+                    ),
+            )
+            .child(text(s.t("branches.hint")).font(type_::SECTION).color(t.text_secondary))
+            .child(col().key("branches-list").w_full().h(220.0).scroll(ScrollSpec { stick_bottom: false }).child(rows)),
+    )
 }
 
 pub(crate) fn history_view(s: &App, t: &tok::Theme) -> El {

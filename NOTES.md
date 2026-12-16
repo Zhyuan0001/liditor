@@ -219,9 +219,16 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 - **数字步进器**：编辑器分类的制表符宽度由 2/4/8 芯片改为 `− / 数值 / +` 步进器（`set-tab-dec`/`set-tab-value`/`set-tab-inc`，范围 1–8，写回 `tab_width`），并上移到换行/Vim 行之后便于找到；缩放仍为既有 −/百分比/+/重置步进器。
 - 测试：core **53**（新增 `text_stats_counts_chars_and_mixed_words`）、ui 11、app 9、lsp 15、editor 14，共 **102** 单测；冒烟新增 3 条并通过：状态栏字数（13.2s）、模块总览开关持久化（42.3s）、制表符步进器持久化（42.7s）；回归设置搜索与磨砂开关通过。冒烟总数 **103**（95 fast + 8 pyright）。
 
+### 第二十一批：Git 按 hunk 暂存 + 本地分支切换
+
+- **按 hunk 暂存**：`git.rs` 新增 `DiffHunk`、`parse_file_hunks`（按 `@@` 切分单文件 diff，保留文件头并拼成独立 patch，统计 +/− 行）、`file_hunks`（`git diff --no-color --unified=3 -- rel`）、`apply_cached_patch`（`git apply --cached --whitespace=nowarn -`，stdin 写补丁）；worker 新增 `StageHunk` 请求/事件；单文件 Diff 事件附带 hunks。差异视图顶部列出 hunk（`hunk-row-{i}`、`#N @@ ... +a -d`）与“暂存此块”按钮（`hunk-stage-{i}`）；成功后提示“已暂存所选块”，刷新 git 状态/变更条并重新请求同一文件的 unstaged diff（最后一块暂存后 diff 自动关闭）。暂存态 diff 不显示 hunk 按钮。
+- **本地分支切换**：`GitBranch`、`parse_branches`、`list_branches`（current 置顶 + 按名称排序，读 upstream）、`switch_branch`（`git switch`，旧版回退 `git checkout`）；worker `Branches`/`SwitchBranch`；SCM 头部当前分支变为 `branch-switch` 按钮，打开 `branches_view` 浮层（`branch-row-{i}`、当前标记 ●、upstream），点击切换后关闭并提示“已切换到分支: name”，刷新 git 状态/blame/marks；点击当前分支仅关闭浮层。
+- 测试：app 单测 **11**（新增 `parses_file_hunks_and_branches`、真实仓库 `stages_one_hunk_and_switches_branches_in_a_real_repo`：两个 hunk 暂存第一个后索引只含第一处、剩余 1 个 hunk，随后再暂存第二个；分支列表当前置顶、切换到 aaa-feature 再切回）；全量单测 **104**。冒烟新增 2 条通过：`diff view stages one hunk at a time`（48.3s，含索引断言 `# Alpha Changed`、刷新后仅剩 1 个 hunk）、`branch picker switches to another local branch`（40.0s）；`source control` 回归 7 条全过。冒烟总数 **105**（97 fast + 8 pyright）。
+- 未做（后续）：按行勾选暂存、反向按 hunk 取消暂存、提交历史图线/分页/搜索。
+
 ### 下一步
 
-1. Git：按 hunk 暂存、本地分支列表/切换、提交历史图线/分页/搜索。
+1. Git 余项：提交历史图线/分页/搜索、按行暂存与反向取消 hunk。
 2. 性能：基准脚本（启动首帧/RSS/大文件）、启动异步扫描、大文件视口评估；Windows 真机 `--diag` 30 秒验证。
 3. CLI `file:line:col` / `-` / `--wait`、项目 `.liditor/config.toml`、便携 `data/` 目录。
 4. P2 预览（CSV 表格/图片 SVG）、Vim 余项；v0.4.0 发布与文档收口。
