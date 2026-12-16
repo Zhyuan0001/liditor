@@ -222,6 +222,8 @@ pub(crate) struct App {
     pub preview_dirty: bool,
     pub preview_frac: f32,
     pub palette: Option<Palette>,
+    /// In-window text context menu request from Rune's field-menu hook (Linux/fallback).
+    pub field_menu: Option<rune::FieldMenuRequest>,
     pub find: Option<Find>,
     pub find_history: Vec<String>,
     pub search: Option<Search>,
@@ -792,6 +794,7 @@ pub(crate) fn init() -> App {
         preview_dirty: false,
         preview_frac: 0.38,
         palette: None,
+        field_menu: None,
         find: None,
         find_history: Vec::new(),
         search: None,

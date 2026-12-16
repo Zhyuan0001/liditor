@@ -1,0 +1,47 @@
+diff --git a/crates/rune/src/window/titlebar/linux.rs b/crates/rune/src/window/titlebar/linux.rs
+index 89c08f4fd..31277efa6 100644
+--- a/crates/rune/src/window/titlebar/linux.rs
++++ b/crates/rune/src/window/titlebar/linux.rs
+@@ -139,9 +139,9 @@ pub(crate) fn chosen() -> bool {
+ }
+ 
+ /// Whether a window with `App::titlebar` on this display gets Rune's own frame: on Wayland,
+-/// where the compositor has no `xdg-decoration` to draw one with. Asked once, on winit's own
+-/// connection, before the first such window is made. X11 and a display that doesn't answer keep
+-/// the native frame.
++/// where the compositor has no `xdg-decoration` to draw one with; and on X11, where the app's
++/// titlebar replaces the window manager's frame (`RUNE_LINUX_FRAME=0` keeps the native frame).
++/// Asked once, on winit's own connection, before the first such window is made.
+ #[cfg(all(unix, not(target_os = "macos"), not(target_os = "ios"), not(target_os = "android")))]
+ #[allow(unsafe_code)]
+ pub(crate) fn choose(event_loop: &winit::event_loop::ActiveEventLoop) -> bool {
+@@ -156,14 +156,21 @@ pub(crate) fn choose(event_loop: &winit::event_loop::ActiveEventLoop) -> bool {
+         fn event(_: &mut Self, _: &WlRegistry, _: wl_registry::Event, _: &GlobalListContents, _: &Connection, _: &QueueHandle<Self>) {}
+     }
+ 
+-    *CHOSEN.get_or_init(|| {
+-        let Ok(RawDisplayHandle::Wayland(display)) = event_loop.display_handle().map(|d| d.as_raw()) else { return false };
+-        if let Some(forced) = forced(crate::env::var("RUNE_LINUX_FRAME").as_deref()) { return forced; }
+-        // SAFETY: winit owns this `wl_display` and keeps it alive for the event loop, which
+-        // outlives every window; a foreign backend never closes it.
+-        let backend = unsafe { Backend::from_foreign_display(display.display.as_ptr().cast()) };
+-        let Ok((globals, _queue)) = registry_queue_init::<Probe>(&Connection::from_backend(backend)) else { return false };
+-        !globals.contents().with_list(|list| list.iter().any(|global| global.interface == "zxdg_decoration_manager_v1"))
++    *CHOSEN.get_or_init(|| match event_loop.display_handle().map(|d| d.as_raw()) {
++        Ok(RawDisplayHandle::Wayland(display)) => {
++            if let Some(forced) = forced(crate::env::var("RUNE_LINUX_FRAME").as_deref()) { return forced; }
++            // SAFETY: winit owns this `wl_display` and keeps it alive for the event loop, which
++            // outlives every window; a foreign backend never closes it.
++            let backend = unsafe { Backend::from_foreign_display(display.display.as_ptr().cast()) };
++            let Ok((globals, _queue)) = registry_queue_init::<Probe>(&Connection::from_backend(backend)) else { return false };
++            !globals.contents().with_list(|list| list.iter().any(|global| global.interface == "zxdg_decoration_manager_v1"))
++        }
++        // Liditor patch 0004: X11 windows with App::titlebar drop the window manager frame and
++        // draw Rune's caption buttons and resize edges, so the app's titlebar is the only one.
++        Ok(RawDisplayHandle::Xlib(_)) | Ok(RawDisplayHandle::Xcb(_)) => {
++            forced(crate::env::var("RUNE_LINUX_FRAME").as_deref()).unwrap_or(true)
++        }
++        _ => false,
+     })
+ }
+ 

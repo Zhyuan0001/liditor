@@ -53,5 +53,8 @@ fn main() {
     rune::App::new(spec)
         .titlebar(rune::Titlebar::new(views::TOP_H))
         .chrome(rune::Chrome { full_size_content: true, traffic_lights: Some((15.0, 9.0)), drag_regions: true })
+        .on_field_menu(|s: &mut App, req, _tx| {
+            s.field_menu = Some(req);
+        })
         .run();
 }

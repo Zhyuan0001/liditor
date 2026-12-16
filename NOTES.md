@@ -226,6 +226,13 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 - 测试：app 单测 **11**（新增 `parses_file_hunks_and_branches`、真实仓库 `stages_one_hunk_and_switches_branches_in_a_real_repo`：两个 hunk 暂存第一个后索引只含第一处、剩余 1 个 hunk，随后再暂存第二个；分支列表当前置顶、切换到 aaa-feature 再切回）；全量单测 **104**。冒烟新增 2 条通过：`diff view stages one hunk at a time`（48.3s，含索引断言 `# Alpha Changed`、刷新后仅剩 1 个 hunk）、`branch picker switches to another local branch`（40.0s）；`source control` 回归 7 条全过。冒烟总数 **105**（97 fast + 8 pyright）。
 - 未做（后续）：按行勾选暂存、反向按 hunk 取消暂存、提交历史图线/分页/搜索。
 
+### 第二十二批：Winc 二轮体验 + X11 自绘标题栏 + 编辑器右键菜单
+
+- **Winc 二轮实测**（computer-use，AppImage 0.3.601，打开本仓库）：确认其 Linux 顶部为自绘标题栏（左侧圆形侧栏切换、文件标签+新建、右侧细线 − □ × 窗口按钮，无原生系统标题栏）；设置是独立窗口（左搜索+图标分类：通用/外观/编辑器/文件/Markdown/格式化/AI/模块/快捷键/关于，右侧行式说明 + 开关/下拉/数字步进器；外观含 4 列主题缩略卡与导入/新建主题）；F1 命令面板顶部居中含数量（184 个命令）与“中文 + 英文”双语行；Ctrl+F 为编辑器右上角浮动圆角查找条（Aa/ab/.*/上下/筛选/关闭）；右键菜单含转到定义/查找引用/重命名符号/格式化文档/比较 + 剪切复制粘贴；侧栏底部“大纲”可折叠展开。差异点与后续借鉴写入 `docs/Winc借鉴-改进清单-2026-12-15.md` §6。
+- **Rune 补丁 0004（X11 自绘标题栏）**：`linux.rs::choose()` 在 X11（Xlib/Xcb）下默认返回 true（`RUNE_LINUX_FRAME=0` 可关），使带 `App::titlebar` 的窗口在 X11 也 `with_decorations(false)` 并由 Rune 绘制标题栏按钮与边缘缩放带；实测 X11 无原生标题栏，拖动窗口（54,27→154,107）、拖动右边缘缩放（1000→1072px）、双击最大化/还原、标题栏按钮显示均正常。补丁链 `patches/rune/0001..0004` 保持固定 rev 可应用。
+- **编辑器右键菜单**：`CodeEditor::field_menu` 提供自定义 `PopupMenu`（转到定义 F12 / 查找引用 Shift+F12 / 重命名符号 F2 / 格式化文档 Shift+Alt+F / 与已保存内容比较 / 命令面板 Ctrl+Shift+P + 剪切/复制/粘贴/全选，按选区/只读启用，中文标签），`App::on_field_menu` 保存 `FieldMenuRequest`，`views::field_menu_overlay` 在无原生菜单平台用 `rune_kit::Menu` 渲染（坐标按 zoom 缩放、快捷键显示大写规范化），选中项 `Tx::resolve_field_menu` 转交 `run_command`，内置剪切/复制/粘贴/全选由 Rune 处理。
+- 测试：新增冒烟 `editor context menu shows navigation edit and command items`（31.2s）、`editor context menu runs command palette`（46.0s，点击“命令面板”后弹出 palette）通过；冒烟总数 **107**（99 fast + 8 pyright）。单测仍 104。
+
 ### 下一步
 
 1. Git 余项：提交历史图线/分页/搜索、按行暂存与反向取消 hunk。
