@@ -15,3 +15,4 @@ pub mod process;
 pub mod search;
 pub mod session;
 pub mod text;
+pub mod theme_file;

@@ -73,6 +73,10 @@ Windows 上都只需秒级；所有与渲染相关的验证走无头冒烟（`te
   `style` `glass_effects` `font` `font_primary` `font_fallback` `zoom` 等。
 - 字体：`mono_stack(preset, primary, fallback)` 组合主字体/回退字体的逗号列表；本机字体通过
   `fc-list`（Unix）或注册表（Windows）发现；`pending_font` 保证启动首帧后应用自定义字体栈。
+- 自定义主题：`liditor-core::theme_file` 读取 config 同级 `themes/*.toml`（`name`/`dark`/`[colors]`/`[syntax]`），
+  也负责把 VS Code `*-color-theme.json` 映射为 TOML。`App` 选中 `custom_theme` 时用
+  `theme::palette_from_custom` 覆盖内置 palette，并把派生出的 `Kit` 与 `SyntaxTheme` 缓存在 App 上；
+  保存 `themes/` 下的文件会自动重载列表与缓存。
 
 ## 4. 跨平台复盘（Linux 绿 ≠ Windows 绿）
 

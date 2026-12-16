@@ -45,7 +45,7 @@ docs/               公开文档（Windows 手工验证清单、架构与平台�
   `^` `e` `gg`/`G`（带计数）、`f`/`t`/`F`/`T`、`J`、`~`、`X`/`D`/`C`/`s`/`S`/`r<char>`、`>>`/`<<` 缩进）。
 - **渲染辅助** — 缩进参考线、配对括号彩虹着色、光标所在括号匹配高亮、跳到匹配括号命令。
 - **界面尺寸（自适应密度）** — 默认 `ui_density = "auto"`：随窗口宽度放大整体字号、行高、控件与面板（<760pt 紧凑 1.0×，<1100 1.08×，<1500 1.16×，<1900 1.24×，≥1900 1.32×），并与系统 DPI 逻辑缩放叠加；设置“外观 → 界面尺寸”可固定为 紧凑/舒适(1.16×)/大(1.32×)；默认窗口 1320×880；与“缩放”相乘做细调。
-- **个性化** — 主题 10 套（6 深 4 浅：极夜 Night、白昼 Day、幻境 Mirage、暖棕 Gruvbox、北境 Nord、东京夜 Tokyo Night、摩卡 Catppuccin Mocha、拿铁 Catppuccin Latte、日光 Solarized Light、素白 One Light；设置中以缩略预览卡展示迷你编辑器配色与深浅标记）、7 种强调色（`accent = "#RRGGBB"` 覆盖当前主题强调色与选中色，可恢复默认）、
+- **个性化** — 主题 10 套（6 深 4 浅：极夜 Night、白昼 Day、幻境 Mirage、暖棕 Gruvbox、北境 Nord、东京夜 Tokyo Night、摩卡 Catppuccin Mocha、拿铁 Catppuccin Latte、日光 Solarized Light、素白 One Light；设置中以缩略预览卡展示迷你编辑器配色与深浅标记）、**自定义主题文件**（`<config 目录>/themes/*.toml`，设置“新建主题”生成模板并打开、“导入 VS Code 主题…”读取 `*-color-theme.json` 映射为同目录 TOML；保存后即时重载）、7 种强调色（`accent = "#RRGGBB"` 覆盖当前主题强调色与选中色，可恢复默认）、
   9 档等宽字体预设 + **自定义字体列表**（`font_primary` 英文/等宽主字体、`font_fallback` 中文/回退字体，均支持逗号分隔多字体按优先级；设置里直接输入或从“本机字体”列表点击“主/回退”选用；`fc-list`/Windows 注册表自动发现本机字体；自定义时自动追加平台默认 CJK 回退与 `monospace`；可一键恢复预设）、
   **字体抗锯齿/平滑选择**（`font_smoothing = "auto" | "gray" | "dilated" | "rgb" | "off" | "slug"`，默认跟随系统；`Ctrl+Alt+A` 或设置“字体抗锯齿与平滑”循环切换，写入 `config.toml`）、
   文件类型彩色图标（资源管理器与标签页，可在设置关闭 `file_icons = false`）。
@@ -85,7 +85,7 @@ docs/               公开文档（Windows 手工验证清单、架构与平台�
   **范围边界**：只做编辑器内的本地 Git 工作流——状态/暂存/提交/amend/差异/放弃/blame/历史（后续补 hunk 暂存与本地分支切换）；
   不做远程 fetch/pull/push/clone、凭据管理、合并/变基/冲突解决 UI、cherry-pick/revert/stash 栈、图形化分支图、submodule/worktree/LFS。
 - **设置中心** — 右侧可搜索设置抽屉，带分类标签（全部 / 外观 / 编辑器 / Markdown / Git 与 LSP / 键位）与卡片分组；
-  主题缩略预览卡（迷你编辑器背景/语法色条/强调色 + 深浅标记）、界面风格双卡（附说明）、语言、字体、缩放、平滑；换行/Vim/自动保存/修剪/参考线/空白/制表符宽度；
+  主题缩略预览卡（迷你编辑器背景/语法色条/强调色 + 深浅标记）、自定义主题区（新建模板 / 导入 VS Code 主题）、界面风格双卡（附说明）、语言、字体、缩放、平滑；换行/Vim/自动保存/修剪/参考线/空白/制表符宽度；
   Markdown 四模式卡片；Git blame、gutter 变更条、LSP 自动启动开关与运行中服务器数量；键位编辑器与快捷键帮助入口。
   所有改动即时写回 `config.toml`（保留注释与其他键）。键位编辑器支持录制下一组合键写入 `[keys]`、冲突标记与单条重置。
 - **Markdown 四种视图** — 设置、命令面板、顶栏预览按钮或编辑区右上角图标组（`md-view-source/live/split/preview`）切换：`预览`（只读渲染）、`源代码`、`预览编辑`（单栏上下：上方源编辑、下方实时渲染）、
@@ -120,6 +120,7 @@ docs/               公开文档（Windows 手工验证清单、架构与平台�
 
 ```toml
 theme = "night"          # night | day | mirage | gruvbox | nord | tokyo | mocha | latte | solarized | onelight（兼容旧名 nocturne/daylight/sepia/ink）
+custom_theme = ""        # 自定义主题 id（themes/*.toml 文件名）；非空时覆盖 theme
 style = "modern"         # modern（圆角现代/玻璃）| classic（方正简洁）
 lang = "zh"              # zh | en（默认 zh）
 markdown_mode = "source" # source | preview | live（上下预览编辑）| split（左右双栏）
@@ -169,6 +170,7 @@ lua = "off"
   `LIDITOR_LSP`（或旧 `EDITOR_LSP`）覆盖全部，`LIDITOR_LSP=off` 全关。命令面板“打开配置文件”可直接编辑 `config.toml`
   （含 `[lsp]` 注释模板），保存后主题、风格、语言、字体、Vim、Markdown 模式、键位与 LSP 配置即时重新加载。
 - `[keys]` 的值是命令面板中的命令 id（`save`、`find in file`、`toggle theme`、`problems panel`、`split editor` 等）。
+- 自定义主题：`<config 目录>/themes/*.toml`，格式为 `name`、`dark`、`[colors]`（`bg`/`surface`/`border`/`text`/`accent`/`selection`/…）与 `[syntax]`（`keyword`/`string`/`function`/…）；缺失角色回退到同深浅的内置基础色。选中项写为 `custom_theme = "文件id"`；设置“新建主题”会生成模板并打开，编辑保存后立即重载；“导入 VS Code 主题…”把 `*-color-theme.json` 的 `colors`/`tokenColors` 尽力映射到同名 TOML。
 - 会话、Hot Exit 备份、本地历史位于 `~/.local/state/liditor/`（`LIDITOR_STATE` 指定会话文件路径）。
 - 环境变量：`LIDITOR_ROOT` 打开文件夹；`EDITOR_ROOT` 等旧变量名仍兼容。
 

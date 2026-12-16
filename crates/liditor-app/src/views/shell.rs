@@ -1,7 +1,6 @@
 //! Top bar, tabs, status bar and the dropdown menus.
 
 use liditor_ui::commands::primary_key;
-use liditor_ui::theme;
 use rune::tok::{self, type_};
 use rune::{El, col, el, oklcha, row, text};
 
@@ -318,7 +317,7 @@ pub(crate) fn status_text(s: &App, line: usize, column: usize, selected: usize) 
         s.t("status.lines"),
         if d.dirty { s.t("status.modified") } else { s.t("status.saved") },
         wrap_part,
-        theme::theme_label(s.lang, s.theme),
+        s.theme_display_name(),
     ));
     let cursors = s.cursor_count();
     if cursors > 1 {
