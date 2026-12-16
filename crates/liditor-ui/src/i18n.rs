@@ -598,6 +598,13 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
     ("diff.title", "与已保存内容比较", "COMPARE WITH SAVED"),
     ("diff.close", "关闭", "Close"),
     ("diff.no_change", "内容与已保存版本一致", "No changes against the saved text"),
+    ("diff.stage_hunk", "暂存此块", "Stage Hunk"),
+    ("msg.hunk_staged", "已暂存所选块", "staged hunk"),
+    ("msg.hunk_failed", "暂存块失败", "stage hunk failed"),
+    ("msg.branched", "已切换到分支", "switched to branch"),
+    ("branches.title", "切换分支", "Switch Branch"),
+    ("branches.hint", "选择要切换到的本地分支", "Pick a local branch to switch to"),
+    ("branches.empty", "没有本地分支", "No local branches"),
 ];
 
 /// Look up `key` for `lang`; unknown keys fall back to the key itself.
