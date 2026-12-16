@@ -3,7 +3,7 @@
 use liditor_editor::decorations;
 use liditor_ui::theme;
 use rune::tok::{self, type_};
-use rune::{El, ScrollSpec, col, el, oklcha, row, text};
+use rune::{El, ScrollSpec, col, el, row, text};
 use rune_kit::{CodeEditor, Kit, Markdown};
 
 use crate::app::App;
@@ -22,36 +22,69 @@ pub(crate) fn editor_doc(s: &App, idx: usize, k: &Kit, t: &tok::Theme, height: f
     // Large documents skip the whole-text decoration passes each frame (bracket rainbow, word
     // highlight, indent guides): finding, diagnostics and syntax still work.
     let heavy_ok = d.edit.text.len() <= 300 * 1024;
+    if heavy_ok {
+        let palette = s.palette_colors();
+        let colors = [palette.accent, palette.control, palette.type_];
+        let guide_color = palette.text.alpha(0.09);
+        let tab_width = s.config.tab_width.max(1);
+        let mut cache = s.decor_cache.borrow_mut();
+        let same_base = cache.doc == idx
+            && cache.text == d.edit.text
+            && cache.colors == colors
+            && cache.guide_color == guide_color
+            && cache.tab_width == tab_width
+            && cache.indent_guides == s.config.indent_guides;
+        if same_base {
+            spans.extend(cache.base.iter().cloned());
+        } else {
+            let mut base = Vec::new();
+            for span in decorations::bracket_color_spans(&d.edit.text, colors, 4000) {
+                base.push(span);
+            }
+            if s.config.indent_guides {
+                for span in decorations::indent_guide_spans(&d.edit.text, tab_width, guide_color, 8000) {
+                    base.push(span);
+                }
+            }
+            cache.doc = idx;
+            cache.text = d.edit.text.clone();
+            cache.colors = colors;
+            cache.guide_color = guide_color;
+            cache.tab_width = tab_width;
+            cache.indent_guides = s.config.indent_guides;
+            cache.word_doc = usize::MAX;
+            cache.base = base;
+            spans.extend(cache.base.iter().cloned());
+        }
+        if idx == s.active
+            && s.find.is_none()
+            && !(s.vim && s.vim_mode == VimMode::Normal)
+        {
+            let (a, b) = d.edit.range();
+            if a == b {
+                let focus = d.edit.focus;
+                let same_word = cache.word_doc == idx && cache.word_focus == focus && cache.word_accent == colors[0] && cache.text == d.edit.text;
+                if !same_word {
+                    cache.word = decorations::word_highlight_spans(&d.edit.text, focus, colors[0].alpha(0.13), 500);
+                    cache.word_doc = idx;
+                    cache.word_focus = focus;
+                    cache.word_accent = colors[0];
+                }
+                spans.extend(cache.word.iter().cloned());
+            }
+        }
+    }
     if idx == s.active {
         if let Some(f) = &s.find {
             for (k, (a, b)) in f.matches.iter().take(2000).enumerate() {
                 let alpha = if k == f.index { 0.42 } else { 0.20 };
                 spans.push(rune::Span::new(*a, *b).bg(p.accent.alpha(alpha), 0.0));
             }
-        } else if heavy_ok && !(s.vim && s.vim_mode == VimMode::Normal) {
-            // Subtle same-word highlights (Word occurrence highlight, like Zed / Notepad4).
-            let (a, b) = d.edit.range();
-            if a == b {
-                for sp in decorations::word_highlight_spans(&d.edit.text, d.edit.focus, p.accent.alpha(0.13), 500) {
-                    spans.push(sp);
-                }
-            }
         }
     }
     if s.vim && idx == s.active && s.vim_mode == VimMode::Normal {
         if let Some(span) = decorations::vim_cursor_span(&d.edit.text, d.edit.focus, p.text, p.bg) {
             spans.push(span);
-        }
-    }
-    // Low-opacity background spans for bracket pairs by nesting depth and for indentation guides.
-    if heavy_ok {
-        for span in decorations::bracket_color_spans(&d.edit.text, [p.accent, p.control, p.type_], 4000) {
-            spans.push(span);
-        }
-        if s.config.indent_guides {
-            for span in decorations::indent_guide_spans(&d.edit.text, s.config.tab_width.max(1), p.text.alpha(0.09), 8000) {
-                spans.push(span);
-            }
         }
     }
     let folds: Vec<rune_kit::code_editor::FoldMarker> = d
@@ -156,125 +189,174 @@ pub(crate) fn editor_doc(s: &App, idx: usize, k: &Kit, t: &tok::Theme, height: f
     e.fill(t.bg)
 }
 
-/// Welcome screen shown for an empty untitled buffer: primary actions, workspace quick list and
-/// the most useful shortcuts.
+/// Start / welcome page shown for the startup welcome tab: a clean single column with the
+/// primary actions (with shortcut chips) and recent workspaces, in the spirit of Winc/VS Code.
 pub(crate) fn welcome(s: &App, t: &tok::Theme, pane_h: f32) -> El {
     let p = s.palette_colors();
-    let action = |key: &'static str, label: String, primary: bool| {
+    let sf = s.surface_style();
+    let radius = if sf.modern { sf.radius_xs } else { 4.0 };
+    let badge = |glyph: &str| {
         el()
+            .size(22.0, 22.0)
+            .radius(if sf.modern { 6.0 } else { 3.0 })
+            .center()
+            .fill(p.accent.alpha(if p.dark { 0.16 } else { 0.12 }))
+            .child(text(glyph).font(type_::SECTION).color(p.accent))
+    };
+    let kbd = |keys: &str| {
+        el()
+            .h(20.0)
+            .padding(6.0)
+            .radius(if sf.modern { 5.0 } else { 3.0 })
+            .center()
+            .fill(p.text.alpha(0.06))
+            .child(text(keys).font(type_::MONO_CAPTION).color(t.text_secondary))
+    };
+    let action = |key: &'static str, glyph: &'static str, label: String, keys: &'static str| -> El {
+        let mut row_el = row()
             .key(key)
             .role("button")
             .label(&label)
-            .h(30.0)
-            .padding(12.0)
-            .radius(6.0)
-            .center()
-            .fill(if primary { p.accent } else { t.control_off })
-            .hover_fill(if primary { p.accent.alpha(0.9) } else { t.card })
-            .child(text(&label).font(type_::SECTION).color(if primary { p.bg } else { t.text }))
+            .w_full()
+            .h(34.0)
+            .items_center()
+            .gap(10.0)
+            .padding(6.0)
+            .radius(radius)
+            .fill(p.bg.alpha(0.0))
+            .hover_fill(if sf.modern { p.text.alpha(0.06) } else { t.hover })
+            .child(badge(glyph))
+            .child(text(&label).font(type_::BODY).color(t.text).grow(1.0));
+        if !keys.is_empty() {
+            row_el = row_el.child(kbd(keys));
+        }
+        if sf.modern {
+            row_el = row_el.continuous_corners();
+        }
+        row_el
     };
-    let open_file = action("welcome-open-file", s.t("welcome.open_file").to_string(), true)
-        .on_press_tx(|s: &mut App, tx: &mut rune::Tx| crate::files::pick_file(s, tx));
-    let open_folder = action("welcome-open-folder", s.t("welcome.open_folder").to_string(), false)
-        .on_press_tx(|s: &mut App, tx: &mut rune::Tx| crate::files::pick_folder(s, tx));
-    let new_file = action("welcome-new", s.t("welcome.new_file").to_string(), false).on_press(|s: &mut App| s.new_doc());
-    let settings = action("welcome-settings", s.t("welcome.settings").to_string(), false)
-        .on_press(|s: &mut App| s.settings_open = !s.settings_open);
 
-    let mut recent = col().w(560.0).gap(2.0);
-    recent = recent.child(row().w_full().padding(4.0).child(text(s.t("welcome.recent")).font(type_::SECTION).color(t.text_secondary)));
-    if s.files.is_empty() {
-        recent = recent.child(text(s.t("welcome.no_recent")).font(type_::SECTION).color(t.text_secondary).padding(4.0));
-    }
-    for (i, path) in s.files.iter().take(6).enumerate() {
-        let pth = path.clone();
-        let name = crate::files::name_of(path);
-        let rel = crate::files::pretty(path, &s.root);
-        recent = recent.child(
-            row()
-                .key(format!("welcome-file-{i}"))
+    let zh = s.lang.is_zh();
+    let settings = action("welcome-settings", if zh { "设" } else { "S" }, s.t("welcome.settings").to_string(), "Ctrl+,")
+        .on_press(|s: &mut App| s.settings_open = !s.settings_open);
+    let new_file = action("welcome-new", if zh { "新" } else { "+" }, s.t("welcome.new_file").to_string(), "Ctrl+N")
+        .on_press(|s: &mut App| s.new_doc());
+    let open_file = action("welcome-open-file", if zh { "开" } else { "O" }, s.t("welcome.open_file").to_string(), "Ctrl+O")
+        .on_press_tx(|s: &mut App, tx: &mut rune::Tx| crate::files::pick_file(s, tx));
+    let open_folder = action("welcome-open-folder", if zh { "夹" } else { "D" }, s.t("welcome.open_folder").to_string(), "Ctrl+Shift+O")
+        .on_press_tx(|s: &mut App, tx: &mut rune::Tx| crate::files::pick_folder(s, tx));
+    let goto_file = action("welcome-goto-file", if zh { "转" } else { "G" }, s.t("welcome.goto_file").to_string(), "Ctrl+P")
+        .on_press_tx(|s: &mut App, tx: &mut rune::Tx| {
+            s.palette = Some(crate::search_ops::Palette::new(false));
+            tx.focus("palette-input", false);
+        });
+    let goto_line = action("welcome-goto-line", if zh { "行" } else { "L" }, s.t("welcome.goto_line").to_string(), "Ctrl+G")
+        .on_press_tx(|s: &mut App, tx: &mut rune::Tx| s.run_command("go to line", tx));
+    let find_files = action("welcome-search", if zh { "搜" } else { "F" }, s.t("welcome.search").to_string(), "Ctrl+Shift+F")
+        .on_press_tx(|s: &mut App, tx: &mut rune::Tx| s.run_command("search project", tx));
+    let palette = action("welcome-palette", if zh { "令" } else { ">" }, s.t("welcome.palette").to_string(), "Ctrl+Shift+P")
+        .on_press_tx(|s: &mut App, tx: &mut rune::Tx| s.run_command("command palette", tx));
+
+    let mut recent = col().w_full().gap(2.0);
+    let mut head = row()
+        .w_full()
+        .items_center()
+        .padding(4.0)
+        .child(text(s.t("welcome.recent")).font(type_::SECTION).color(t.text_secondary).grow(1.0));
+    if !s.recent_workspaces.is_empty() {
+        head = head.child(
+            el()
+                .key("welcome-clear")
                 .role("button")
-                .label(&name)
-                .w_full()
-                .h(24.0)
-                .items_center()
-                .gap(8.0)
+                .label(s.t("welcome.clear_recent"))
+                .h(20.0)
                 .padding(6.0)
-                .radius(4.0)
-                .fill(t.bg)
-                .hover_fill(t.control_off)
-                .child(text(&name).font(type_::LABEL).color(t.text))
-                .child(text(&rel).font(type_::SECTION).color(t.text_secondary).grow(1.0))
-                .on_press(move |s: &mut App| {
-                    s.open(&pth);
-                }),
+                .radius(radius)
+                .center()
+                .fill(p.bg.alpha(0.0))
+                .hover_fill(if sf.modern { p.text.alpha(0.06) } else { t.hover })
+                .child(text(s.t("welcome.clear_recent")).font(type_::SECTION).color(t.text_secondary))
+                .on_press(|s: &mut App| s.clear_recent_workspaces()),
         );
     }
-
-    let mut workspaces = col().w(560.0).gap(2.0);
-    let others: Vec<_> = s.recent_workspaces.iter().filter(|p| p.as_path() != s.root.as_path() && p.is_dir()).take(5).cloned().collect();
-    if !others.is_empty() {
-        workspaces = workspaces.child(row().w_full().padding(4.0).child(text(s.t("welcome.workspace_recent")).font(type_::SECTION).color(t.text_secondary)));
-        for (i, dir) in others.into_iter().enumerate() {
-            let label = dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| dir.to_string_lossy().to_string());
-            let full = dir.to_string_lossy().to_string();
-            let target = dir.clone();
-            workspaces = workspaces.child(
-                row()
-                    .key(format!("welcome-workspace-{i}"))
-                    .role("button")
-                    .label(&label)
-                    .w_full()
-                    .h(24.0)
-                    .items_center()
-                    .gap(8.0)
-                    .padding(6.0)
-                    .radius(4.0)
-                    .fill(t.bg)
-                    .hover_fill(t.control_off)
-                    .child(text(&label).font(type_::LABEL).color(t.text))
-                    .child(text(&full).font(type_::SECTION).color(t.text_secondary).grow(1.0))
-                    .on_press(move |s: &mut App| s.switch_root(target.clone())),
-            );
+    recent = recent.child(head);
+    let mut dirs: Vec<std::path::PathBuf> = Vec::new();
+    for dir in s.recent_workspaces.iter().filter(|dir| dir.is_dir()) {
+        if !dirs.contains(dir) {
+            dirs.push(dir.clone());
+        }
+        if dirs.len() >= 6 {
+            break;
         }
     }
-
-    let shortcuts: [(&str, &str); 5] = [
-        ("Ctrl+P", "palette.file"),
-        ("Ctrl+Shift+P", "palette.command"),
-        ("Ctrl+F", "find in file"),
-        ("Ctrl+Shift+F", "search project"),
-        ("Ctrl+E", "toggle preview"),
-    ];
-    let mut keys_list = col().w(560.0).gap(4.0);
-    keys_list = keys_list.child(row().w_full().padding(4.0).child(text(s.t("welcome.shortcuts")).font(type_::SECTION).color(t.text_secondary)));
-    for (combo, label_key) in shortcuts {
-        keys_list = keys_list.child(
-            row()
-                .w_full()
-                .h(22.0)
-                .items_center()
-                .justify_between()
-                .child(text(combo).font(type_::MONO_CAPTION).color(t.text))
-                .child(text(s.t(label_key)).font(type_::SECTION).color(t.text_secondary)),
-        );
+    if dirs.is_empty() {
+        recent = recent.child(text(s.t("welcome.no_recent")).font(type_::SECTION).color(t.text_secondary).padding(6.0));
+    }
+    for (i, dir) in dirs.into_iter().enumerate() {
+        let label = dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| dir.to_string_lossy().to_string());
+        let full = dir.to_string_lossy().to_string();
+        let target = dir.clone();
+        let mut row_el = row()
+            .key(format!("welcome-workspace-{i}"))
+            .role("button")
+            .label(&label)
+            .w_full()
+            .h(34.0)
+            .items_center()
+            .gap(10.0)
+            .padding(6.0)
+            .radius(radius)
+            .fill(p.bg.alpha(0.0))
+            .hover_fill(if sf.modern { p.text.alpha(0.06) } else { t.hover })
+            .child(
+                el()
+                    .size(22.0, 22.0)
+                    .radius(if sf.modern { 6.0 } else { 3.0 })
+                    .center()
+                    .fill(p.text.alpha(0.06))
+                    .child(text(if zh { "夹" } else { "D" }).font(type_::SECTION).color(t.text_secondary)),
+            )
+            .child(text(&label).font(type_::BODY).color(t.text))
+            .child(text(&full).font(type_::SECTION).color(t.text_secondary).grow(1.0))
+            .on_press(move |s: &mut App| s.switch_root(target.clone()));
+        if sf.modern {
+            row_el = row_el.continuous_corners();
+        }
+        recent = recent.child(row_el);
     }
 
+    let spacer = |h: f32| el().w_full().h(h);
     col()
+        .key("welcome-panel")
         .w_full()
         .h(pane_h)
-        .grow(1.0)
-        .center()
-        .gap(10.0)
         .fill(t.bg)
-        .child(text("Liditor").font(type_::TITLE).color(p.accent))
-        .child(text(s.t("welcome.title")).font(type_::TITLE).color(t.text))
-        .child(text(s.t("welcome.subtitle")).font(type_::LABEL).color(t.text_secondary))
-        .child(row().gap(8.0).child(open_file).child(open_folder).child(new_file).child(settings))
-        .child(col().h(12.0))
-        .child(recent)
-        .child(workspaces)
-        .child(keys_list)
+        .items_center()
+        .pt((pane_h * 0.10).clamp(18.0, 120.0))
+        .child(
+            col()
+                .w(440.0)
+                .gap(0.0)
+                .child(text("Liditor").font(type_::TITLE).color(t.text))
+                .child(
+                    text(format!("{} {}", s.t("welcome.version"), env!("CARGO_PKG_VERSION")))
+                        .font(type_::SECTION)
+                        .color(t.text_secondary)
+                        .padding(2.0),
+                )
+                .child(spacer(14.0))
+                .child(text(s.t("welcome.start")).font(type_::SECTION).color(t.text_secondary).padding(4.0))
+                .child(settings)
+                .child(new_file)
+                .child(open_file)
+                .child(open_folder)
+                .child(goto_file)
+                .child(goto_line)
+                .child(find_files)
+                .child(palette)
+                .child(spacer(16.0))
+                .child(recent),
+        )
 }
 
 /// The breadcrumbs bar above the editor: folder path, file name and the symbol trail of the
@@ -415,7 +497,7 @@ pub(crate) fn preview_pane(s: &App, k: &Kit, t: &tok::Theme, height: f32, frac: 
 }
 
 /// LSP overlays rendered under the editor area: completion popup, hover card, signature help.
-pub(crate) fn lsp_overlay(s: &App, t: &tok::Theme) -> El {
+pub(crate) fn lsp_overlay(s: &App, t: &tok::Theme, anchor: Option<(f32, f32, f32)>, area_w: f32, area_h: f32) -> El {
     if let Some(cs) = &s.completions {
         let p = s.palette_colors();
         let mut list = col().w_full().gap(2.0);
@@ -443,9 +525,10 @@ pub(crate) fn lsp_overlay(s: &App, t: &tok::Theme) -> El {
         let current = cs.items.get(cs.index);
         let detail = current.and_then(|it| it.detail.clone());
         let docs = current.and_then(|it| it.documentation.clone());
+        let completion_w = (area_w - 16.0).clamp(260.0, 380.0);
         let mut panel = col()
             .key("completion")
-            .w(380.0)
+            .w(completion_w)
             .padding(6.0)
             .gap(4.0)
             .radius(8.0)
@@ -460,19 +543,20 @@ pub(crate) fn lsp_overlay(s: &App, t: &tok::Theme) -> El {
             let clipped: String = d.lines().take(4).collect::<Vec<_>>().join("\n");
             panel = panel.child(text(clipped).font(type_::SECTION).color(t.text_secondary));
         }
-        return panel;
+        return anchor_panel(panel, anchor, 300.0, completion_w, area_w, area_h);
     }
     if let Some(h) = &s.hover {
         let p = s.palette_colors();
+        let hover_w = (area_w - 16.0).clamp(260.0, 460.0);
         let mut card = col()
             .key("hover")
-            .w(460.0)
+            .w(hover_w)
             .padding(9.0)
             .gap(4.0)
             .radius(8.0)
             .fill(t.card)
             .border(1.0, t.card_border)
-            .shadow(10.0, 24.0, oklcha(0.0, 0.0, 0.0, 0.4))
+            .shadow(10.0, 24.0, theme::shadow(&p))
             .child(
                 row()
                     .w_full()
@@ -497,7 +581,7 @@ pub(crate) fn lsp_overlay(s: &App, t: &tok::Theme) -> El {
             let clipped: String = h.text.lines().take(12).collect::<Vec<_>>().join("\n");
             card = card.child(text(clipped).font(type_::SECTION).color(p.text));
         }
-        return card;
+        return anchor_panel(card, anchor, 260.0, hover_w, area_w, area_h);
     }
     if let Some(sig) = &s.signature {
         if sig.signatures.is_empty() {
@@ -515,9 +599,10 @@ pub(crate) fn lsp_overlay(s: &App, t: &tok::Theme) -> El {
                     .child(text(&param.label).font(type_::MONO_CAPTION).color(if on { p.bg } else { t.text_secondary })),
             );
         }
+        let sig_w = (area_w - 16.0).clamp(260.0, 480.0);
         let mut panel = col()
             .key("signature")
-            .w(480.0)
+            .w(sig_w)
             .padding(8.0)
             .gap(4.0)
             .radius(8.0)
@@ -528,9 +613,22 @@ pub(crate) fn lsp_overlay(s: &App, t: &tok::Theme) -> El {
         if let Some(doc) = &s0.documentation {
             panel = panel.child(text(doc.lines().next().unwrap_or("")).font(type_::SECTION).color(t.text_secondary));
         }
-        return panel;
+        return anchor_panel(panel, anchor, 140.0, sig_w, area_w, area_h);
     }
-    col().w_full().h(0.0)
+    el().w(0.0).h(0.0)
+}
+
+fn anchor_panel(mut panel: El, anchor: Option<(f32, f32, f32)>, height_hint: f32, width: f32, area_w: f32, area_h: f32) -> El {
+    if let Some((x, y, top)) = anchor {
+        let x = x.clamp(8.0, (area_w - width - 8.0).max(8.0));
+        let mut y = y;
+        if y + height_hint + 8.0 > area_h {
+            y = (top - height_hint - 4.0).max(8.0);
+        }
+        panel.absolute(x, y)
+    } else {
+        panel.absolute(8.0, 40.0)
+    }
 }
 
 fn completion_kind_badge(kind: Option<u8>) -> &'static str {

@@ -38,6 +38,7 @@ docs/               公开文档（Windows 手工验证清单、架构与平台�
 - **文件与工作区** — 打开文件/文件夹、懒加载文件树（`.gitignore` 感知，跳过隐藏与 `target`/`node_modules`）、
   命令面板“保存全部”（保存所有有路径的脏缓冲，跳过未命名缓冲）、
   新建文件/文件夹、重命名、删除（二次确认）、按路径关键词过滤文件树、最近文件/最近工作区欢迎页。
+- **开始页** — 空工作区启动时显示极简开始页：版本、开始动作（设置 `Ctrl+,`、新建 `Ctrl+N`、打开文件/文件夹、转到文件、转行、项目查找、命令面板，均带快捷键胶囊）与最近工作区（可清空）；开始页隐藏侧栏与标签栏，`Ctrl+N` 新建后进入普通空白编辑器。
 - **编辑** — Tab/Shift+Tab 软制表符、Alt+↑/↓ 移动行、Shift+Alt+Down 复制行、Ctrl+L 选行、
   Ctrl+/ 切换行注释、清除行尾空白、撤销/重做、多光标（Ctrl+D 下一个匹配、Ctrl+Shift+L 全部匹配、
   Ctrl+Alt+↑/↓ 增删上下光标、Ctrl+U 撤销上一个光标、Alt+Click 追加光标、Shift+Alt+拖动列选择）、
@@ -47,7 +48,7 @@ docs/               公开文档（Windows 手工验证清单、架构与平台�
 - **渲染辅助** — 缩进参考线、配对括号彩虹着色、光标所在括号匹配高亮、跳到匹配括号命令。
 - **界面尺寸（自适应密度）** — 默认 `ui_density = "auto"`：随窗口宽度放大整体字号、行高、控件与面板（<760pt 紧凑 1.0×，<1100 1.08×，<1500 1.16×，<1900 1.24×，≥1900 1.32×），并与系统 DPI 逻辑缩放叠加；设置“外观 → 界面尺寸”可固定为 紧凑/舒适(1.16×)/大(1.32×)；默认窗口 1320×880；与“缩放”相乘做细调。
 - **状态栏** — 行/列、语言、行数、保存态、换行、字符数与词数（CJK 逐字、拉丁/数字按词；>300 KB 文档跳过统计）、当前主题名、多光标数、诊断计数与内联 blame；右侧为提示消息与 EOL/BOM/编码/只读芯片。
-- **个性化** — 主题 10 套（6 深 4 浅：极夜 Night、白昼 Day、幻境 Mirage、暖棕 Gruvbox、北境 Nord、东京夜 Tokyo Night、摩卡 Catppuccin Mocha、拿铁 Catppuccin Latte、日光 Solarized Light、素白 One Light；设置中以缩略预览卡展示迷你编辑器配色与深浅标记）、**自定义主题文件**（`<config 目录>/themes/*.toml`，设置“新建主题”生成模板并打开、“导入 VS Code 主题…”读取 `*-color-theme.json` 映射为同目录 TOML；保存后即时重载）、7 种强调色（`accent = "#RRGGBB"` 覆盖当前主题强调色与选中色，可恢复默认）、
+- **个性化** — **颜色模式**（`color_mode = "auto" | "light" | "dark"`，默认跟随系统；浅色/深色分别记忆 `theme_light`/`theme_dark`）、主题 10 套（6 深 4 浅：极夜 Night、白昼 Day、幻境 Mirage、暖棕 Gruvbox、北境 Nord、东京夜 Tokyo Night、摩卡 Catppuccin Mocha、拿铁 Catppuccin Latte、日光 Solarized Light、素白 One Light；设置中以缩略预览卡展示迷你编辑器配色与深浅标记）、**自定义主题文件**（`<config 目录>/themes/*.toml`，设置“新建主题”生成模板并打开、“导入 VS Code 主题…”读取 `*-color-theme.json` 映射为同目录 TOML；保存后即时重载）、7 种强调色（`accent = "#RRGGBB"` 覆盖当前主题强调色与选中色，可恢复默认）、
   9 档等宽字体预设 + **自定义字体列表**（`font_primary` 英文/等宽主字体、`font_fallback` 中文/回退字体，均支持逗号分隔多字体按优先级；设置里直接输入或从“本机字体”列表点击“主/回退”选用；`fc-list`/Windows 注册表自动发现本机字体；自定义时自动追加平台默认 CJK 回退与 `monospace`；可一键恢复预设）、
   **字体抗锯齿/平滑选择**（`font_smoothing = "auto" | "gray" | "dilated" | "rgb" | "off" | "slug"`，默认跟随系统；`Ctrl+Alt+A` 或设置“字体抗锯齿与平滑”循环切换，写入 `config.toml`）、
   文件类型彩色图标（资源管理器与标签页，可在设置关闭 `file_icons = false`）。
@@ -123,8 +124,11 @@ docs/               公开文档（Windows 手工验证清单、架构与平台�
 `LIDITOR_CONFIG` 覆盖路径；新文件缺失时回退读取旧 `~/.config/editor-lite/config.toml`）。
 
 ```toml
-theme = "night"          # night | day | mirage | gruvbox | nord | tokyo | mocha | latte | solarized | onelight（兼容旧名 nocturne/daylight/sepia/ink）
-custom_theme = ""        # 自定义主题 id（themes/*.toml 文件名）；非空时覆盖 theme
+theme = "night"          # 上一次选择的主题/旧配置兼容；新配置以 color_mode + theme_light/theme_dark 为准
+color_mode = "auto"      # auto（跟随系统）| light | dark
+theme_light = "day"      # 浅色模式使用的主题（theme 名称，同上）
+theme_dark = "night"     # 深色模式使用的主题
+custom_theme = ""        # 自定义主题 id（themes/*.toml 文件名）；非空时覆盖当前主题
 style = "modern"         # modern（圆角现代/玻璃）| classic（方正简洁）
 lang = "zh"              # zh | en（默认 zh）
 markdown_mode = "source" # source | preview | live（上下预览编辑）| split（左右双栏）
@@ -180,7 +184,7 @@ lua = "off"
 
 ## 已知限制（0.3.0 开发版）
 
-- 折叠后的原行号映射、gutter 折叠箭头与点击、`Alt+Click`/`Shift+Alt+拖动` 列选择、gutter Git 变更条、X11 自绘标题栏由 `patches/rune/` 的 0001/0002/0003/0004 补丁提供（`scripts/apply-rune-patches.sh` 会应用；未打补丁时退化为旧行为）。
+- 折叠后的原行号映射、gutter 折叠箭头与点击、`Alt+Click`/`Shift+Alt+拖动` 列选择、gutter Git 变更条、X11 自绘标题栏、无分隔线 gutter 由 `patches/rune/` 的 0001/0002/0003/0004/0005 补丁提供（`scripts/apply-rune-patches.sh` 会应用；未打补丁时退化为旧行为）。
 - Git：按文件/全部/按 hunk 暂存或取消暂存、提交/amend、差异视图、放弃更改确认、gutter 变更条与本地分支切换；未实现按行勾选暂存、图形化提交图、提交历史分页/搜索；提交/amend/blame 依赖本机 `git` 与已配置的作者身份。
 - Markdown 的“预览编辑”为单栏上下实时预览（非 Typora 式逐块所见即所得编辑）；嵌入 HTML 暂不渲染。
 - 多于两栏的分屏、文件树键盘导航与右键菜单、代码片段、Minimap/Sticky Scroll、跨文件替换 diff 预览，以及 Git 提交图/历史分页与 LSP/Vim 的进一步细化在后续阶段。
@@ -204,6 +208,8 @@ cargo run --release -p liditor-core --example bench   # 10 万行文本 / 1 万�
 
 - 无头运行：`LIDITOR_ROOT=/path cargo run -p liditor-app`；
   `liditor --tree out.json --at 1.5` 导出无障碍树并退出；冒烟脚本驱动**调试版**二进制。
+- **性能**：`debug` 构建未优化，在纯软件 Vulkan（lavapipe）的虚拟机上每帧可能数百毫秒，触控/输入会明显迟滞；日常使用请构建并运行 `release`：
+  `CARGO_PROFILE_RELEASE_DEBUG=0 cargo build --release -p liditor-app` → `target/release/liditor`。有硬件 GPU 的 Windows 演示机应直接使用便携 release 包。
 - `cargo build --release -p liditor-app` 生成便携二进制；`scripts/package-portable.sh` 打便携归档。
 
 ## 许可

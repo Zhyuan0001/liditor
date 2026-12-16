@@ -1,5 +1,6 @@
 //! Inline find/replace bar above the editor.
 
+use liditor_ui::theme;
 use liditor_ui::widgets;
 use rune::tok::{self, type_};
 use rune::{El, Key, KeyEvent, Tx, col, el, row, text, text_input};
@@ -65,15 +66,14 @@ pub(crate) fn find_bar(s: &App, t: &tok::Theme) -> El {
             _ => false,
         });
 
+    let sf = s.surface_style();
+    let glass = s.glass_on();
     let row1 = row()
         .key("find-bar")
         .w_full()
-        .h(38.0)
+        .h(30.0)
         .items_center()
-        .gap(10.0)
-        .padding(10.0)
-        .fill(t.card)
-        .child(text(s.t("find.title")).font(type_::SECTION).color(t.text_secondary))
+        .gap(6.0)
         .child(find_input)
         .child(text(&note).font(type_::SECTION).color(t.text_secondary))
         .child(widgets::chip::<App>("find-case", "Aa", f.case, &p, |s: &mut App| {
@@ -114,9 +114,10 @@ pub(crate) fn find_bar(s: &App, t: &tok::Theme) -> El {
                 .key("find-prev")
                 .role("button")
                 .label("↑")
-                .size(24.0, 20.0)
-                .radius(4.0)
+                .size(22.0, 20.0)
+                .radius(if sf.modern { sf.radius_xs } else { 4.0 })
                 .center()
+                .hover_fill(if sf.modern { p.text.alpha(0.08) } else { t.hover })
                 .child(text("↑").color(t.text_secondary))
                 .on_press(|s: &mut App| s.step_find(-1)),
         )
@@ -125,25 +126,57 @@ pub(crate) fn find_bar(s: &App, t: &tok::Theme) -> El {
                 .key("find-next")
                 .role("button")
                 .label("↓")
-                .size(24.0, 20.0)
-                .radius(4.0)
+                .size(22.0, 20.0)
+                .radius(if sf.modern { sf.radius_xs } else { 4.0 })
                 .center()
+                .hover_fill(if sf.modern { p.text.alpha(0.08) } else { t.hover })
                 .child(text("↓").color(t.text_secondary))
                 .on_press(|s: &mut App| s.step_find(1)),
         )
-        .child(text("esc").font(type_::SECTION).color(t.text_secondary));
+        .child(
+            el()
+                .key("find-close")
+                .role("button")
+                .label(s.t("common.close"))
+                .size(20.0, 20.0)
+                .radius(if sf.modern { sf.radius_xs } else { 4.0 })
+                .center()
+                .hover_fill(if sf.modern { p.text.alpha(0.08) } else { t.hover })
+                .child(text("×").font(type_::LABEL).color(t.text_secondary))
+                .on_press_tx(|s: &mut App, tx: &mut rune::Tx| {
+                    s.remember_find_query();
+                    s.find = None;
+                    tx.focus("editor", false);
+                }),
+        );
 
+    let card_radius = if sf.modern { sf.radius_sm } else { 4.0 };
+    let base_fill = if sf.modern && glass { p.surface.alpha(0.92) } else if sf.modern { p.surface } else { t.card };
+    let mut card = col()
+        .key("find-panel")
+        .w_full()
+        .gap(2.0)
+        .padding(6.0)
+        .radius(card_radius)
+        .fill(base_fill)
+        .border(1.0, if sf.modern { p.text.alpha(0.10) } else { t.card_border })
+        .shadow(10.0, 24.0, theme::shadow(&p))
+        .child(row1);
+    if sf.modern {
+        card = card.continuous_corners();
+        if glass {
+            card = card.backdrop_blur(sf.blur);
+        }
+    }
     if !has_replace {
-        return col().w_full().child(row1);
+        return card;
     }
     let repl = f.replace.as_ref().unwrap();
     let row2 = row()
         .w_full()
-        .h(38.0)
+        .h(30.0)
         .items_center()
-        .gap(10.0)
-        .padding(10.0)
-        .fill(t.card)
+        .gap(6.0)
         .child(text("↳").font(type_::SECTION).color(t.text_secondary))
         .child(
             text_input(repl, type_::MONO_CAPTION)
@@ -177,10 +210,10 @@ pub(crate) fn find_bar(s: &App, t: &tok::Theme) -> El {
                 .role("button")
                 .label(s.t("find.replace"))
                 .h(22.0)
-                .padding(8.0)
-                .radius(4.0)
+                .padding(6.0)
+                .radius(if sf.modern { sf.radius_xs } else { 4.0 })
                 .center()
-                .fill(t.control_off)
+                .fill(if sf.modern { p.text.alpha(0.07) } else { t.control_off })
                 .child(text(s.t("find.replace")).font(type_::SECTION).color(t.text))
                 .on_press(|s: &mut App| s.replace_one()),
         )
@@ -190,13 +223,13 @@ pub(crate) fn find_bar(s: &App, t: &tok::Theme) -> El {
                 .role("button")
                 .label(s.t("find.replace_all"))
                 .h(22.0)
-                .padding(8.0)
-                .radius(4.0)
+                .padding(6.0)
+                .radius(if sf.modern { sf.radius_xs } else { 4.0 })
                 .center()
-                .fill(t.control_off)
-                .child(text(s.t("find.replace_all")).font(type_::SECTION).color(t.text))
+                .fill(p.accent)
+                .child(text(s.t("find.replace_all")).font(type_::SECTION).color(p.bg))
                 .on_press(|s: &mut App| s.replace_all()),
         )
-        .child(text(s.t("find.hint_all")).font(type_::SECTION).color(t.text_secondary));
-    col().w_full().child(row1).child(row2)
+        ;
+    card.child(row2)
 }

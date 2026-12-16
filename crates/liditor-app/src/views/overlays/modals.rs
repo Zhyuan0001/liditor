@@ -344,7 +344,7 @@ pub(crate) fn locations_view(s: &App, t: &tok::Theme) -> El {
                 .child(text(format!("{}  ·  Esc", list.items.len())).font(type_::SECTION).color(t.text_secondary)),
         )
         .child(col().key("locations-list").w_full().h(360.0).scroll(ScrollSpec { stick_bottom: false }).child(rows));
-    col().grow(1.0).h_full().fill(rune::oklcha(0.0, 0.0, 0.0, 0.4)).padding(16.0).items_center().child(panel)
+    col().grow(1.0).h_full().fill(liditor_ui::theme::scrim(&s.palette_colors())).padding(16.0).items_center().child(panel)
 }
 
 pub(crate) fn peek_view(s: &App, t: &tok::Theme) -> El {
@@ -389,7 +389,7 @@ pub(crate) fn peek_view(s: &App, t: &tok::Theme) -> El {
         )
         .child(col().key("peek-lines").w_full().h(340.0).scroll(ScrollSpec { stick_bottom: false }).child(lines))
         .child(text(format!("{}  ·  Esc", files::pretty(&peek.loc.path, &s.root))).font(type_::SECTION).color(t.text_secondary));
-    col().grow(1.0).h_full().fill(rune::oklcha(0.0, 0.0, 0.0, 0.4)).padding(16.0).items_center().child(panel)
+    col().grow(1.0).h_full().fill(liditor_ui::theme::scrim(&s.palette_colors())).padding(16.0).items_center().child(panel)
 }
 
 pub(crate) fn code_actions_view(s: &App, t: &tok::Theme) -> El {
@@ -427,7 +427,7 @@ pub(crate) fn code_actions_view(s: &App, t: &tok::Theme) -> El {
                 .child(text("Esc").font(type_::SECTION).color(t.text_secondary)),
         )
         .child(rows);
-    col().grow(1.0).h_full().fill(rune::oklcha(0.0, 0.0, 0.0, 0.4)).padding(16.0).items_center().child(panel)
+    col().grow(1.0).h_full().fill(liditor_ui::theme::scrim(&s.palette_colors())).padding(16.0).items_center().child(panel)
 }
 
 pub(crate) fn diff_view(s: &App, k: &rune_kit::Kit, t: &tok::Theme) -> El {
@@ -615,7 +615,7 @@ pub(crate) fn history_view(s: &App, t: &tok::Theme) -> El {
                 .child(text("Esc").font(type_::SECTION).color(t.text_secondary)),
         )
         .child(col().key("history-list").w_full().h(360.0).scroll(ScrollSpec { stick_bottom: false }).child(rows));
-    col().grow(1.0).h_full().fill(rune::oklcha(0.0, 0.0, 0.0, 0.4)).padding(16.0).items_center().child(panel)
+    col().grow(1.0).h_full().fill(liditor_ui::theme::scrim(&s.palette_colors())).padding(16.0).items_center().child(panel)
 }
 
 // ---------------------------------------------------------------- problems

@@ -1,0 +1,11 @@
+--- a/crates/rune-kit/src/code_editor/gutter.rs
++++ b/crates/rune-kit/src/code_editor/gutter.rs
+@@ -288,8 +288,6 @@
+         .min_h(min_inner_h + 2.0 * pad_y)
+         .py(pad_y)
+         .px(GUTTER_PAD_X)
+-        .fill(k.c.layer_01)
+-        .border_sides([0.0, 1.0, 0.0, 0.0], k.c.border_muted)
+         .a11y_hidden();
+ 
+     if let Some(bg) = active_bg {

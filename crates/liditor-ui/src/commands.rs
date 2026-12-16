@@ -122,7 +122,7 @@ pub const COMMANDS: &[CommandDef] = &[
     cmd!("toggle line endings", "view"),
     cmd!("toggle bom", "view"),
     cmd!("toggle autosave", "view"),
-    cmd!("show settings", "view"),
+    cmd!("show settings", "view", "Ctrl+,"),
     cmd!("search settings", "view"),
     cmd!("source control", "view"),
     // Help

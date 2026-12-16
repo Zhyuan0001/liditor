@@ -22,7 +22,7 @@ impl App {
     pub(crate) fn fingerprint(&self) -> String {
         let mut f = format!(
             "{}|{}|{}|{}|{}|{}|{}|{}|",
-            self.theme.name(),
+            self.active_theme().name(),
             self.lang.tag(),
             self.zoom,
             self.mono,
@@ -77,7 +77,7 @@ impl App {
         let file = SessionFile {
             root: self.root.to_string_lossy().to_string(),
             active,
-            theme: Some(self.theme.name().to_string()),
+            theme: Some(self.active_theme().name().to_string()),
             lang: Some(self.lang.tag().to_string()),
             zh: Some(self.lang.is_zh()),
             zoom: Some(self.zoom),
@@ -102,7 +102,14 @@ impl App {
             return;
         }
         if let Some(theme) = &v.theme {
-            self.theme = ThemeChoice::parse(theme);
+            let th = ThemeChoice::parse(theme);
+            self.theme = th;
+            if th.dark() {
+                self.theme_dark = th;
+            } else {
+                self.theme_light = th;
+            }
+            self.sync_resolved();
         }
         if let Some(lang) = &v.lang {
             self.lang = Language::parse(lang);

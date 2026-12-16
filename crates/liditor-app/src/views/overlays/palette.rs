@@ -210,7 +210,7 @@ pub(crate) fn palette_view(s: &App, t: &tok::Theme) -> El {
     col()
         .grow(1.0)
         .h_full()
-        .fill(rune::oklcha(0.0, 0.0, 0.0, 0.45))
+        .fill(liditor_ui::theme::scrim(&s.palette_colors()))
         .padding(12.0)
         .items_center()
         .justify_start()

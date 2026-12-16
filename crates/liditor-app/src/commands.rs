@@ -217,7 +217,7 @@ impl App {
                 self.ensure_lsp();
             }
             "toggle theme" => {
-                let next = self.theme.next();
+                let next = self.active_theme().next();
                 self.set_theme(next);
             }
             "toggle word wrap" => {

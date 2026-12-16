@@ -108,14 +108,14 @@ def run_session(binary, root):
     return _tree(binary, ["--size", "600x420", "--at", "1.2",
                           "--tree", os.path.join(root, "t2.json")], env)
 
-def run(binary, root, events, at, lsp=False, zh=False, config=False, config_text=None, reset_config=True):
+def run(binary, root, events, at, lsp=False, zh=False, config=False, config_text=None, reset_config=True, theme=None, workspace=None):
     script = os.path.join(root, "script.json")
     tree = os.path.join(root, "tree.json")
     with open(script, "w", encoding="utf-8") as f:
         json.dump(events, f)
     env = dict(
         os.environ,
-        LIDITOR_ROOT=root,
+        LIDITOR_ROOT=workspace or root,
         RUNE_PERF_WARN="0",
         LIDITOR_STATE=os.path.join(root, "session.json"),
     )
@@ -134,6 +134,8 @@ def run(binary, root, events, at, lsp=False, zh=False, config=False, config_text
     if not lsp:
         env["LIDITOR_LSP"] = "off"
     cmd = [binary, "--size", "600x420", "--script", script, "--at", str(at), "--tree", tree]
+    if theme:
+        cmd += ["--theme", theme]
     proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=600)
     if proc.returncode != 0:
         raise AssertionError(f"exit {proc.returncode}\nstderr: {proc.stderr[-400:]}")
@@ -614,8 +616,14 @@ CASES = [
     },
     {
         "name": "settings theme chips apply instantly",
-        "events": [click("settings-toggle", 0.2), click("set-theme-day", 0.55)],
-        "at": 1.0,
+        "events": [
+            key("p", 0.2, cmd=True, shift=True),
+            typed("搜索设置", 0.45),
+            key("Enter", 0.85),
+            typed("白昼", 1.1),
+            click("set-theme-day", 1.6),
+        ],
+        "at": 2.2,
         "has": ["白昼", "# Alpha"],
     },
     {
@@ -940,8 +948,14 @@ CASES = [
     {
         # Settings writes config.toml and the next launch comes back in that look.
         "name": "settings persist theme to config and survive relaunch",
-        "events": [click("settings-toggle", 0.2), click("set-theme-day", 0.55)],
-        "at": 1.0,
+        "events": [
+            key("p", 0.2, cmd=True, shift=True),
+            typed("搜索设置", 0.45),
+            key("Enter", 0.85),
+            typed("白昼", 1.1),
+            click("set-theme-day", 1.6),
+        ],
+        "at": 2.2,
         "config_written": ['theme = "day"', "# defaults (zh, night)"],
         "relaunch": True,
         "relaunch_at": 1.2,
@@ -1297,6 +1311,60 @@ CASES = [
         "at": 2.3,
         "has": ['"key": "palette-panel"', '"key": "palette-input"'],
     },
+    {
+        "name": "auto color mode follows light system appearance",
+        "events": [],
+        "at": 1.0,
+        "theme": "light",
+        "cfg": 'color_mode = "auto"\n',
+        "has": ["白昼"],
+        "lacks": ["极夜"],
+    },
+    {
+        "name": "auto color mode follows dark system appearance",
+        "events": [],
+        "at": 1.0,
+        "theme": "dark",
+        "cfg": 'color_mode = "auto"\n',
+        "has": ["极夜"],
+        "lacks": ["白昼"],
+    },
+    {
+        "name": "color mode chips switch to light and persist",
+        "events": [
+            key("p", 0.2, cmd=True, shift=True),
+            typed("搜索设置", 0.45),
+            key("Enter", 0.85),
+            typed("跟随系统", 1.15),
+            click("set-mode-light", 1.65),
+        ],
+        "at": 2.3,
+        "theme": "dark",
+        "config_written": ['color_mode = "light"'],
+        "has": ["浅色: 白昼", '"key": "set-mode-auto"', '"key": "set-mode-light"', '"key": "set-mode-dark"'],
+    },
+    {
+        "name": "start page shows actions and recent workspaces on empty workspace",
+        "events": [],
+        "at": 1.0,
+        "empty": True,
+        "has": ['"key": "welcome-panel"', "Liditor", "版本", "开始", '"key": "welcome-settings"', '"key": "welcome-new"', "转到文件", "最近", "清空"],
+        "lacks": ['"key": "side-tab-explorer"', '"key": "tab-0"'],
+    },
+    {
+        "name": "start page new file opens a plain untitled editor",
+        "events": [click("welcome-new", 0.55)],
+        "at": 1.3,
+        "empty": True,
+        "has": ['"key": "tab-0"', "untitled-1.md"],
+        "lacks": ['"key": "welcome-panel"'],
+    },
+    {
+        "name": "Ctrl+comma opens the settings drawer",
+        "events": [key(",", 0.25, cmd=True)],
+        "at": 1.0,
+        "has": ['"key": "settings"', '"key": "settings-search"'],
+    },
 ]
 
 
@@ -1324,7 +1392,8 @@ def main():
             # otherwise track files (like new.txt or extras) that the next case expects untracked.
             shutil.rmtree(root, ignore_errors=True)
             os.makedirs(root, exist_ok=True)
-            fixture(root)
+            if not case.get("empty"):
+                fixture(root)
             for name, body in case.get("extra", {}).items():
                 dest = os.path.join(root, name)
                 os.makedirs(os.path.dirname(dest), exist_ok=True)
@@ -1383,9 +1452,14 @@ def main():
                 elif case.get("hot"):
                     tree, session = run_hot_exit(binary, root)
                 else:
+                    empty_ws = None
+                    if case.get("empty"):
+                        empty_ws = os.path.join(root, "workspace")
+                        os.makedirs(empty_ws, exist_ok=True)
                     tree = run(binary, root, case["events"], case["at"], lsp=case.get("lsp", False),
                                zh=case.get("zh", False), config=case.get("config", False),
-                               config_text=case.get("cfg"))
+                               config_text=case.get("cfg"), theme=case.get("theme", "dark"),
+                               workspace=empty_ws)
                     if case.get("config_written") or case.get("config_lacks"):
                         cfg_text = open(os.path.join(root, "config.toml"), encoding="utf-8").read()
                         for needle in case.get("config_written", []):

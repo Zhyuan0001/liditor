@@ -322,6 +322,12 @@ pub(crate) fn on_key(s: &mut App, e: &KeyEvent, tx: &mut Tx) -> bool {
             }
         }
     }
+    if ctrl_char(e, ',') && !e.mods.shift && !e.mods.alt {
+        s.settings_open = !s.settings_open;
+        s.menu = None;
+        s.help_open = false;
+        return true;
+    }
     if (e.mods.cmd || e.mods.ctrl) && e.mods.alt {
         if ctrl_char(e, 'a') && !e.mods.shift {
             s.cycle_aa();

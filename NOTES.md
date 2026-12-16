@@ -233,6 +233,20 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 - **编辑器右键菜单**：`CodeEditor::field_menu` 提供自定义 `PopupMenu`（转到定义 F12 / 查找引用 Shift+F12 / 重命名符号 F2 / 格式化文档 Shift+Alt+F / 与已保存内容比较 / 命令面板 Ctrl+Shift+P + 剪切/复制/粘贴/全选，按选区/只读启用，中文标签），`App::on_field_menu` 保存 `FieldMenuRequest`，`views::field_menu_overlay` 在无原生菜单平台用 `rune_kit::Menu` 渲染（坐标按 zoom 缩放、快捷键显示大写规范化），选中项 `Tx::resolve_field_menu` 转交 `run_command`，内置剪切/复制/粘贴/全选由 Rune 处理。
 - 测试：新增冒烟 `editor context menu shows navigation edit and command items`（31.2s）、`editor context menu runs command palette`（46.0s，点击“命令面板”后弹出 palette）通过；冒烟总数 **107**（99 fast + 8 pyright）。单测仍 104。
 
+### 第二十三批：跟随系统深浅色 + 开始页/页面统一 + 性能定位
+
+- **颜色模式**：`Config.color_mode = auto|light|dark`（默认 auto 跟随系统）+ `theme_light`/`theme_dark` 两套主题槽；`Cx::system_dark()` 在每帧 view 开头同步到 `App`（`Cell`），`active_theme()` 统一解析，`palette_colors/tokens/kit/syntax_theme/status` 全部使用解析结果；设置外观新增「跟随系统/浅色/深色」分段（`set-mode-*`），切换会清自定义主题覆盖并即时持久化；旧配置仅含 `theme` 时迁移为对应固定浅/深模式。`Ctrl+,` 打开设置；新增冒烟 `auto color mode follows light/dark system appearance`、`color mode chips switch to light and persist`、`Ctrl+comma opens the settings drawer`。
+- **开始页**：空工作区启动时创建欢迎标签（`Doc.welcome`），隐藏侧栏与标签栏，参考 Winc 的单列布局：`Liditor` + 版本、开始动作行（设置/新建/打开文件/打开文件夹/转到文件/转行/在文件中查找/命令面板，右侧快捷键胶囊）、最近工作区（含清空）；`Ctrl+N` 等新建进入普通空白编辑器，不再把开始页塞进每个新文件。
+- **页面渲染统一**：
+  - Rune 补丁 `0005`：CodeEditor gutter 去掉 `layer_01` 底色与右分隔线，行号与编辑区无缝同底色。
+  - 遮罩/阴影改为主题感知（`theme::scrim/shadow`），浅色主题不再用 0.4 黑遮罩，弹层更柔和。
+  - 设置抽屉仅在 `glass_on()` 时使用半透明+backdrop_blur；关闭磨砂时改为不透明 surface，避免“磨砂关了还在模糊”的割裂与 GPU 开销。
+  - 顶栏「预览」固定宽度 + 小圆点状态指示，切换预览不再挤动「设置」；标签脏标记预留 6px 槽，输入首字不再让标签左右跳。
+  - 设置分类 6 个胶囊改为两行（`SettingsCat::ALL` 3×2），不再超宽裁切；文件树操作由文字按钮改为 22px 图标按钮（新/夹/改/删，均保留可访问名称）。
+  - 查找栏改为**编辑器右上角浮动卡片**（圆角、阴影、可滚动编辑器不再被压缩；输入、Aa/ab/.*/选区、上下、关闭与替换行保持原有键位）。
+- **性能定位与优化**：本机（VMware Ubuntu + lavapipe 软件 Vulkan）实测 debug 构建在点击/光标闪烁时每帧约 **600ms**（view 首帧 123–169ms，lavapipe 光栅化占大头；空闲 CPU 仅 0–1%，不是空转）；Winc 使用 CPU 光栅化所以顺。已做：编辑器装饰（括号彩虹/缩进线/同词高亮）按文本/光标/配色缓存，不再每帧全量扫描；磨砂关闭后设置面板不再触发 backdrop blur。**release（debug=0）初步实测**：启动首帧 68ms，但 1320×880 窗口（`WINIT_X11_SCALE_FACTOR=1`）在 lavapipe 下紧接着出现 1.9s/0.8s 的长帧（疑似管线/首帧成本），尚未取得稳定的交互帧耗时——性能仍是当前第一待办，下一步需在 1100×720 下测 `RUNE_CPU_FIRST=only` / 软件渲染自动低特效（必要时软件渲染下默认经典轻量表面），并修正窗口默认尺寸在 2× 缩放屏上的放大问题。
+- **待办交接**：最新 UI/性能批次已提交；未完成：release 交互帧实测与低特效/CPU-first 策略、完整冒烟回归、Windows 真机 `--diag`、v0.4.0 发布。详见 `docs/交接-2026-12-16-晚.md`。
+
 ### 下一步
 
 1. Git 余项：提交历史图线/分页/搜索、按行暂存与反向取消 hunk。

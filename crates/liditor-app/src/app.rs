@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use liditor_core::config::{AutoSaveMode, Config, Language, ThemeChoice};
+use liditor_core::config::{AutoSaveMode, ColorMode, Config, Language, ThemeChoice};
 use liditor_core::encoding::{self, TextEncoding};
 use liditor_core::fold::{FoldRange, FoldState};
 use liditor_core::session::backup_path;
@@ -53,6 +53,40 @@ pub(crate) struct Loc {
     pub col: u32,
 }
 
+/// Per-frame decoration cache for the editor surface: whole-text scans (brackets, indent guides,
+/// same-word highlight) are only redone when the text, caret or theme inputs change.
+pub(crate) struct DecorCache {
+    pub doc: usize,
+    pub text: String,
+    pub colors: [rune::Color; 3],
+    pub guide_color: rune::Color,
+    pub tab_width: usize,
+    pub indent_guides: bool,
+    pub base: Vec<rune::Span>,
+    pub word_doc: usize,
+    pub word_focus: usize,
+    pub word_accent: rune::Color,
+    pub word: Vec<rune::Span>,
+}
+
+impl DecorCache {
+    pub(crate) fn new() -> DecorCache {
+        DecorCache {
+            doc: usize::MAX,
+            text: String::new(),
+            colors: [rune::Color::WHITE; 3],
+            guide_color: rune::Color::WHITE,
+            tab_width: 0,
+            indent_guides: false,
+            base: Vec::new(),
+            word_doc: usize::MAX,
+            word_focus: usize::MAX,
+            word_accent: rune::Color::WHITE,
+            word: Vec::new(),
+        }
+    }
+}
+
 /// One open buffer.
 pub(crate) struct Doc {
     pub path: Option<PathBuf>,
@@ -79,6 +113,8 @@ pub(crate) struct Doc {
     pub pinned: bool,
     /// True while this tab is a reusable preview tab (single click in the tree / quick open).
     pub preview: bool,
+    /// The startup welcome/start page tab (an untitled buffer that shows the start view).
+    pub welcome: bool,
 }
 
 impl Doc {
@@ -107,6 +143,7 @@ impl Doc {
             lsp_folds: Vec::new(),
             pinned: false,
             preview: false,
+            welcome: false,
         }
     }
 
@@ -221,6 +258,7 @@ pub(crate) struct App {
     pub preview_at: f64,
     pub preview_dirty: bool,
     pub preview_frac: f32,
+    pub decor_cache: std::cell::RefCell<DecorCache>,
     pub palette: Option<Palette>,
     /// In-window text context menu request from Rune's field-menu hook (Linux/fallback).
     pub field_menu: Option<rune::FieldMenuRequest>,
@@ -240,6 +278,14 @@ pub(crate) struct App {
     // Settings/state mirrored from config and session
     pub config: Config,
     pub theme: ThemeChoice,
+    /// Follow system / force light / force dark.
+    pub color_mode: ColorMode,
+    pub theme_light: ThemeChoice,
+    pub theme_dark: ThemeChoice,
+    /// Latest system dark preference seen in the view (`Cx::system_dark`).
+    pub system_dark: std::cell::Cell<bool>,
+    /// Effective built-in theme for the current color mode and system appearance.
+    pub resolved_theme: std::cell::Cell<ThemeChoice>,
     /// User theme files found in `<config dir>/themes`.
     pub custom_themes: Vec<liditor_core::theme_file::CustomTheme>,
     /// Selected user theme id; overrides `theme` while present.
@@ -505,11 +551,41 @@ impl App {
         self.custom_theme.as_ref().and_then(|id| self.custom_themes.iter().find(|t| &t.id == id))
     }
 
+    /// Built-in theme currently in effect (resolved from `color_mode` and system appearance).
+    pub(crate) fn active_theme(&self) -> ThemeChoice {
+        self.resolved_theme.get()
+    }
+
+    fn resolve_theme(&self) -> ThemeChoice {
+        match self.color_mode {
+            ColorMode::Light => self.theme_light,
+            ColorMode::Dark => self.theme_dark,
+            ColorMode::Auto => {
+                if self.system_dark.get() {
+                    self.theme_dark
+                } else {
+                    self.theme_light
+                }
+            }
+        }
+    }
+
+    pub(crate) fn sync_resolved(&self) {
+        self.resolved_theme.set(self.resolve_theme());
+    }
+
+    /// Record the system dark preference (from `Cx::system_dark`) and refresh the active theme.
+    pub(crate) fn sync_system_dark(&self, dark: bool) -> bool {
+        let changed = self.system_dark.replace(dark) != dark;
+        self.sync_resolved();
+        changed
+    }
+
     pub(crate) fn palette_colors(&self) -> theme::Palette {
         if let Some(t) = self.selected_custom_theme() {
             return theme::palette_from_custom(t, self.config.accent.as_deref());
         }
-        theme::palette_with_accent(self.theme, self.config.accent.as_deref())
+        theme::palette_with_accent(self.active_theme(), self.config.accent.as_deref())
     }
 
     /// Rebuild the per-selection kit/syntax caches after selecting or reloading a user theme.
@@ -539,11 +615,42 @@ impl App {
 
     pub(crate) fn set_theme(&mut self, theme: ThemeChoice) {
         self.theme = theme;
+        self.config.theme = theme;
+        if theme.dark() {
+            self.theme_dark = theme;
+            self.config.theme_dark = theme;
+            self.color_mode = ColorMode::Dark;
+            self.persist("theme_dark", theme.name());
+        } else {
+            self.theme_light = theme;
+            self.config.theme_light = theme;
+            self.color_mode = ColorMode::Light;
+            self.persist("theme_light", theme.name());
+        }
+        self.config.color_mode = self.color_mode;
+        self.persist("color_mode", self.color_mode.name());
         self.custom_theme = None;
         self.config.custom_theme = None;
         self.persist("theme", theme.name());
         self.persist("custom_theme", "");
+        self.sync_resolved();
         self.refresh_theme_cache();
+    }
+
+    /// Switch between follow-system, forced light and forced dark; each mode remembers its theme.
+    pub(crate) fn set_color_mode(&mut self, mode: ColorMode) {
+        self.color_mode = mode;
+        self.config.color_mode = mode;
+        if self.custom_theme.take().is_some() {
+            self.config.custom_theme = None;
+            self.persist("custom_theme", "");
+        }
+        self.persist("color_mode", mode.name());
+        self.sync_resolved();
+        self.refresh_theme_cache();
+        let label = theme::color_mode_label(self.lang, mode);
+        let resolved = theme::theme_label(self.lang, self.active_theme());
+        self.note = format!("{label}: {resolved}");
     }
 
     pub(crate) fn set_custom_theme(&mut self, id: &str) {
@@ -593,7 +700,7 @@ impl App {
         if let Some(t) = self.selected_custom_theme() {
             return t.name.clone();
         }
-        theme::theme_label(self.lang, self.theme).to_string()
+        theme::theme_label(self.lang, self.active_theme()).to_string()
     }
 
     /// Apply the editor font stack (custom primary/fallback lists over the preset) to Rune.
@@ -655,15 +762,15 @@ impl App {
         if let Some(t) = self.selected_custom_theme() {
             return theme::tokens_from_palette(&theme::palette_from_custom(t, self.config.accent.as_deref()));
         }
-        theme::tokens(self.theme)
+        theme::tokens(self.active_theme())
     }
 
     pub(crate) fn kit(&self) -> rune_kit::Kit {
-        self.custom_kit.clone().unwrap_or_else(|| theme::kit(self.theme))
+        self.custom_kit.clone().unwrap_or_else(|| theme::kit(self.active_theme()))
     }
 
     pub(crate) fn syntax_theme(&self) -> rune_kit::syntax::SyntaxTheme {
-        self.custom_syntax.clone().unwrap_or_else(|| theme::syntax_theme(self.theme))
+        self.custom_syntax.clone().unwrap_or_else(|| theme::syntax_theme(self.active_theme()))
     }
 
     pub(crate) fn current_smoothing(&self) -> (FontSmoothing, &'static str) {
@@ -689,7 +796,13 @@ impl App {
     }
 
     pub(crate) fn welcome_blank(&self) -> bool {
-        self.docs.get(self.active).is_some_and(|d| d.path.is_none() && d.edit.text.is_empty())
+        self.docs.get(self.active).is_some_and(|d| d.welcome && d.path.is_none() && d.edit.text.is_empty())
+    }
+
+    /// Drop the recent-workspace list shown on the start page.
+    pub(crate) fn clear_recent_workspaces(&mut self) {
+        self.recent_workspaces.clear();
+        self.save_session();
     }
 }
 
@@ -793,6 +906,7 @@ pub(crate) fn init() -> App {
         preview_at: 0.0,
         preview_dirty: false,
         preview_frac: 0.38,
+        decor_cache: std::cell::RefCell::new(DecorCache::new()),
         palette: None,
         field_menu: None,
         find: None,
@@ -808,6 +922,11 @@ pub(crate) fn init() -> App {
         closed_tabs: Vec::new(),
         note: String::new(),
         theme: config.theme,
+        color_mode: config.color_mode,
+        theme_light: config.theme_light,
+        theme_dark: config.theme_dark,
+        system_dark: std::cell::Cell::new(true),
+        resolved_theme: std::cell::Cell::new(config.theme),
         custom_themes,
         custom_theme,
         custom_kit: None,
@@ -897,6 +1016,7 @@ pub(crate) fn init() -> App {
     };
     // The session has the last word over config (it restores buffers, look and editor prefs).
     app.restore_session();
+    app.sync_system_dark(true);
     app.refresh_theme_cache();
     app.remember_workspace(root.clone());
     if app.docs.is_empty() {
@@ -908,7 +1028,12 @@ pub(crate) fn init() -> App {
             .cloned();
         match first {
             Some(p) => app.open(&p),
-            None => app.new_doc(),
+            None => {
+                app.new_doc();
+                if let Some(d) = app.docs.get_mut(app.active) {
+                    d.welcome = true;
+                }
+            }
         }
     }
     app.sync_preview();
@@ -1268,6 +1393,7 @@ impl App {
             lsp_folds: Vec::new(),
             pinned: false,
             preview: false,
+            welcome: false,
         });
         self.active = self.docs.len() - 1;
         self.after_activate();
@@ -1288,6 +1414,9 @@ impl App {
             self.aa_dirty = true;
         }
         self.theme = cfg.theme;
+        self.color_mode = cfg.color_mode;
+        self.theme_light = cfg.theme_light;
+        self.theme_dark = cfg.theme_dark;
         self.custom_themes = liditor_core::theme_file::load_custom_themes();
         self.custom_theme = cfg.custom_theme.clone().filter(|id| self.custom_themes.iter().any(|t| &t.id == id));
         self.style = cfg.style;
@@ -1297,6 +1426,7 @@ impl App {
         self.vim = cfg.vim;
         self.vim_mode = if cfg.vim { crate::vim_ops::VimMode::Normal } else { crate::vim_ops::VimMode::Insert };
         self.config = cfg;
+        self.sync_resolved();
         self.refresh_theme_cache();
         if self.md_mode != md {
             self.md_mode = md;

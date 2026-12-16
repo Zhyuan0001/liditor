@@ -91,11 +91,8 @@ pub(crate) fn top_bar(s: &App, t: &tok::Theme, insets: rune::ChromeInsets) -> El
     }
 
     let preview_on = s.md_mode.previews();
-    let preview_label = if preview_on {
-        format!("{} ●", s.t("top.preview"))
-    } else {
-        s.t("top.preview").to_string()
-    };
+    let preview_w = if s.lang.is_zh() { 64.0 } else { 92.0 };
+    let settings_w = if s.lang.is_zh() { 52.0 } else { 86.0 };
     let chip_radius = if sf.modern { sf.radius_sm } else { 6.0 };
 
     let glass = s.glass_on();
@@ -125,12 +122,18 @@ pub(crate) fn top_bar(s: &App, t: &tok::Theme, insets: rune::ChromeInsets) -> El
                         .key("toggle-preview")
                         .role("button")
                         .label(s.t("top.preview"))
+                        .w(preview_w)
                         .h(24.0)
-                        .padding(10.0)
                         .radius(chip_radius)
                         .fill(if preview_on { p.accent } else { p.text.alpha(0.08) })
                         .center()
-                        .child(text(&preview_label).font(type_::SECTION).color(if preview_on { p.bg } else { t.text_secondary }))
+                        .child(
+                            row()
+                                .items_center()
+                                .gap(5.0)
+                                .child(text(s.t("top.preview")).font(type_::SECTION).color(if preview_on { p.bg } else { t.text_secondary }))
+                                .child(el().size(6.0, 6.0).radius(3.0).fill(if preview_on { p.bg } else { p.bg.alpha(0.0) })),
+                        )
                         .on_press(|s: &mut App| s.toggle_md_preview()),
                 )
                 .child(
@@ -138,8 +141,8 @@ pub(crate) fn top_bar(s: &App, t: &tok::Theme, insets: rune::ChromeInsets) -> El
                         .key("settings-toggle")
                         .role("button")
                         .label(s.t("top.settings"))
+                        .w(settings_w)
                         .h(24.0)
-                        .padding(10.0)
                         .radius(chip_radius)
                         .fill(if s.settings_open { p.accent } else { p.text.alpha(0.08) })
                         .center()
@@ -160,7 +163,7 @@ fn tab(s: &App, i: usize, t: &tok::Theme) -> El {
     let dot = if d.dirty {
         el().key(format!("dot-{i}")).size(6.0, 6.0).radius(3.0).fill(p.accent)
     } else {
-        el().size(0.0, 0.0)
+        el().size(6.0, 6.0).radius(3.0).fill(p.accent.alpha(0.0))
     };
     let close = el()
         .key(format!("close-{i}"))
@@ -457,7 +460,7 @@ fn menu_panel(s: &App, t: &tok::Theme) -> El {
         .radius(if sf.modern { sf.radius } else { 8.0 })
         .fill(if sf.modern && s.glass_on() { p.surface.alpha(0.86) } else if sf.modern { p.surface } else { t.card })
         .border(1.0, if sf.modern { p.text.alpha(0.10) } else { t.card_border })
-        .shadow(12.0, 28.0, oklcha(0.0, 0.0, 0.0, 0.45));
+        .shadow(12.0, 28.0, liditor_ui::theme::shadow(&p));
     if sf.modern {
         panel = panel.continuous_corners();
         if s.glass_on() {

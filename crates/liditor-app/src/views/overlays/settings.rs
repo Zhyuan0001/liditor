@@ -1,6 +1,6 @@
 //! Settings drawer: appearance, editor, Markdown, Git/LSP and keybindings.
 
-use liditor_core::config::{Language, ThemeChoice};
+use liditor_core::config::{ColorMode, Language, ThemeChoice};
 use liditor_ui::i18n::tr;
 use liditor_ui::theme;
 use liditor_ui::widgets;
@@ -105,7 +105,7 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme) -> El {
             &[
                 "settings.theme", "theme", "主题", "极夜", "白昼", "幻境", "暖棕", "北境", "东京夜", "摩卡", "拿铁", "日光", "素白",
                 "night", "day", "mirage", "gruvbox", "nord", "tokyo", "mocha", "latte", "solarized", "onelight", "catppuccin",
-                "自定义主题", "custom", "导入", "import", "新建主题",
+                "自定义主题", "custom", "导入", "import", "新建主题", "颜色模式", "跟随系统", "浅色", "深色", "color_mode", "auto", "light", "dark",
             ],
         );
     let show_style = hit(SettingsCat::Appearance, &["settings.style", "style", "风格", "圆角", "现代", "方正", "classic", "modern", "rounded"]);
@@ -226,16 +226,43 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme) -> El {
                     crate::files::pick_theme_import(s, tx);
                 })),
         );
-        if !s.custom_themes.is_empty() {
+        parts.push(text(s.t("settings.color_mode")).font(type_::SECTION).color(t.text).padding(2.0));
+        let mut mode_row = row().w_full().gap(3.0);
+        for mode in ColorMode::ALL {
+            let active = s.color_mode == mode;
+            let label = theme::color_mode_label(s.lang, mode);
+            mode_row = mode_row.child(widgets::segment::<App>(
+                &format!("set-mode-{}", mode.name()),
+                label,
+                active,
+                &p,
+                move |s: &mut App| s.set_color_mode(mode),
+            ));
+        }
+        parts.push(mode_row);
+        let th_match = |th: ThemeChoice| {
+            let zh = theme::theme_label(Language::Zh, th).to_lowercase();
+            let en = theme::theme_label(Language::En, th).to_lowercase();
+            zh.contains(&q) || en.contains(&q) || th.name().contains(&q)
+        };
+        let custom_match = |ct: &liditor_core::theme_file::CustomTheme| {
+            ct.name.to_lowercase().contains(&q) || ct.id.to_lowercase().contains(&q)
+        };
+        let theme_filter = searching
+            && (ThemeChoice::ALL.iter().any(|th| th_match(*th)) || s.custom_themes.iter().any(custom_match));
+        let custom_list: Vec<&liditor_core::theme_file::CustomTheme> =
+            s.custom_themes.iter().filter(|ct| !theme_filter || custom_match(ct)).collect();
+        let builtin_list: Vec<ThemeChoice> = ThemeChoice::ALL.into_iter().filter(|th| !theme_filter || th_match(*th)).collect();
+        if !custom_list.is_empty() {
             parts.push(
-                text(format!("{} ({})", s.t("settings.custom_themes"), s.custom_themes.len()))
+                text(format!("{} ({})", s.t("settings.custom_themes"), custom_list.len()))
                     .font(type_::SECTION)
                     .color(t.text_secondary)
                     .padding(2.0),
             );
-            for chunk in s.custom_themes.chunks(2) {
+            for chunk in custom_list.chunks(2) {
                 let mut r = row().w_full().gap(4.0);
-                for ct in chunk {
+                for ct in chunk.iter().copied() {
                     let tp = theme::palette_from_custom(ct, s.config.accent.as_deref());
                     let label = ct.name.clone();
                     let tag = s.t(if ct.dark { "theme.dark_tag" } else { "theme.light_tag" }).to_string();
@@ -252,12 +279,14 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme) -> El {
                 }
                 parts.push(r);
             }
-            parts.push(text(s.t("settings.builtin_themes")).font(type_::SECTION).color(t.text_secondary).padding(2.0));
+            if !builtin_list.is_empty() {
+                parts.push(text(s.t("settings.builtin_themes")).font(type_::SECTION).color(t.text_secondary).padding(2.0));
+            }
         }
-        for chunk in ThemeChoice::ALL.chunks(2) {
+        for chunk in builtin_list.chunks(2) {
             let mut r = row().w_full().gap(4.0);
             for &th in chunk {
-                let active = s.custom_theme.is_none() && s.theme == th;
+                let active = s.custom_theme.is_none() && s.active_theme() == th;
                 let thp = theme::palette(th);
                 let label = theme::theme_label(s.lang, th).to_string();
                 let tag = s.t(if thp.dark { "theme.dark_tag" } else { "theme.light_tag" }).to_string();
@@ -808,30 +837,34 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme) -> El {
         body = body.child(text(s.t("settings.no_match")).font(type_::SECTION).color(t.text_secondary).padding(8.0));
     }
 
-    // Category chips
-    let mut cats = row().w_full().gap(4.0);
-    for cat in SettingsCat::ALL {
-        let active = s.settings_cat == cat;
-        let label = s.t(cat.label_key());
-        cats = cats.child(
-            el()
-                .key(format!("set-cat-{}", cat.id()))
-                .role("button")
-                .label(label)
-                .h(22.0)
-                .padding(7.0)
-                .radius(if sf.modern { 11.0 } else { 3.0 })
-                .center()
-                .fill(if active { p.accent } else if sf.modern { p.text.alpha(0.07) } else { t.control_off })
-                .child(text(label).font(type_::SECTION).color(if active { p.bg } else { t.text_secondary }))
-                .on_press(move |s: &mut App| {
-                    s.settings_cat = cat;
-                    if !s.settings_search.text.is_empty() {
-                        s.settings_search.set_selection(0, s.settings_search.text.len());
-                        s.settings_search.insert("");
-                    }
-                }),
-        );
+    // Category chips in two rows: six categories do not fit one 320pt row.
+    let mut cats = col().w_full().gap(3.0);
+    for chunk in SettingsCat::ALL.chunks(3) {
+        let mut r = row().w_full().gap(3.0);
+        for &cat in chunk {
+            let active = s.settings_cat == cat;
+            let label = s.t(cat.label_key());
+            r = r.child(
+                el()
+                    .key(format!("set-cat-{}", cat.id()))
+                    .role("button")
+                    .label(label)
+                    .h(22.0)
+                    .grow(1.0)
+                    .radius(if sf.modern { 11.0 } else { 3.0 })
+                    .center()
+                    .fill(if active { p.accent } else if sf.modern { p.text.alpha(0.07) } else { t.control_off })
+                    .child(text(label).font(type_::SECTION).color(if active { p.bg } else { t.text_secondary }))
+                    .on_press(move |s: &mut App| {
+                        s.settings_cat = cat;
+                        if !s.settings_search.text.is_empty() {
+                            s.settings_search.set_selection(0, s.settings_search.text.len());
+                            s.settings_search.insert("");
+                        }
+                    }),
+            );
+        }
+        cats = cats.child(r);
     }
 
     let search = text_input(&s.settings_search, type_::MONO_CAPTION)
@@ -844,11 +877,13 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme) -> El {
         .on_edit(|s: &mut App| &mut s.settings_search);
 
     let mut panel = col().key("settings").w(SETTINGS_W).h_full().gap(7.0).padding(12.0);
-    panel = if sf.modern {
+    panel = if sf.modern && s.glass_on() {
         panel
             .fill(p.surface.alpha(0.72))
             .backdrop_blur(sf.blur)
             .border_sides([0.0, 0.0, 0.0, 1.0], p.text.alpha(0.08))
+    } else if sf.modern {
+        panel.fill(p.surface).border_sides([0.0, 0.0, 0.0, 1.0], p.text.alpha(0.08))
     } else {
         panel.fill(t.card)
     };
