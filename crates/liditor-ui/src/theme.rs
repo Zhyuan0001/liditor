@@ -5,6 +5,7 @@
 //! and the `Kit` / `SyntaxTheme` handed to Rune components, so chrome and code never drift apart.
 
 use liditor_core::config::{Language, MarkdownMode, StyleChoice, ThemeChoice, UiDensity};
+use liditor_core::theme_file::CustomTheme;
 use rune::color::hex;
 use rune::{Color, tok};
 use rune_kit::syntax::{Syntax, SyntaxTheme};
@@ -359,6 +360,11 @@ thread_local! {
 }
 
 /// The component kit derived from a theme's background, text and accent.
+pub fn kit_from_palette(p: &Palette) -> Kit {
+    Kit::from_palette_focus(PaletteSeed { bg: p.bg, fg: p.text, accent: p.accent }, PaletteFocus::Accent)
+}
+
+/// The component kit derived from a theme's background, text and accent.
 pub fn kit(choice: ThemeChoice) -> Kit {
     KITS.with(|cache| {
         let mut slots = cache.borrow_mut();
@@ -367,8 +373,7 @@ pub fn kit(choice: ThemeChoice) -> Kit {
         }
         let slot = &mut slots[choice_index(choice)];
         if slot.is_none() {
-            let p = palette(choice);
-            *slot = Some(Kit::from_palette_focus(PaletteSeed { bg: p.bg, fg: p.text, accent: p.accent }, PaletteFocus::Accent));
+            *slot = Some(kit_from_palette(&palette(choice)));
         }
         slot.as_ref().unwrap().clone()
     })
@@ -376,8 +381,7 @@ pub fn kit(choice: ThemeChoice) -> Kit {
 
 /// Our own chrome tokens (top bar, tabs, sidebar, status bar, overlays). Starts from Rune's
 /// neutral theme so every derivable alpha stays sane, then applies the theme's colours.
-pub fn tokens(choice: ThemeChoice) -> tok::Theme {
-    let p = palette(choice);
+pub fn tokens_from_palette(p: &Palette) -> tok::Theme {
     let mut t = tok::theme(p.dark);
     t.bg = p.bg;
     t.card = p.surface;
@@ -398,6 +402,11 @@ pub fn tokens(choice: ThemeChoice) -> tok::Theme {
     t
 }
 
+/// Our own chrome tokens (top bar, tabs, sidebar, status bar, overlays).
+pub fn tokens(choice: ThemeChoice) -> tok::Theme {
+    tokens_from_palette(&palette(choice))
+}
+
 /// Syntax colours for `CodeEditor`, mapped from the theme's syntax roles.
 pub fn syntax_theme(choice: ThemeChoice) -> SyntaxTheme {
     SYNTAX.with(|cache| {
@@ -409,25 +418,28 @@ pub fn syntax_theme(choice: ThemeChoice) -> SyntaxTheme {
         if slot.is_none() {
             let p = palette(choice);
             let k = kit(choice);
-            *slot = Some(
-                SyntaxTheme::from_kit(&k)
-                    .with(Syntax::Keyword, p.keyword)
-                    .with(Syntax::String, p.string)
-                    .with(Syntax::Number, p.number)
-                    .with(Syntax::Comment, p.comment)
-                    .with(Syntax::Type, p.type_)
-                    .with(Syntax::Function, p.function)
-                    .with(Syntax::Variable, p.variable)
-                    .with(Syntax::Property, p.control)
-                    .with(Syntax::Attribute, p.constant)
-                    .with(Syntax::Heading, p.accent)
-                    .with(Syntax::Link, p.accent)
-                    .with(Syntax::Operator, p.muted)
-                    .with(Syntax::Punctuation, p.muted),
-            );
+            *slot = Some(syntax_from_palette(&p, &k));
         }
         slot.as_ref().unwrap().clone()
     })
+}
+
+/// Syntax colours derived from a palette and its kit, mapped from the theme's syntax roles.
+pub fn syntax_from_palette(p: &Palette, k: &Kit) -> SyntaxTheme {
+    SyntaxTheme::from_kit(k)
+        .with(Syntax::Keyword, p.keyword)
+        .with(Syntax::String, p.string)
+        .with(Syntax::Number, p.number)
+        .with(Syntax::Comment, p.comment)
+        .with(Syntax::Type, p.type_)
+        .with(Syntax::Function, p.function)
+        .with(Syntax::Variable, p.variable)
+        .with(Syntax::Property, p.control)
+        .with(Syntax::Attribute, p.constant)
+        .with(Syntax::Heading, p.accent)
+        .with(Syntax::Link, p.accent)
+        .with(Syntax::Operator, p.muted)
+        .with(Syntax::Punctuation, p.muted)
 }
 
 /// Accent swatches offered in Settings (label key, hex).
@@ -444,6 +456,42 @@ pub const ACCENTS: [(&str, &str); 7] = [
 /// Theme palette with an optional custom accent colour override.
 pub fn palette_with_accent(choice: ThemeChoice, accent: Option<&str>) -> Palette {
     let mut p = palette(choice);
+    if let Some(c) = accent.and_then(|value| hex(value.trim())) {
+        p.accent = c;
+        if p.dark {
+            p.selection = c.alpha(0.28);
+        }
+    }
+    p
+}
+
+/// Palette for a user theme file: missing roles fall back to the built-in night/day palette,
+/// then the optional accent override applies exactly like for built-in themes.
+pub fn palette_from_custom(t: &CustomTheme, accent: Option<&str>) -> Palette {
+    let mut p = palette(if t.dark { ThemeChoice::Night } else { ThemeChoice::Day });
+    p.dark = t.dark;
+    let col = |key: &str| t.color(key).and_then(|v| hex(v.trim()));
+    macro_rules! apply {
+        ($($field:ident => $key:literal),* $(,)?) => {
+            $(if let Some(c) = col($key) { p.$field = c; })*
+        };
+    }
+    apply!(
+        bg => "bg",
+        surface => "surface",
+        raised => "raised",
+        tab_bar => "tab_bar",
+        border => "border",
+        text => "text",
+        muted => "muted",
+        accent => "accent",
+        selection => "selection",
+        line_highlight => "line_highlight",
+        error => "error",
+        warning => "warning",
+        info => "info",
+        success => "success",
+    );
     if let Some(c) = accent.and_then(|value| hex(value.trim())) {
         p.accent = c;
         if p.dark {
@@ -591,6 +639,25 @@ mod tests {
         assert_ne!(base.accent.hex(), custom.accent.hex());
         assert_eq!(palette_with_accent(ThemeChoice::Night, None).accent.hex(), base.accent.hex());
         assert_eq!(palette_with_accent(ThemeChoice::Night, Some("not-a-colour")).accent.hex(), base.accent.hex());
+    }
+
+    #[test]
+    fn custom_theme_overrides_palette_and_tokens() {
+        let mut colors = std::collections::BTreeMap::new();
+        colors.insert("bg".to_string(), "#123456".to_string());
+        colors.insert("text".to_string(), "#F0F0F0".to_string());
+        colors.insert("accent".to_string(), "#FF00AA".to_string());
+        let mut syntax = std::collections::BTreeMap::new();
+        syntax.insert("keyword".to_string(), "#112233".to_string());
+        let theme = CustomTheme { id: "aurora".into(), name: "Aurora".into(), dark: true, colors, syntax };
+        let p = palette_from_custom(&theme, None);
+        assert!(p.bg.hex().starts_with("#123456"));
+        assert!(p.text.hex().starts_with("#f0f0f0"));
+        assert!(p.accent.hex().starts_with("#ff00aa"));
+        assert_eq!(p.surface.hex(), palette(ThemeChoice::Night).surface.hex());
+        let tok = tokens_from_palette(&p);
+        assert!(tok.bg.hex().starts_with("#123456"));
+        assert!(palette_from_custom(&theme, Some("#00FF00")).accent.hex().starts_with("#00ff00"));
     }
 
     #[test]

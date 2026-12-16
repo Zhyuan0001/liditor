@@ -77,7 +77,7 @@ pub(crate) fn editor_doc(s: &App, idx: usize, k: &Kit, t: &tok::Theme, height: f
     let mut e = CodeEditor::new(&d.edit)
         .label(&d.name)
         .language_opt(d.lang.map(str::to_string))
-        .syntax_theme(theme::syntax_theme(s.theme))
+        .syntax_theme(s.syntax_theme())
         .line_numbers(true)
         .highlight_active_line(true)
         .highlight_matching_brackets(true)

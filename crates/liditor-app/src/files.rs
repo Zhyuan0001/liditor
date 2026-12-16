@@ -199,6 +199,16 @@ pub(crate) fn pick_file(s: &mut App, tx: &mut Tx) {
     });
 }
 
+pub(crate) fn pick_theme_import(s: &mut App, tx: &mut Tx) {
+    let title = s.t("settings.theme_import").to_string();
+    let options = FileDialogOptions { title, directory: Some(s.root.clone()), ..Default::default() };
+    tx.open_file(options, |s: &mut App, result, _| match result {
+        Ok(Some(path)) => s.import_theme_file(&path),
+        Ok(None) => {}
+        Err(e) => s.note = format!("{}: {e}", s.t("settings.theme_import_failed")),
+    });
+}
+
 pub(crate) fn pick_folder(s: &mut App, tx: &mut Tx) {
     let title = s.t("menu.file.open_folder").to_string();
     let options = FileDialogOptions { title, directory: Some(s.root.clone()), ..Default::default() };

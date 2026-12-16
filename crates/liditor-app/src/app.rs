@@ -238,6 +238,12 @@ pub(crate) struct App {
     // Settings/state mirrored from config and session
     pub config: Config,
     pub theme: ThemeChoice,
+    /// User theme files found in `<config dir>/themes`.
+    pub custom_themes: Vec<liditor_core::theme_file::CustomTheme>,
+    /// Selected user theme id; overrides `theme` while present.
+    pub custom_theme: Option<String>,
+    pub custom_kit: Option<rune_kit::Kit>,
+    pub custom_syntax: Option<rune_kit::syntax::SyntaxTheme>,
     pub style: liditor_core::config::StyleChoice,
     pub lang: Language,
     pub zoom: f32,
@@ -487,8 +493,99 @@ impl App {
         self.persist("style", style.name());
     }
 
+    pub(crate) fn selected_custom_theme(&self) -> Option<&liditor_core::theme_file::CustomTheme> {
+        self.custom_theme.as_ref().and_then(|id| self.custom_themes.iter().find(|t| &t.id == id))
+    }
+
     pub(crate) fn palette_colors(&self) -> theme::Palette {
+        if let Some(t) = self.selected_custom_theme() {
+            return theme::palette_from_custom(t, self.config.accent.as_deref());
+        }
         theme::palette_with_accent(self.theme, self.config.accent.as_deref())
+    }
+
+    /// Rebuild the per-selection kit/syntax caches after selecting or reloading a user theme.
+    pub(crate) fn refresh_theme_cache(&mut self) {
+        if let Some(t) = self.selected_custom_theme() {
+            let p = theme::palette_from_custom(t, self.config.accent.as_deref());
+            let k = theme::kit_from_palette(&p);
+            self.custom_syntax = Some(theme::syntax_from_palette(&p, &k));
+            self.custom_kit = Some(k);
+        } else {
+            self.custom_kit = None;
+            self.custom_syntax = None;
+        }
+    }
+
+    /// Reload `<config dir>/themes`; drops the selection when its file disappeared.
+    pub(crate) fn reload_custom_themes(&mut self) {
+        self.custom_themes = liditor_core::theme_file::load_custom_themes();
+        if let Some(id) = self.custom_theme.clone() {
+            if !self.custom_themes.iter().any(|t| t.id == id) {
+                self.custom_theme = None;
+                self.config.custom_theme = None;
+            }
+        }
+        self.refresh_theme_cache();
+    }
+
+    pub(crate) fn set_theme(&mut self, theme: ThemeChoice) {
+        self.theme = theme;
+        self.custom_theme = None;
+        self.config.custom_theme = None;
+        self.persist("theme", theme.name());
+        self.persist("custom_theme", "");
+        self.refresh_theme_cache();
+    }
+
+    pub(crate) fn set_custom_theme(&mut self, id: &str) {
+        if !self.custom_themes.iter().any(|t| t.id == id) {
+            return;
+        }
+        self.custom_theme = Some(id.to_string());
+        self.config.custom_theme = Some(id.to_string());
+        self.persist("custom_theme", id);
+        self.refresh_theme_cache();
+        if let Some(t) = self.selected_custom_theme() {
+            let name = t.name.clone();
+            self.note = format!("{}: {name}", self.t("settings.custom_themes"));
+        }
+    }
+
+    /// Create a starter theme file, reload the list and open it for editing.
+    pub(crate) fn create_theme_file(&mut self, name: &str) {
+        match liditor_core::theme_file::create_theme_template(name) {
+            Ok(path) => {
+                self.reload_custom_themes();
+                self.open(&path);
+                let name = crate::files::name_of(&path);
+                self.note = format!("{} {name}", self.t("settings.theme_created"));
+            }
+            Err(e) => self.note = format!("{}: {e}", self.t("settings.theme_create_failed")),
+        }
+    }
+
+    /// Import a VS Code colour theme file and select the generated Liditor theme.
+    pub(crate) fn import_theme_file(&mut self, path: &Path) {
+        match liditor_core::theme_file::import_vscode_theme_file(path) {
+            Ok(new_path) => {
+                self.reload_custom_themes();
+                if let Some(stem) = new_path.file_stem().and_then(|s| s.to_str()) {
+                    self.set_custom_theme(stem);
+                }
+                let name = crate::files::name_of(&new_path);
+                self.note = format!("{} {name}", self.t("settings.theme_imported"));
+            }
+            Err(e) => self.note = format!("{}: {e}", self.t("settings.theme_import_failed")),
+        }
+    }
+
+    /// Name shown in the status bar: the user theme's display name or the built-in label.
+    pub(crate) fn theme_display_name(&self) -> String {
+        if let Some(t) = self.selected_custom_theme() {
+            return t.name.clone();
+        }
+        theme::theme_label(self.lang, self.theme).to_string()
     }
 
     /// Apply the editor font stack (custom primary/fallback lists over the preset) to Rune.
@@ -543,14 +640,22 @@ impl App {
     pub(crate) fn set_accent(&mut self, accent: Option<&str>) {
         self.config.accent = accent.map(str::to_string);
         self.persist("accent", accent.unwrap_or("default"));
+        self.refresh_theme_cache();
     }
 
     pub(crate) fn tokens(&self) -> rune::tok::Theme {
+        if let Some(t) = self.selected_custom_theme() {
+            return theme::tokens_from_palette(&theme::palette_from_custom(t, self.config.accent.as_deref()));
+        }
         theme::tokens(self.theme)
     }
 
     pub(crate) fn kit(&self) -> rune_kit::Kit {
-        theme::kit(self.theme)
+        self.custom_kit.clone().unwrap_or_else(|| theme::kit(self.theme))
+    }
+
+    pub(crate) fn syntax_theme(&self) -> rune_kit::syntax::SyntaxTheme {
+        self.custom_syntax.clone().unwrap_or_else(|| theme::syntax_theme(self.theme))
     }
 
     pub(crate) fn current_smoothing(&self) -> (FontSmoothing, &'static str) {
@@ -627,6 +732,8 @@ pub(crate) fn init() -> App {
         .unwrap_or_else(|| PathBuf::from("."));
     let files = scan_files(&root);
     let config = Config::load();
+    let custom_themes = liditor_core::theme_file::load_custom_themes();
+    let custom_theme = config.custom_theme.clone().filter(|id| custom_themes.iter().any(|t| &t.id == id));
     let mut app = App {
         root: root.clone(),
         files,
@@ -692,6 +799,10 @@ pub(crate) fn init() -> App {
         closed_tabs: Vec::new(),
         note: String::new(),
         theme: config.theme,
+        custom_themes,
+        custom_theme,
+        custom_kit: None,
+        custom_syntax: None,
         style: config.style,
         lang: config.lang,
         zoom: config.zoom,
@@ -774,6 +885,7 @@ pub(crate) fn init() -> App {
     };
     // The session has the last word over config (it restores buffers, look and editor prefs).
     app.restore_session();
+    app.refresh_theme_cache();
     app.remember_workspace(root.clone());
     if app.docs.is_empty() {
         let first = app
@@ -978,6 +1090,9 @@ impl App {
         if path == liditor_core::config::config_path() {
             self.reload_config_from_disk();
         }
+        if path.starts_with(liditor_core::theme_file::themes_dir()) {
+            self.reload_custom_themes();
+        }
         if self.pending_format_save {
             self.pending_format_save = false;
             self.format_document();
@@ -1161,6 +1276,8 @@ impl App {
             self.aa_dirty = true;
         }
         self.theme = cfg.theme;
+        self.custom_themes = liditor_core::theme_file::load_custom_themes();
+        self.custom_theme = cfg.custom_theme.clone().filter(|id| self.custom_themes.iter().any(|t| &t.id == id));
         self.style = cfg.style;
         self.lang = cfg.lang;
         self.zoom = cfg.zoom;
@@ -1168,6 +1285,7 @@ impl App {
         self.vim = cfg.vim;
         self.vim_mode = if cfg.vim { crate::vim_ops::VimMode::Normal } else { crate::vim_ops::VimMode::Insert };
         self.config = cfg;
+        self.refresh_theme_cache();
         if self.md_mode != md {
             self.md_mode = md;
             if md.previews() {

@@ -203,6 +203,15 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 - **命令面板/快速打开**：标题行改为左右布局（`palette-head`），右侧 `palette-count` 显示“N 个结果”（`palette.results`）；快速打开结果右侧以弱化色显示完整工作区相对路径（如 `pkg/util.rs`）。
 - 测试：新增冒烟 `markdown view icons switch layout and persist`、`quick open shows a hit count and relative paths`、`theme preview cards include new themes and persist`；回归 `settings theme chips apply instantly`、`settings search filters sections live`、`surface style chips switch to classic and persist` 全部通过。`tests/smoke.py` 的 `extra` 夹具现在会自动创建子目录。
 
+### 第十九批：自定义主题文件 + 新建模板 + 导入 VS Code 主题
+
+- 核心 `liditor-core/src/theme_file.rs`：`CustomTheme { id, name, dark, colors, syntax }`、TOML 解析/序列化（`[colors]` 14 项、`[syntax]` 9 项，缺失回退内置深浅基础色）、`themes_dir()`（config 同级 `themes/`）、`load_custom_themes[_in]`（忽略无效文件、按名称排序）、`create_theme_template[_in]`（`custom-N.toml` 夜空色模板）、`save_theme_file[_in]`（不覆盖已有 id）、`import_vscode_theme[_file]`（`editor.background/foreground` + workbench 键映射 + `tokenColors` scope 匹配，缺失角色补夜/昼默认；文件名由主题名安全化）。配置新增 `custom_theme: Option<String>`（非空覆盖 `theme`）。
+- 主题层 `liditor-ui/theme.rs`：`palette_from_custom`（逐角色覆盖 + 强调色覆盖）、`tokens_from_palette`、`kit_from_palette`、`syntax_from_palette`；内置 `tokens/kit/syntax_theme` 复用同一路径。
+- 应用：`App.custom_themes/custom_theme/custom_kit/custom_syntax` 与 `selected_custom_theme`、`refresh_theme_cache`、`reload_custom_themes`、`set_theme`（清除自定义）、`set_custom_theme`（持久化 `custom_theme`）、`create_theme_file`、`import_theme_file`、`theme_display_name`；保存 `themes/` 下的 TOML 自动重载；状态栏显示自定义主题名；`toggle theme` 命令经 `set_theme` 清除自定义覆盖；编辑器语法主题改用 `s.syntax_theme()`。
+- 设置外观主题区：标题行新增“新建主题”（`theme-new`）与“导入 VS Code 主题…”（`theme-import`）；自定义主题卡片（`set-custom-theme-{id}`，缩略预览 + 深浅标记）排在内置 10 卡之前；设置搜索可匹配自定义主题名/id。`files::pick_theme_import` 用系统文件选择框，导入后自动选中新主题。
+- 测试：core **52**（新增 4：TOML 往返/目录扫描与不覆盖/VS Code 映射/浅色与 id 清洗）、ui **11**（新增自定义配色覆盖）；冒烟新增 3 条并通过：自定义主题加载并持久化（47.4s）、新建主题模板打开（26.2s）、自定义主题重启保持（15.9s）；主题回归 5 条全过。冒烟总数 **100**（92 fast + 8 pyright）。
+- 说明：导入对话框依赖系统文件选择器，无头冒烟不覆盖；映射写入与解析由 core 单测覆盖。
+
 ### 下一步
 
 1. 第十八批外观 P0：编辑区右上角 Markdown 四视图图标组；主题缩略预览卡 + 扩展至 8–10 套浅深主题；快速打开/命令面板命中数与右对齐路径；数字步进器。

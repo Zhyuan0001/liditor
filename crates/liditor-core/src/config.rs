@@ -259,6 +259,8 @@ pub const MONO_NAMES: [&str; 9] = ["system", "dejavu", "liberation", "noto", "lm
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
     pub theme: ThemeChoice,
+    /// Selected user theme id from `<config dir>/themes/*.toml`; overrides `theme` when set.
+    pub custom_theme: Option<String>,
     pub style: StyleChoice,
     pub lang: Language,
     pub markdown_mode: MarkdownMode,
@@ -300,6 +302,7 @@ impl Default for Config {
     fn default() -> Config {
         Config {
             theme: ThemeChoice::Night,
+            custom_theme: None,
             style: StyleChoice::Modern,
             lang: Language::Zh,
             markdown_mode: MarkdownMode::Source,
@@ -395,6 +398,10 @@ impl Config {
             let val = v.trim().trim_matches('"').trim_matches('\'');
             match (section, key) {
                 ("", "theme") => c.theme = ThemeChoice::parse(val),
+                ("", "custom_theme") => {
+                    let v = val.trim();
+                    c.custom_theme = (!v.is_empty() && !v.eq_ignore_ascii_case("default")).then(|| v.to_string());
+                }
                 ("", "style") => c.style = StyleChoice::parse(val),
                 ("", "markdown_mode") => c.markdown_mode = MarkdownMode::parse(val),
                 ("", "git_blame") => c.git_blame = parse_bool(val, true),
@@ -696,6 +703,7 @@ mod tests {
         let raw = r#"
 # comment
 theme = "sepia" # old warm theme
+custom_theme = "aurora"
 lang = "en"
 font = "noto"
 zoom = 9.0
@@ -718,6 +726,7 @@ lua = "off"
 "#;
         let c = Config::parse(raw);
         assert_eq!(c.theme, ThemeChoice::Gruvbox);
+        assert_eq!(c.custom_theme.as_deref(), Some("aurora"));
         assert_eq!(c.lang, Language::En);
         assert_eq!(c.font, 3);
         assert_eq!(c.zoom, 2.0);

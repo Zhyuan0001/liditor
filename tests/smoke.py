@@ -1175,6 +1175,40 @@ CASES = [
         "config_written": ['theme = "nord"'],
         "has": ["北境", "深色", "浅色"],
     },
+    {
+        "name": "custom theme file loads, applies and persists selection",
+        "events": [
+            key("p", 0.2, cmd=True, shift=True),
+            typed("搜索设置", 0.45),
+            key("Enter", 0.85),
+            typed("极光", 1.1),
+            click("set-custom-theme-aurora", 1.65),
+        ],
+        "at": 2.3,
+        "theme_files": {
+            "aurora.toml": 'name = "极光 Aurora"\ndark = true\n\n[colors]\nbg = "#123456"\ntext = "#F0F0F0"\naccent = "#FF00AA"\n\n[syntax]\nkeyword = "#112233"\n'
+        },
+        "config_written": ['custom_theme = "aurora"'],
+        "has": ["极光 Aurora", "自定义主题 (1)", "深色"],
+    },
+    {
+        "name": "custom theme selection survives relaunch",
+        "events": [],
+        "at": 1.0,
+        "cfg": 'custom_theme = "aurora"\n',
+        "theme_files": {
+            "aurora.toml": 'name = "极光 Aurora"\ndark = true\n\n[colors]\nbg = "#123456"\ntext = "#F0F0F0"\naccent = "#FF00AA"\n'
+        },
+        "has": ["极光 Aurora"],
+        "lacks": ["极夜"],
+    },
+    {
+        "name": "new theme button creates and opens a template",
+        "events": [click("settings-toggle", 0.2), click("theme-new", 0.65)],
+        "at": 1.5,
+        "has": ['"name": "custom.toml"', "我的主题"],
+        "value_has": ["[colors]", "[syntax]", 'name = "我的主题"'],
+    },
 ]
 
 
@@ -1205,6 +1239,11 @@ def main():
             fixture(root)
             for name, body in case.get("extra", {}).items():
                 dest = os.path.join(root, name)
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                with open(dest, "w", encoding="utf-8") as f:
+                    f.write(body)
+            for name, body in case.get("theme_files", {}).items():
+                dest = os.path.join(root, "themes", name)
                 os.makedirs(os.path.dirname(dest), exist_ok=True)
                 with open(dest, "w", encoding="utf-8") as f:
                     f.write(body)
