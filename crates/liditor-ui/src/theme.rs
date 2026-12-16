@@ -4,10 +4,10 @@
 //! Zed One Dark / Ayu Mirage / Gruvbox accents). One [`Palette`] feeds both our own rows
 //! and the `Kit` / `SyntaxTheme` handed to Rune components, so chrome and code never drift apart.
 
-use liditor_core::config::{Language, MarkdownMode, StyleChoice, ThemeChoice, UiDensity};
+use liditor_core::config::{ColorMode, Language, MarkdownMode, StyleChoice, ThemeChoice, UiDensity};
 use liditor_core::theme_file::CustomTheme;
 use rune::color::hex;
-use rune::{Color, tok};
+use rune::{Color, oklcha, tok};
 use rune_kit::syntax::{Syntax, SyntaxTheme};
 use rune_kit::{Kit, PaletteSeed, PaletteFocus};
 
@@ -79,6 +79,16 @@ pub fn surface(style: StyleChoice) -> Surface {
 /// Fill for a translucent glass surface in the modern style, opaque in classic.
 pub fn panel_fill(p: &Palette, style: StyleChoice, base: Color, alpha: f32) -> Color {
     if style == StyleChoice::Modern { base.alpha(alpha) } else { base }
+}
+
+/// Modal/overlay scrim: darker in dark themes, light and airy in light themes.
+pub fn scrim(p: &Palette) -> Color {
+    oklcha(0.0, 0.0, 0.0, if p.dark { 0.48 } else { 0.22 })
+}
+
+/// Drop shadow colour for cards, menus and floating panels.
+pub fn shadow(p: &Palette) -> Color {
+    oklcha(0.0, 0.0, 0.0, if p.dark { 0.42 } else { 0.16 })
 }
 
 pub fn palette(choice: ThemeChoice) -> Palette {
@@ -531,6 +541,16 @@ pub fn density_label(lang: Language, density: UiDensity) -> &'static str {
         UiDensity::Compact => "density.compact",
         UiDensity::Comfortable => "density.comfortable",
         UiDensity::Large => "density.large",
+    };
+    tr(lang, key)
+}
+
+/// Localized color-mode name (follow system / light / dark).
+pub fn color_mode_label(lang: Language, mode: ColorMode) -> &'static str {
+    let key = match mode {
+        ColorMode::Auto => "mode.auto",
+        ColorMode::Light => "mode.light",
+        ColorMode::Dark => "mode.dark",
     };
     tr(lang, key)
 }

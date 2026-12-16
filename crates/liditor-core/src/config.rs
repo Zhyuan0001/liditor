@@ -96,6 +96,34 @@ impl ThemeChoice {
 
 /// Interface language. Chinese is the default.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ColorMode {
+    Auto,
+    Light,
+    Dark,
+}
+
+impl ColorMode {
+    pub const ALL: [ColorMode; 3] = [ColorMode::Auto, ColorMode::Light, ColorMode::Dark];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            ColorMode::Auto => "auto",
+            ColorMode::Light => "light",
+            ColorMode::Dark => "dark",
+        }
+    }
+
+    pub fn parse(s: &str) -> ColorMode {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "light" | "day" => ColorMode::Light,
+            "dark" | "night" => ColorMode::Dark,
+            _ => ColorMode::Auto,
+        }
+    }
+}
+
+/// Interface language. Chinese is the default.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Language {
     Zh,
     En,
@@ -258,7 +286,14 @@ pub const MONO_NAMES: [&str; 9] = ["system", "dejavu", "liberation", "noto", "lm
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
+    /// Last selected built-in theme (legacy/fallback; the active look resolves from `color_mode`).
     pub theme: ThemeChoice,
+    /// Follow the system appearance, or force light/dark.
+    pub color_mode: ColorMode,
+    /// Theme used in light mode.
+    pub theme_light: ThemeChoice,
+    /// Theme used in dark mode.
+    pub theme_dark: ThemeChoice,
     /// Selected user theme id from `<config dir>/themes/*.toml`; overrides `theme` when set.
     pub custom_theme: Option<String>,
     pub style: StyleChoice,
@@ -302,6 +337,9 @@ impl Default for Config {
     fn default() -> Config {
         Config {
             theme: ThemeChoice::Night,
+            color_mode: ColorMode::Auto,
+            theme_light: ThemeChoice::Day,
+            theme_dark: ThemeChoice::Night,
             custom_theme: None,
             style: StyleChoice::Modern,
             lang: Language::Zh,
@@ -384,6 +422,8 @@ impl Config {
     pub fn parse(raw: &str) -> Config {
         let mut c = Config::default();
         let mut section = "";
+        let mut saw_color_keys = false;
+        let mut saw_theme = false;
         for line in raw.lines() {
             let line = strip_comment(line).trim();
             if line.is_empty() {
@@ -397,7 +437,22 @@ impl Config {
             let key = k.trim().trim_matches('"').trim_matches('\'');
             let val = v.trim().trim_matches('"').trim_matches('\'');
             match (section, key) {
-                ("", "theme") => c.theme = ThemeChoice::parse(val),
+                ("", "theme") => {
+                    c.theme = ThemeChoice::parse(val);
+                    saw_theme = true;
+                }
+                ("", "color_mode") => {
+                    c.color_mode = ColorMode::parse(val);
+                    saw_color_keys = true;
+                }
+                ("", "theme_light") => {
+                    c.theme_light = ThemeChoice::parse(val);
+                    saw_color_keys = true;
+                }
+                ("", "theme_dark") => {
+                    c.theme_dark = ThemeChoice::parse(val);
+                    saw_color_keys = true;
+                }
                 ("", "custom_theme") => {
                     let v = val.trim();
                     c.custom_theme = (!v.is_empty() && !v.eq_ignore_ascii_case("default")).then(|| v.to_string());
@@ -451,6 +506,17 @@ impl Config {
                     }
                 }
                 _ => {}
+            }
+        }
+        // Old configs only had `theme`: keep that exact look (fixed light/dark mode) until the
+        // user explicitly switches to follow-system in Settings.
+        if saw_theme && !saw_color_keys {
+            if c.theme.dark() {
+                c.theme_dark = c.theme;
+                c.color_mode = ColorMode::Dark;
+            } else {
+                c.theme_light = c.theme;
+                c.color_mode = ColorMode::Light;
             }
         }
         c
@@ -740,6 +806,30 @@ lua = "off"
         assert_eq!(c.lsp_entry("lua", "lua", &["lua"]), Some(None));
         assert_eq!(c.lsp_entry("rust", "rs", &["rs"]), None);
         assert_eq!(c.lsp_entry("cpp", "hpp", &["cpp", "cc", "hpp"]), None);
+    }
+
+    #[test]
+    fn color_mode_keys_and_legacy_theme() {
+        let legacy = Config::parse("theme = \"gruvbox\"\n");
+        assert_eq!(legacy.theme, ThemeChoice::Gruvbox);
+        assert_eq!(legacy.color_mode, ColorMode::Dark);
+        assert_eq!(legacy.theme_dark, ThemeChoice::Gruvbox);
+        assert_eq!(legacy.theme_light, ThemeChoice::Day);
+        let auto = Config::parse("theme = \"night\"\ncolor_mode = \"auto\"\ntheme_light = \"latte\"\ntheme_dark = \"tokyo\"\n");
+        assert_eq!(auto.color_mode, ColorMode::Auto);
+        assert_eq!(auto.theme_light, ThemeChoice::Latte);
+        assert_eq!(auto.theme_dark, ThemeChoice::Tokyo);
+        let light = Config::parse("color_mode = \"light\"\ntheme_light = \"solarized\"\n");
+        assert_eq!(light.color_mode, ColorMode::Light);
+        assert_eq!(light.theme_light, ThemeChoice::Solarized);
+        assert_eq!(light.theme_dark, ThemeChoice::Night);
+        let empty = Config::parse("# defaults\n");
+        assert_eq!(empty.color_mode, ColorMode::Auto);
+        assert_eq!(empty.theme_light, ThemeChoice::Day);
+        assert_eq!(empty.theme_dark, ThemeChoice::Night);
+        for m in ColorMode::ALL {
+            assert_eq!(ColorMode::parse(m.name()), m);
+        }
     }
 
     #[test]

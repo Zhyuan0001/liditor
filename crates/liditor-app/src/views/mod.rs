@@ -23,6 +23,7 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     let density = liditor_ui::theme::density_scale(s.config.ui_density, window.0);
     let scale = (s.zoom * density).clamp(0.5, 3.0);
     cx.zoom(scale);
+    s.sync_system_dark(cx.system_dark());
     let t = s.tokens();
     let k = s.kit();
     let insets = cx.chrome_insets();
@@ -30,9 +31,10 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     let view_w = window.0 / scale;
     let (line, column) = s.caret();
     let selected = s.docs.get(s.active).map(|d| d.edit.selected().chars().count()).unwrap_or(0);
+    let welcome = s.welcome_blank();
 
     let top = shell::top_bar(s, &t, insets);
-    let tabs = shell::tab_bar(s, &t);
+    let tabs = if welcome { el().w(0.0).h(0.0) } else { shell::tab_bar(s, &t) };
     let status = shell::status_bar(s, &t, line, column, selected);
 
     let body = if s.help_open {
@@ -73,14 +75,22 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
         overlays::search_view(s, &t)
     } else {
         let problems_h = if s.problems_open { PROBLEMS_H } else { 0.0 };
-        let find_h = match &s.find {
-            Some(f) if f.replace.is_some() => 76.0,
-            Some(_) => 38.0,
-            None => 0.0,
-        };
-        let crumbs_h = if s.docs.get(s.active).is_some_and(|d| d.path.is_some() || d.is_markdown()) { 24.0 } else { 0.0 };
-        let chrome = TOP_H + TAB_H + STATUS_H + find_h + problems_h + crumbs_h;
+        let crumbs_h = if !welcome && s.docs.get(s.active).is_some_and(|d| d.path.is_some() || d.is_markdown()) { 24.0 } else { 0.0 };
+        let tabs_h = if welcome { 0.0 } else { TAB_H };
+        let chrome = TOP_H + tabs_h + STATUS_H + problems_h + crumbs_h;
         let pane_h = (view_h - chrome - 6.0).max(180.0);
+        let editor_w = view_w
+            - if s.sidebar_open && !welcome { SIDEBAR_W } else { 0.0 }
+            - if s.settings_open { SETTINGS_W } else { 0.0 };
+        let find_w = (editor_w - 20.0).clamp(300.0, 460.0);
+        let find_y = crumbs_h + 6.0;
+        let editor_origin_x = if s.sidebar_open && !welcome { SIDEBAR_W } else { 0.0 };
+        let editor_origin_y = TOP_H + tabs_h;
+        let area_h = (view_h - TOP_H - tabs_h - STATUS_H).max(120.0);
+        let caret_anchor = cx.caret("editor").map(|r| {
+            let top = r[1] / scale - editor_origin_y;
+            (r[0] / scale - editor_origin_x + 2.0, (r[1] + r[3]) / scale - editor_origin_y + 2.0, top)
+        });
 
         use liditor_core::config::MarkdownMode;
         let sf = s.surface_style();
@@ -131,14 +141,18 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
             .min_w(0.0)
             .h_full()
             .fill(if sf.modern && s.glass_on() { p.bg.alpha(0.68) } else if sf.modern { p.bg } else { t.bg })
-            .child(if s.docs.get(s.active).is_some_and(|d| d.path.is_some() || d.is_markdown()) { editor::breadcrumbs(s, &t) } else { col().w_full().h(0.0) })
-            .child(overlays::find_bar(s, &t))
+            .child(if !welcome && s.docs.get(s.active).is_some_and(|d| d.path.is_some() || d.is_markdown()) { editor::breadcrumbs(s, &t) } else { col().w_full().h(0.0) })
             .child(main)
-            .child(editor::lsp_overlay(s, &t))
-            .child(if s.problems_open { overlays::problems_panel(s, &t) } else { col().w_full().h(0.0) });
+            .child(editor::lsp_overlay(s, &t, caret_anchor, editor_w, area_h))
+            .child(if s.problems_open { overlays::problems_panel(s, &t) } else { col().w_full().h(0.0) })
+            .child(if s.find.is_some() {
+                el().key("find-overlay").pin(None, Some(find_y), Some(10.0), None).w(find_w).child(overlays::find_bar(s, &t))
+            } else {
+                el().w(0.0).h(0.0)
+            });
 
         let mut body_row = row().w_full().grow(1.0).h_full();
-        if s.sidebar_open {
+        if s.sidebar_open && !welcome {
             body_row = body_row.child(sidebar::sidebar(s, &t));
         }
         body_row = body_row.child(editor_col);
@@ -255,7 +269,7 @@ pub(crate) fn modal_card(width: f32, t: &rune::tok::Theme, s: &App) -> El {
         .radius(if sf.modern { sf.radius } else { 10.0 })
         .fill(if sf.modern && s.glass_on() { p.surface.alpha(0.88) } else if sf.modern { p.surface } else { t.card })
         .border(1.0, if sf.modern { p.text.alpha(0.10) } else { t.card_border })
-        .shadow(16.0, 36.0, rune::oklcha(0.0, 0.0, 0.0, 0.45));
+        .shadow(16.0, 36.0, liditor_ui::theme::shadow(&p));
     if sf.modern {
         card = card.continuous_corners();
         if s.glass_on() {

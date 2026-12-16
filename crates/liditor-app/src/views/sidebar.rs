@@ -97,7 +97,7 @@ fn tab_button(s: &App, tab: SidebarTab, t: &tok::Theme) -> El {
         })
 }
 
-fn tree_button<F>(key: &str, label: &str, t: &tok::Theme, f: F) -> El
+fn tree_button<F>(key: &str, label: &str, glyph: &str, t: &tok::Theme, f: F) -> El
 where
     F: Fn(&mut App, &mut Tx) + 'static,
 {
@@ -105,13 +105,12 @@ where
         .key(key)
         .role("button")
         .label(label)
-        .h(20.0)
-        .padding(5.0)
+        .size(22.0, 22.0)
         .radius(4.0)
         .center()
         .fill(t.control_off)
         .hover_fill(t.card)
-        .child(text(label).font(type_::SECTION).color(t.text_secondary))
+        .child(text(glyph).font(type_::SECTION).color(t.text_secondary))
         .on_press_tx(f)
 }
 
@@ -159,17 +158,17 @@ fn explorer(s: &App, t: &tok::Theme) -> El {
         .h(28.0)
         .gap(2.0)
         .padding(4.0)
-        .child(tree_button("tree-new-file", s.t("sidebar.new_file"), t, move |s: &mut App, tx: &mut Tx| {
+        .child(tree_button("tree-new-file", s.t("sidebar.new_file"), "新", t, move |s: &mut App, tx: &mut Tx| {
             s.open_fs_prompt(FsKind::NewFile, target_file.clone(), "untitled.md", tx);
         }))
-        .child(tree_button("tree-new-dir", s.t("sidebar.new_folder"), t, move |s: &mut App, tx: &mut Tx| {
+        .child(tree_button("tree-new-dir", s.t("sidebar.new_folder"), "夹", t, move |s: &mut App, tx: &mut Tx| {
             s.open_fs_prompt(FsKind::NewDir, target_dir.clone(), "new-folder", tx);
         }))
-        .child(tree_button("tree-rename", s.t("sidebar.rename"), t, move |s: &mut App, tx: &mut Tx| {
+        .child(tree_button("tree-rename", s.t("sidebar.rename"), "改", t, move |s: &mut App, tx: &mut Tx| {
             let name = name_of(&rename_target);
             s.open_fs_prompt(FsKind::Rename, rename_target.clone(), &name, tx);
         }))
-        .child(tree_button("tree-delete", s.t("sidebar.delete"), t, move |s: &mut App, tx: &mut Tx| {
+        .child(tree_button("tree-delete", s.t("sidebar.delete"), "删", t, move |s: &mut App, tx: &mut Tx| {
             s.open_fs_prompt(FsKind::Delete, delete_target.clone(), "", tx);
         }));
 
