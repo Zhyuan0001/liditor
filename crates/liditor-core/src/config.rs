@@ -351,6 +351,8 @@ pub struct Config {
     pub trim_on_save: bool,
     /// Append a trailing newline on save when the buffer is non-empty and lacks one.
     pub insert_final_newline: bool,
+    /// Run the external formatter for the buffer's language before writing it.
+    pub format_on_save: bool,
     /// Explorer ordering (name or newest modified first) and optional file sizes.
     pub tree_sort: TreeSort,
     pub tree_details: bool,
@@ -395,6 +397,7 @@ impl Default for Config {
             auto_save_delay_ms: 1000,
             trim_on_save: false,
             insert_final_newline: false,
+            format_on_save: false,
             tree_sort: TreeSort::Name,
             tree_details: false,
             indent_guides: true,
@@ -574,6 +577,7 @@ impl Config {
                 ("", "auto_save_delay_ms") => c.auto_save_delay_ms = val.parse::<u32>().unwrap_or(1000).clamp(100, 60_000),
                 ("", "trim_on_save") => c.trim_on_save = parse_bool(val, false),
                 ("", "insert_final_newline") => c.insert_final_newline = parse_bool(val, false),
+                ("", "format_on_save") => c.format_on_save = parse_bool(val, false),
                 ("", "tree_sort") => c.tree_sort = TreeSort::parse(val),
                 ("", "tree_details") => c.tree_details = parse_bool(val, false),
                 ("", "indent_guides") => c.indent_guides = parse_bool(val, true),
@@ -872,6 +876,7 @@ auto_save = "afterDelay"
 auto_save_delay_ms = 800
 trim_on_save = true
 insert_final_newline = true
+format_on_save = true
 tree_sort = "modified"
 tree_details = true
 show_whitespace = yes
@@ -892,6 +897,7 @@ lua = "off"
         assert_eq!(c.zoom, 2.0);
         assert!(c.wrap && c.vim && !c.vim_system_clipboard && c.trim_on_save && c.show_whitespace);
         assert!(c.insert_final_newline);
+        assert!(c.format_on_save);
         assert_eq!(c.tree_sort, TreeSort::Modified);
         assert!(c.tree_details);
         assert_eq!(c.tab_width, 2);

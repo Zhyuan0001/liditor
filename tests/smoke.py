@@ -1407,6 +1407,30 @@ CASES = [
         "config_written": ['tree_details = "true"', 'tree_sort = "modified"'],
         "has": ['"key": "set-tree-details"', '"key": "set-tree-sort"', "9 B"],
     },
+    {
+        "name": "format on save runs the external formatter before writing",
+        "extra": {"messy.rs": 'fn main(){let x=1;let y=2;println!("{}",x+y);}\n'},
+        "cfg": 'lang = "en"\nformat_on_save = true\n',
+        "events": [*open_by_palette("messy"), key("s", 0.95, cmd=True)],
+        "at": 1.35,
+        "log_has": [("messy.rs", "let x = 1;")],
+    },
+    {
+        "name": "trim on save leaves Markdown hard breaks intact",
+        "extra": {"trail.md": "line one  \nline two\n"},
+        "cfg": 'lang = "en"\ntrim_on_save = true\n',
+        "events": [*open_by_palette("trail"), key("s", 0.95, cmd=True)],
+        "at": 1.3,
+        "log_has": [("trail.md", "line one  \n")],
+    },
+    {
+        "name": "trim on save trims trailing spaces in regular files",
+        "extra": {"trail.rs": "fn a() {  \n}\n"},
+        "cfg": 'lang = "en"\ntrim_on_save = true\n',
+        "events": [*open_by_palette("trail"), key("s", 0.95, cmd=True)],
+        "at": 1.3,
+        "log_has": [("trail.rs", "fn a() {\n}\n")],
+    },
 ]
 
 
