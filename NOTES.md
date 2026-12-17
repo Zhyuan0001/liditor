@@ -326,3 +326,8 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 - **Markdown 行尾**：`trim_on_save` 对 Markdown（`lang == "markdown"` 或 `.md/.markdown`）跳过，保留两空格硬换行；普通文件仍修剪。
 - **测试**：新增冒烟 3 条均 PASS——`format on save runs the external formatter before writing`（messy.rs 保存后磁盘为 `let x = 1;`，27.7s）、`trim on save leaves Markdown hard breaks intact`（28.8s）、`trim on save trims trailing spaces in regular files`（27.2s）；回归 `file tree sort and size details persist` PASS（46.2s）、`layout.py` 6/6 PASS、单测 107 全过（core 55）。冒烟总数 112 fast + 8 pyright = 120。
 - 说明：LSP 的 `textDocument/formatting` 异步保存路径未接入 `format_on_save`（当前按 Winc 清单先用外部格式化器；后续如需可基于 `pending_format_save` 扩展）。
+
+### 第三十批：编辑区 Ctrl+滚轮缩放
+
+- `views/mod.rs` 的 `editor_col` 增加 `on_wheel`：仅当 `ev.mods.primary()`（Linux/Windows 为 Ctrl，macOS 为 ⌘）时消费滚轮并按 `dy` 方向调整 `s.zoom`（±0.1，范围 0.7–2.0，写入 `config.toml` 的 `zoom`）；未按主修饰键返回 `false`，普通滚动/平移照旧交给 Rune 滚动视图。
+- 冒烟新增 `Ctrl+wheel zooms the editor and persists`（20.9s，PASS）：向 `editor` 元素发送 `wheel dy=-100 cmd=true`，随后 `Ctrl+,` 打开设置，校验 `zoom = "1.10"` 与界面 `110%`。单测 107 仍全过（本轮未改核心逻辑）。
