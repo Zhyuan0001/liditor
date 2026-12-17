@@ -331,3 +331,7 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 
 - `views/mod.rs` 的 `editor_col` 增加 `on_wheel`：仅当 `ev.mods.primary()`（Linux/Windows 为 Ctrl，macOS 为 ⌘）时消费滚轮并按 `dy` 方向调整 `s.zoom`（±0.1，范围 0.7–2.0，写入 `config.toml` 的 `zoom`）；未按主修饰键返回 `false`，普通滚动/平移照旧交给 Rune 滚动视图。
 - 冒烟新增 `Ctrl+wheel zooms the editor and persists`（20.9s，PASS）：向 `editor` 元素发送 `wheel dy=-100 cmd=true`，随后 `Ctrl+,` 打开设置，校验 `zoom = "1.10"` 与界面 `110%`。单测 107 仍全过（本轮未改核心逻辑）。
+
+### 修补（第三十批后）：format_on_save 仅对已修改缓冲生效
+
+- `save_path` 的 `format_on_save` 增加 `doc.dirty` 条件：对干净文件按 Ctrl+S 不再触发外部格式化器（避免无意义重写/耗时；保持保存无变更行为）。冒烟 `format on save runs the external formatter before writing` 改为先键入换行使缓冲变脏再保存，仍 PASS（28.4s）。

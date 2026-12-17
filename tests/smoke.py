@@ -1411,8 +1411,8 @@ CASES = [
         "name": "format on save runs the external formatter before writing",
         "extra": {"messy.rs": 'fn main(){let x=1;let y=2;println!("{}",x+y);}\n'},
         "cfg": 'lang = "en"\nformat_on_save = true\n',
-        "events": [*open_by_palette("messy"), key("s", 0.95, cmd=True)],
-        "at": 1.35,
+        "events": [*open_by_palette("messy"), typed("\n", 0.8), key("s", 0.95, cmd=True)],
+        "at": 1.4,
         "log_has": [("messy.rs", "let x = 1;")],
     },
     {
