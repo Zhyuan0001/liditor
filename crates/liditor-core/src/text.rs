@@ -327,6 +327,17 @@ pub fn trim_trailing_whitespace(text: &str) -> Option<String> {
     if changed { Some(out) } else { None }
 }
 
+/// Returns `text` with one trailing `\n` appended when it is non-empty and lacks one.
+pub fn ensure_final_newline(text: &str) -> Option<String> {
+    if text.is_empty() || text.ends_with('\n') {
+        return None;
+    }
+    let mut out = String::with_capacity(text.len() + 1);
+    out.push_str(text);
+    out.push('\n');
+    Some(out)
+}
+
 /// Byte range of a line, including its trailing newline.
 pub fn line_span_with_newline(text: &str, line: usize) -> Range<usize> {
     let (a, b) = line_bounds_with_newline(text, line);
@@ -433,6 +444,10 @@ mod tests {
         assert_eq!(trim_trailing_whitespace("a  \nb\t\nc"), Some("a\nb\nc".to_string()));
         assert_eq!(trim_trailing_whitespace("a\nb\n"), None);
         assert_eq!(trim_trailing_whitespace("  a\n   \n"), Some("  a\n\n".to_string()));
+        assert_eq!(ensure_final_newline("abc"), Some("abc\n".to_string()));
+        assert_eq!(ensure_final_newline("abc\n"), None);
+        assert_eq!(ensure_final_newline(""), None);
+        assert_eq!(ensure_final_newline("a\nb"), Some("a\nb\n".to_string()));
     }
 
     #[test]

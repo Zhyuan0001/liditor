@@ -215,6 +215,10 @@ def secondary_click(name, t):
     return {"t": t, "type": "secondary-click", "key": name}
 
 
+def double_click(name, t):
+    return {"t": t, "type": "double-click", "key": name}
+
+
 CASES = [
     {
         "name": "opens the first markdown file",
@@ -1364,6 +1368,43 @@ CASES = [
         "events": [key(",", 0.25, cmd=True)],
         "at": 1.0,
         "has": ['"key": "settings"', '"key": "settings-search"'],
+    },
+    {
+        "name": "save inserts a final newline when enabled",
+        "extra": {"noeol.txt": "abc"},
+        "cfg": 'lang = "en"\ninsert_final_newline = true\n',
+        "events": [*open_by_palette("noeol"), key("s", 0.95, cmd=True)],
+        "at": 1.3,
+        "log_has": [("noeol.txt", "abc\n")],
+    },
+    {
+        "name": "double-clicking a tab closes it",
+        "events": [key("n", 0.2, cmd=True), double_click("tab-0", 0.7)],
+        "at": 1.2,
+        "zh": True,
+        "count": [['"role": "tab"', 2]],
+    },
+    {
+        "name": "command palette shows bilingual command subtitles",
+        "events": [key("p", 0.2, cmd=True, shift=True), typed("关闭标签", 0.45)],
+        "at": 0.9,
+        "zh": True,
+        "has": ["关闭标签页", "Close Tab"],
+    },
+    {
+        "name": "file tree sort and size details persist",
+        "extra": {"data.json": '{"a": 1}\n'},
+        "events": [
+            key("p", 0.2, cmd=True, shift=True),
+            typed("搜索设置", 0.45),
+            key("Enter", 0.85),
+            typed("文件树", 1.15),
+            click("set-tree-details", 1.65),
+            click("set-tree-sort", 2.05),
+        ],
+        "at": 2.8,
+        "config_written": ['tree_details = "true"', 'tree_sort = "modified"'],
+        "has": ['"key": "set-tree-details"', '"key": "set-tree-sort"', "9 B"],
     },
 ]
 

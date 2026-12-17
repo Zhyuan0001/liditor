@@ -12,9 +12,9 @@ use crate::views::modal_card;
 
 // ---------------------------------------------------------------- palette
 
-fn palette_row(s: &App, index: usize, label: &str, sub: &str, active: bool, t: &tok::Theme) -> El {
+fn palette_row(s: &App, index: usize, label: &str, alt: &str, sub: &str, active: bool, t: &tok::Theme) -> El {
     let p = s.palette_colors();
-    row()
+    let mut r = row()
         .key(format!("palette-row-{index}"))
         .role("button")
         .label(label)
@@ -25,8 +25,13 @@ fn palette_row(s: &App, index: usize, label: &str, sub: &str, active: bool, t: &
         .padding(5.0)
         .radius(4.0)
         .fill(if active { p.accent.alpha(0.18) } else { t.card })
-        .child(text(label).font(type_::LABEL).color(if active { t.text } else { t.text_secondary }).grow(1.0))
-        .child(text(sub).font(type_::SECTION).color(t.text_secondary))
+        .child(text(label).font(type_::LABEL).color(if active { t.text } else { t.text_secondary }));
+    if alt.is_empty() {
+        r = r.child(el().grow(1.0));
+    } else {
+        r = r.child(text(alt).font(type_::SECTION).color(t.text_secondary.alpha(0.65)).grow(1.0));
+    }
+    r.child(text(sub).font(type_::SECTION).color(t.text_secondary))
 }
 
 pub(crate) fn palette_view(s: &App, t: &tok::Theme) -> El {
@@ -58,10 +63,12 @@ pub(crate) fn palette_view(s: &App, t: &tok::Theme) -> El {
                 let group_key = group_i18n_key(cmd.group);
                 let group_label = tr(s.lang, &group_key);
                 let label = tr(s.lang, cmd.id);
+                let other = if s.is_zh() { liditor_core::config::Language::En } else { liditor_core::config::Language::Zh };
+                let alt = tr(other, cmd.id);
                 let sub = if cmd.keys.is_empty() { group_label.to_string() } else { format!("{group_label}  ·  {}", cmd.keys.join(" ")) };
                 let id = cmd.id.to_string();
                 list = list.child(
-                    palette_row(s, i, label, &sub, on, t).on_press(move |s: &mut App| {
+                    palette_row(s, i, label, alt, &sub, on, t).on_press(move |s: &mut App| {
                         let id = id.clone();
                         s.palette = None;
                         s.pending_command = Some(id);
@@ -79,7 +86,7 @@ pub(crate) fn palette_view(s: &App, t: &tok::Theme) -> El {
                 let label = files::name_of(path);
                 let sub = files::pretty(path, &s.root);
                 let pth = path.clone();
-                list = list.child(palette_row(s, i, &label, &sub, on, t).on_press(move |s: &mut App| {
+                list = list.child(palette_row(s, i, &label, "", &sub, on, t).on_press(move |s: &mut App| {
                     let pth = pth.clone();
                     s.palette = None;
                     s.open(&pth);
@@ -101,7 +108,7 @@ pub(crate) fn palette_view(s: &App, t: &tok::Theme) -> El {
                 let on = i == idx;
                 let sub = format!("L{}", item.line + 1);
                 let line = item.line as usize + 1;
-                list = list.child(palette_row(s, i, &item.name, &sub, on, t).on_press(move |s: &mut App| {
+                list = list.child(palette_row(s, i, &item.name, "", &sub, on, t).on_press(move |s: &mut App| {
                     s.palette = None;
                     s.goto_line_col(line, 1);
                     s.request_focus("editor");
@@ -118,7 +125,7 @@ pub(crate) fn palette_view(s: &App, t: &tok::Theme) -> El {
                 let path = liditor_lsp::protocol::uri_to_path(&ws.location.uri);
                 let sub = format!("{}:{}", files::name_of(&path), ws.location.range.start.line + 1);
                 let loc = crate::app::Loc { path, line: ws.location.range.start.line, col: ws.location.range.start.character };
-                list = list.child(palette_row(s, i, &ws.name, &sub, on, t).on_press(move |s: &mut App| {
+                list = list.child(palette_row(s, i, &ws.name, "", &sub, on, t).on_press(move |s: &mut App| {
                     let loc = loc.clone();
                     s.palette = None;
                     s.open_location(&loc);
@@ -138,7 +145,7 @@ pub(crate) fn palette_view(s: &App, t: &tok::Theme) -> El {
     let body = match mode {
         PaletteMode::Line => {
             let target = s.palette_line_target().map(|(l, c)| format!("→ {} {l}  {} {c}", s.t("status.ln"), s.t("status.col"))).unwrap_or_default();
-            col().w_full().gap(4.0).child(palette_row(s, 0, &target, "Enter", true, t).on_press(|s: &mut App| {
+            col().w_full().gap(4.0).child(palette_row(s, 0, &target, "", "Enter", true, t).on_press(|s: &mut App| {
                 if let Some((line, col)) = s.palette_line_target() {
                     s.palette = None;
                     s.goto_line_col(line, col);

@@ -223,6 +223,7 @@ fn tab(s: &App, i: usize, t: &tok::Theme) -> El {
             s.activate(i);
             s.pin_active();
         })
+        .on_double_press(move |s: &mut App| s.close(i))
         .on_drag(move |s: &mut App, d: &mut rune::Drag, _tx: &mut rune::Tx| match d.phase {
             rune::Phase::Down => {
                 s.activate(i);

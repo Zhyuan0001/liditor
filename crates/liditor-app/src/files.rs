@@ -159,6 +159,36 @@ pub(crate) fn is_text_file(p: &Path) -> bool {
     rune_kit::syntax::lang_for_path(&p.to_string_lossy()).is_some()
 }
 
+/// Order explorer entries: directories first, then by name ascending or newest modified first.
+pub(crate) fn sort_tree_entries(entries: &mut [PathBuf], sort: liditor_core::config::TreeSort) {
+    entries.sort_by(|a, b| {
+        let ad = a.is_dir();
+        let bd = b.is_dir();
+        bd.cmp(&ad).then_with(|| match sort {
+            liditor_core::config::TreeSort::Name => a.file_name().cmp(&b.file_name()),
+            liditor_core::config::TreeSort::Modified => {
+                let am = std::fs::metadata(a).and_then(|m| m.modified()).ok();
+                let bm = std::fs::metadata(b).and_then(|m| m.modified()).ok();
+                bm.cmp(&am).then_with(|| a.file_name().cmp(&b.file_name()))
+            }
+        })
+    });
+}
+
+/// Human-readable file size for the explorer's optional details ("N B", "N.N KB", "N.N MB").
+pub(crate) fn size_label(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = KB * 1024.0;
+    let b = bytes as f64;
+    if b < KB {
+        format!("{bytes} B")
+    } else if b < MB {
+        format!("{:.1} KB", b / KB)
+    } else {
+        format!("{:.1} MB", b / MB)
+    }
+}
+
 /// Scan the workspace for text files (capped at 600, hidden/gitignored paths skipped).
 pub(crate) fn scan_files(root: &Path) -> Vec<PathBuf> {
     walk_files(root, 600, Some(5)).into_iter().filter(|p| is_text_file(p)).collect()
