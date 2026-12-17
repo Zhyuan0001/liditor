@@ -268,6 +268,42 @@ modern style.
    - On a WARP-only machine (no hardware GPU) the transparent window falls back to in-app glass;
      keep `glass_effects` on or turn it off for speed.
 
+## 13. 0.4.5 Git and LSP settings check (about 5 minutes)
+
+Use `liditor-0.4.5-windows-x64-portable.zip` on Windows 11 with Git for Windows installed.
+
+1. **Settings look** — `Ctrl+,`: the two-pane dialog uses section rows with compact pill
+   switches on the right (not full-width blue buttons), segmented controls, theme preview cards
+   and hairline separators. Scroll the right pane smoothly; search (`settings` box) still filters
+   live and every row remains clickable.
+2. **Git category** — click `Git 与 LSP`:
+   - The top row shows `分支 … · 已暂存 N · 未暂存 M` (or `当前工作区不是 Git 仓库`); clicking
+     `刷新` updates it and shows a status note.
+   - Toggle `Git Blame` / `Gutter 变更条`: rows switch off/on and `config.toml` gets
+     `git_blame = false` / `git_gutter_marks = false` (or true); the editor gutter / blame updates.
+   - Type a path in `Git 可执行文件（git_program）` (e.g. the Git for Windows
+     `cmd\git.exe` path) or clear it for auto-detect: `config.toml` records `git_program`, the
+     status refreshes, and `Git 配置说明` explains user.name/email live in `~/.gitconfig`.
+   - `打开 config.toml` opens the config file in a tab; saving it reloads settings live.
+3. **LSP category** — still in `Git 与 LSP`:
+   - The `LSP` master switch writes `lsp_enabled = false/true`; if launched with
+     `set LIDITOR_LSP=off`, a notice explains the environment variable overrides settings.
+   - The built-in list shows all 14 languages with extensions, default/custom command and status
+     (`运行中: …`, `已安装（待启动）`, `未安装`, `已禁用`). Click the switch on Go or TOML:
+     the row turns off, a note `已保存` appears and `config.toml` gains `go = "off"` (or
+     `toml = "off"`); click again to remove the override and restore the default.
+   - Under `自定义服务器（[lsp]）`, type key `python` and command
+     `pyright-langserver --stdio` (or `rust` / `rust-analyzer`) and click `添加`:
+     the entry appears in the list and `config.toml` gets the `[lsp]` line; empty/invalid key or
+     empty command shows a red inline error. `编辑` fills the form, `删除` removes the line and
+     the list shows `还没有自定义条目`. `重新探测` clears failed attempts so newly installed
+     servers are retried on next open. `打开 config.toml` jumps to the `[lsp]` template.
+   - The `怎么配置 LSP` block explains precedence (`LIDITOR_LSP` > `[lsp]` > built-ins), keys
+     (language or extension), `off`, and clangd's `compile_commands.json` auto-detection /
+     `--compile-commands-dir`.
+4. **Persistence** — close and relaunch Liditor: both pages show the saved values from
+   `config.toml`, and editing this file by hand preserves other tables/comments.
+
 ## Recording results
 
 Copy this table into the issue or the release notes and fill it in:

@@ -14,7 +14,7 @@ permissions:
 env:
   RUNE_REV: f118ed6f0aa1920ee2f3f773f9ad4f600658bff9
   RUNE_REPO: https://github.com/anomalyco/rune.git
-  VERSION: "0.4.4"
+  VERSION: "0.4.5"
   CARGO_TERM_COLOR: always
 
 jobs:
@@ -107,11 +107,34 @@ jobs:
           name: Liditor ${{ env.VERSION }} — portable
           prerelease: false
           body: |
-            Liditor 0.4.4 — a native lightweight code editor between Notepad4 and VS Code/Zed,
+            Liditor 0.4.5 — a native lightweight code editor between Notepad4 and VS Code/Zed,
             without plugins: Rust + Rune, one binary, no Electron, no WebView, no telemetry,
             Chinese UI by default (English live-switchable).
 
-            New in 0.4.4 — visible frosted glass:
+            New in 0.4.5 — VS Code/Winc-style settings and real Git/LSP configuration:
+            - Settings rebuilt as compact preference rows: pill switches, segmented controls,
+              radio choice cards, section headers with hairlines, stable scrollable sections and
+              no more full-width blue toggle bars. Theme cards show mini editor previews; theme
+              templates/import moved to the right-pane header; all options still searchable and
+              written straight back to config.toml preserving comments.
+            - Settings → Git & LSP → Git is now a real configuration page: live repository status
+              (branch, staged, unstaged) with Refresh, switches for `git_blame` and
+              `git_gutter_marks`, a `git_program` field to pick the git executable explicitly
+              (empty/auto keeps auto-detection, e.g. Git for Windows), an Open config.toml button
+              and an inline explanation of every Git setting and where user.name/email live.
+            - Settings → Git & LSP → LSP shows the global `lsp_enabled` switch, a
+              `LIDITOR_LSP`/`EDITOR_LSP` environment-override notice, all 14 built-in languages
+              with extensions, default/custom command and live status (running / ready / not
+              installed / off), per-language switches (write `off` or clear the override),
+              a custom `[lsp]` entry list with Edit / Remove, an add form with validation
+              (key + command) that appends to `[lsp]`, Re-detect button, Open config.toml
+              and a full precedence/configuration guide (including clangd compile_commands.json
+              auto-detection and `--compile-commands-dir`).
+            - Core config gains `git_program`, safe `[lsp]` upsert/remove helpers preserving
+              other tables/comments, and Git resolves the configured executable before the
+              auto-detected one. Debug builds no longer warn about unkeyed settings rows.
+
+            Also in 0.4.4 — visible frosted glass:
             - Windows 11 Desktop Acrylic window backdrop: Liditor now opens a transparent
               DirectComposition window with the OS Acrylic backdrop, so frosted panels blur the
               desktop and other windows behind the editor. Toggle in Settings -> 外观 ->
@@ -199,7 +222,7 @@ jobs:
               preview cards, colour-mode chips, tab-width stepper, keybinding recorder and
               persisted config.
 
-            Testing: 108 unit tests across the workspace, 123 headless smoke cases (fast subset
+            Testing: 110 unit tests across the workspace, 140 headless smoke cases (fast subset
             plus live pyright/LSP cases), layout-stability checks (`tests/layout.py`, 6/6) and
             frame-log feel budgets (`tests/feel.py`). Rune patches 0001-0006 are applied from
             `patches/rune/` in CI.

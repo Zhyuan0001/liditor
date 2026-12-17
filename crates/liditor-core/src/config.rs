@@ -325,6 +325,9 @@ pub struct Config {
     pub markdown_mode: MarkdownMode,
     pub git_blame: bool,
     pub git_gutter_marks: bool,
+    /// Explicit path/name of the git executable; `None` auto-detects on PATH (preferring
+    /// Git for Windows on Windows).
+    pub git_program: Option<String>,
     pub lsp_enabled: bool,
     /// Frosted-glass panels, ambient gradients and other modern surface effects.
     pub glass_effects: bool,
@@ -388,6 +391,7 @@ impl Default for Config {
             markdown_mode: MarkdownMode::Source,
             git_blame: true,
             git_gutter_marks: true,
+            git_program: None,
             lsp_enabled: true,
             // On by default everywhere: glass is gated per frame on the active renderer
             // (`glass_on`), so software/WARP machines fall back to flat surfaces automatically.
@@ -560,6 +564,11 @@ impl Config {
                 ("", "markdown_mode") => c.markdown_mode = MarkdownMode::parse(val),
                 ("", "git_blame") => c.git_blame = parse_bool(val, true),
                 ("", "git_gutter_marks") => c.git_gutter_marks = parse_bool(val, true),
+                ("", "git_program") => {
+                    let v = val.trim();
+                    c.git_program = (!v.is_empty() && !v.eq_ignore_ascii_case("auto") && !v.eq_ignore_ascii_case("default"))
+                        .then(|| v.to_string());
+                }
                 ("", "lsp_enabled") => c.lsp_enabled = parse_bool(val, true),
                 ("", "glass_effects") => c.glass_effects = parse_bool(val, true),
                 ("", "vsync") => c.vsync = parse_bool(val, true),
@@ -865,6 +874,96 @@ pub fn save_key_override(action: &str, combo: Option<&str>) {
     let _ = std::fs::write(&path, next);
 }
 
+fn lsp_key_matches(a: &str, b: &str) -> bool {
+    a.trim_start_matches('.').eq_ignore_ascii_case(b.trim_start_matches('.'))
+}
+
+fn lsp_key_render(key: &str) -> String {
+    let simple = !key.is_empty() && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    if simple { key.to_string() } else { format!("\"{}\"", key.replace('"', "")) }
+}
+
+fn quote_toml_value(v: &str) -> String {
+    if v.contains('\\') || v.contains('"') {
+        if v.contains('\'') {
+            format!("\"{}\"", v.replace('"', "'"))
+        } else {
+            format!("'{v}'")
+        }
+    } else {
+        format!("\"{v}\"")
+    }
+}
+
+/// Return `raw` with the `[lsp]` entry for `key` set to `command`, or removed when `command`
+/// is `None`. Other entries in `[lsp]`, every other table and all comments are preserved; the
+/// `[lsp]` table is appended when absent. Matching ignores a leading dot and ASCII case, just
+/// like [`Config::lsp_entry`].
+pub fn set_lsp_entry(raw: &str, key: &str, command: Option<&str>) -> String {
+    let key = key.trim().trim_start_matches('.');
+    if key.is_empty() {
+        return raw.to_string();
+    }
+    let rendered = command
+        .map(str::trim)
+        .filter(|c| !c.is_empty())
+        .map(|cmd| format!("{} = {}", lsp_key_render(&key.to_ascii_lowercase()), quote_toml_value(cmd)));
+    let mut lines: Vec<String> = Vec::new();
+    let mut in_lsp = false;
+    let mut insert_at: Option<usize> = None;
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            in_lsp = trimmed[1..trimmed.len() - 1].trim() == "lsp";
+            lines.push(line.to_string());
+            if in_lsp {
+                insert_at = Some(lines.len());
+            }
+            continue;
+        }
+        if in_lsp {
+            let before = trimmed.split('#').next().unwrap_or("").trim();
+            if let Some((k, _)) = before.split_once('=') {
+                let k = k.trim().trim_matches('"').trim_matches('\'');
+                if lsp_key_matches(k, key) {
+                    continue;
+                }
+            }
+            lines.push(line.to_string());
+            if !trimmed.is_empty() {
+                insert_at = Some(lines.len());
+            }
+            continue;
+        }
+        lines.push(line.to_string());
+    }
+    if let Some(entry) = rendered {
+        match insert_at {
+            Some(at) => lines.insert(at, entry),
+            None => {
+                if !lines.is_empty() && !lines.last().unwrap().trim().is_empty() {
+                    lines.push(String::new());
+                }
+                lines.push("[lsp]".to_string());
+                lines.push(entry);
+            }
+        }
+    }
+    let mut out = lines.join("\n");
+    out.push('\n');
+    out
+}
+
+/// Persist one `[lsp]` entry (or remove it when `command` is `None`) to `config.toml`.
+pub fn save_lsp_entry(key: &str, command: Option<&str>) {
+    let path = config_path();
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let raw = std::fs::read_to_string(&path).unwrap_or_default();
+    let _ = std::fs::write(&path, set_lsp_entry(&raw, key, command));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1003,6 +1102,52 @@ lua = "off"
         let c = remove_key_override(&b, "save as");
         assert!(!c.contains("save as"));
         assert!(c.contains("rust = \"rust-analyzer\""));
+    }
+
+    #[test]
+    fn lsp_table_entries_upsert_and_remove_preserving_rest() {
+        let raw = "lang = \"zh\"\n# keep me\n\n[keys]\n\"Ctrl+X\" = \"save\"\n\n[lsp]\n# comment in lsp\npython = \"pyright-langserver --stdio\"\n";
+        let a = set_lsp_entry(raw, "rust", Some("rust-analyzer"));
+        assert!(a.contains("lang = \"zh\"\n# keep me\n"));
+        assert!(a.contains("[keys]\n\"Ctrl+X\" = \"save\""));
+        assert!(a.contains("# comment in lsp"));
+        assert!(a.contains("rust = \"rust-analyzer\""));
+        let cfg = Config::parse(&a);
+        assert_eq!(cfg.lsp_entry("rust", "rs", &["rs"]), Some(Some(("rust-analyzer".into(), vec![]))));
+        assert_eq!(cfg.lsp_entry("python", "py", &["py"]), Some(Some(("pyright-langserver".into(), vec!["--stdio".into()]))));
+        // Replace an existing key (even with a leading dot / different case) in place.
+        let b = set_lsp_entry(&a, ".Python", Some("pylsp"));
+        assert!(!b.contains("pyright-langserver"));
+        assert_eq!(b.matches("pylsp").count(), 1);
+        assert!(b.contains("python = \"pylsp\""));
+        // Disable with off, then remove.
+        let c = set_lsp_entry(&b, "rust", Some("off"));
+        assert_eq!(Config::parse(&c).lsp_entry("rust", "rs", &["rs"]), Some(None));
+        let d = set_lsp_entry(&c, "rust", None);
+        assert!(!d.contains("rust ="));
+        assert!(d.contains("python = \"pylsp\""));
+        // Appending to a file without a [lsp] table creates it.
+        let e = set_lsp_entry("lang = \"en\"\n", "go", Some("gopls"));
+        assert!(e.contains("[lsp]\ngo = \"gopls\"\n"));
+        assert_eq!(Config::parse(&e).lsp_entry("go", "go", &["go"]), Some(Some(("gopls".into(), vec![]))));
+        // Commands with backslashes / quotes survive a parse round-trip.
+        let win = set_lsp_entry("", "c", Some(r"clangd --query-driver=C:\tools\clang\bin\*"));
+        let parsed = Config::parse(&win);
+        match parsed.lsp_entry("c", "c", &["c"]) {
+            Some(Some((prog, args))) => {
+                assert_eq!(prog, "clangd");
+                assert_eq!(args, vec![r"--query-driver=C:\tools\clang\bin\*".to_string()]);
+            }
+            other => panic!("unexpected entry: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn git_program_parses_and_clears() {
+        assert_eq!(Config::parse("git_program = \"/usr/bin/git\"\n").git_program.as_deref(), Some("/usr/bin/git"));
+        assert_eq!(Config::parse("git_program = \"auto\"\n").git_program, None);
+        assert_eq!(Config::parse("git_program = \"\"\n").git_program, None);
+        assert_eq!(Config::default().git_program, None);
     }
 
     #[test]

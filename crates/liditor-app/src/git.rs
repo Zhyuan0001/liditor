@@ -183,13 +183,33 @@ fn resolve_git_binary() -> std::path::PathBuf {
     pick_git_candidate(&found).unwrap_or_else(|| std::path::PathBuf::from("git"))
 }
 
-pub(crate) fn resolved_git_binary() -> &'static std::path::Path {
+fn git_override() -> &'static std::sync::Mutex<Option<std::path::PathBuf>> {
+    static OVERRIDE: std::sync::OnceLock<std::sync::Mutex<Option<std::path::PathBuf>>> = std::sync::OnceLock::new();
+    OVERRIDE.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+/// Point every git call at `prog` (the `git_program` config key); `None` restores auto-detection.
+pub(crate) fn set_git_program(prog: Option<&str>) {
+    let v = prog
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("auto") && !s.eq_ignore_ascii_case("default"));
+    if let Ok(mut slot) = git_override().lock() {
+        *slot = v.map(std::path::PathBuf::from);
+    }
+}
+
+pub(crate) fn resolved_git_binary() -> std::path::PathBuf {
     git_program()
 }
 
-fn git_program() -> &'static std::path::Path {
+fn git_program() -> std::path::PathBuf {
+    if let Ok(slot) = git_override().lock() {
+        if let Some(p) = slot.as_ref() {
+            return p.clone();
+        }
+    }
     static GIT: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
-    GIT.get_or_init(resolve_git_binary)
+    GIT.get_or_init(resolve_git_binary).clone()
 }
 
 /// Strip a Windows `\\?\` verbatim prefix before handing a path to `git -C`.
