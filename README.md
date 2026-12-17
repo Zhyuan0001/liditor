@@ -6,7 +6,7 @@ Markdown 实时预览、完整能力的 LSP 客户端（诊断/悬停/补全/签
 内置 Git 工作流（暂存/提交/差异/blame）以及常用 Vim 子集。界面完全由 [Rune](https://github.com/anomalyco/rune) 绘制，没有 Electron、
 没有 WebView、没有 Web 打包产物，单二进制、本地优先、零遥测。
 
-**当前状态：0.4.0-dev** —— 面向 12/29 v0.4 里程碑：在 0.3.0-alpha 基础上加入圆角现代/方正简洁两套界面风格
+**当前状态：0.4.0** —— 在 0.3.0-alpha 基础上加入圆角现代/方正简洁两套界面风格
 （磨砂玻璃、氛围渐变、柔影）、左上角品牌图标、分类设置中心与 Markdown 四种视图模式；远程仓库为
 [Zhyuan0001/liditor](https://github.com/Zhyuan0001/liditor)，便携包见 Releases。
 
@@ -33,7 +33,7 @@ scripts/            打包（portable/deb）与无 GPU 环境脚本
 docs/               公开文档（Windows 手工验证清单、架构与平台复盘 ARCHITECTURE.md）
 ```
 
-## 功能（0.3.0）
+## 功能（0.4.0）
 
 - **文件与工作区** — 打开文件/文件夹、懒加载文件树（`.gitignore` 感知，跳过隐藏与 `target`/`node_modules`；可按名称/修改时间排序并可选显示文件大小）、
   命令面板“保存全部”（保存所有有路径的脏缓冲，跳过未命名缓冲）、标签页双击关闭、
@@ -186,7 +186,7 @@ lua = "off"
 - 会话、Hot Exit 备份、本地历史位于 `~/.local/state/liditor/`（`LIDITOR_STATE` 指定会话文件路径）。
 - 环境变量：`LIDITOR_ROOT` 打开文件夹；`EDITOR_ROOT` 等旧变量名仍兼容。
 
-## 已知限制（0.3.0 开发版）
+## 已知限制（0.4.0）
 
 - 折叠后的原行号映射、gutter 折叠箭头与点击、`Alt+Click`/`Shift+Alt+拖动` 列选择、gutter Git 变更条、X11 自绘标题栏、无分隔线 gutter 由 `patches/rune/` 的 0001/0002/0003/0004/0005 补丁提供（`scripts/apply-rune-patches.sh` 会应用；未打补丁时退化为旧行为）。
 - Git：按文件/全部/按 hunk 暂存或取消暂存、提交/amend、差异视图、放弃更改确认、gutter 变更条与本地分支切换；未实现按行勾选暂存、图形化提交图、提交历史分页/搜索；提交/amend/blame 依赖本机 `git` 与已配置的作者身份。
