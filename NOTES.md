@@ -414,3 +414,12 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 ### 修补（第三十五批后）：高清品牌 logo（256px RGBA）
 
 - 欢迎/空状态页 46pt logo 之前由 32×32 `icon_rgba.rs` 放大，HiDPI/缩放后发糊。改为从 `assets/icon.svg` 渲染的 `assets/icons/liditor-256.png` 生成 `assets/icons/liditor-256.rgba`（262144 字节），`icon_rgba.rs` 改 `include_bytes!` + `WIDTH/HEIGHT=256`；顶栏 20pt、设置头部 20pt、空白页 46pt 共用同一高清底图。无头 1000×700 2× 截图确认空白页 logo 清晰。Rune `icon()` 为 `currentColor` 单色路径，多色渐变品牌标用 256px 光栅（源仍是 SVG）最稳。
+
+### 第三十六批：设置页重写为 Winc/VS Code 风格行式偏好设置
+
+- 用户反馈 0.4.4 设置页仍“廉价、狭长按键”：每个开关都是整行蓝色大按钮。重写 `views/overlays/settings.rs` 控件与排版：
+  - 新增紧凑胶囊开关 `switch`（36×20 轨道 + 14 圆点，开=accent/关=text alpha，无弹簧）、`row_toggle`（整行可点，左标题+说明、右开关，无障碍 label 保留 “标题: 开/关”）、`row_with`、`block`、`section`（分段标题 + 细分隔线的扁平行列表，去掉盒套盒卡片与蓝色卡片标题）、紧凑分段控件 `segmented`（凹槽轨道 + 激活 accent 胶囊）、`ghost_button`、带单选圆点的 `choice` 卡片、重做主题卡片（迷你两行代码预览 + 单选圆点 + 浅描边）。
+  - 分类结构：外观与主题（界面语言 | English/中文 分段、界面风格 双卡片、缩放 −/100%/+ /重置、界面尺寸分段、抗锯齿按钮、文件图标开关）；主题与颜色（颜色模式分段 + 主题网格 + 强调色色板）；玻璃与性能（磨砂、窗口亚克力、垂直同步三个开关行 + 说明，状态文案保留 已自动降级/窗口亚克力背景：已生效）；字体（3×3 预设按钮 + 主/回退字体输入 + 本机字体列表 + 清除按钮）；编辑器拆分 文件树/编辑/保存/显示 子段；“新建主题/导入 VS Code 主题…”移到右栏头部（始终可见）。
+  - 600×420 小窗下 `theme-new`、`set-style-classic`、搜索命中的控件仍在首屏可点；modal 宽度 560–920、高度 380–720；i18n 新增设置项标题/说明 ~25 条（word_wrap/vim_mode/theme_colors/glass_section/save_section/display_section/tree_section/各类 desc）。
+  - 验证：21 条设置相关冒烟全部 PASS（surface style、theme-new、theme 搜索/卡片/持久化、color mode、density、accent、file icons、glass、modules、tab width、tree sort、markdown cards、window backdrop、vsync、font aa/fonts、light theme wrap、Ctrl+wheel 等）；`layout.py` 6/6；无头浅色 1100×760 截图复核新布局。单测通过。
+- 另确认 v0.4.4（玻璃可见 + 256px 高清 logo + Windows 11 Acrylic 背景）CI 与 release-portable 双绿，Release v0.4.4 已发布（Linux/Windows 包 + SHA256SUMS）。
