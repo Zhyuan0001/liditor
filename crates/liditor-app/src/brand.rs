@@ -8,7 +8,8 @@ thread_local! {
     static LOGO: RefCell<Option<Pixels>> = const { RefCell::new(None) };
 }
 
-/// Cached pixel-backed logo for the top bar (cheap to clone: the pixels are shared).
+/// Cached 256px pixel-backed logo for the top bar, welcome surface and settings header
+/// (cheap to clone: the pixels are shared).
 pub(crate) fn logo() -> Pixels {
     LOGO.with(|cell| {
         cell.borrow_mut()

@@ -13,7 +13,7 @@ VS Code/Winc 式页面外壳（编辑区内标签栏、全高可调宽侧栏、�
 活动栏与侧栏收起按钮、两栏式设置窗口（左侧搜索+分类导航）、关闭最后标签的 Liditor 空状态页、
 状态栏可点击路径弹层（复制/显示/快速打开/符号跳转）、浮动玻璃弹层（查找引用/Peek/面板/搜索等）、
 悬停提示、`vsync` 垂直同步选项，并修复非首行代码折叠后无法展开与 C 文件误用 Markdown 视图的问题；
-0.4.4 让玻璃真正可见：Windows 11 透明窗口 + 系统 Desktop Acrylic 背景（`window_backdrop`，重启生效，`LIDITOR_WINDOW_BACKDROP=off` 可关闭；不支持的环境自动回退到界面内玻璃）、大幅降低所有面板不透明度、增强 30–37σ 背景模糊、第四层极光氛围、更亮的高光描边与顶部高光渐变；
+0.4.4 同时把品牌 logo 换成由 `assets/icon.svg` 渲染的 256px 高清 RGBA（空白页/顶栏/设置头部不再模糊）；并让玻璃真正可见：Windows 11 透明窗口 + 系统 Desktop Acrylic 背景（`window_backdrop`，重启生效，`LIDITOR_WINDOW_BACKDROP=off` 可关闭；不支持的环境自动回退到界面内玻璃）、大幅降低所有面板不透明度、增强 30–37σ 背景模糊、第四层极光氛围、更亮的高光描边与顶部高光渐变；
 远程仓库为 [Zhyuan0001/liditor](https://github.com/Zhyuan0001/liditor)，便携包见 Releases。
 
 ## 定位与边界
