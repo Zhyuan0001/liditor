@@ -290,3 +290,10 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 - **文件树排序与大小**：`Config.tree_sort: TreeSort::{Name,Modified}`（默认 name）与 `tree_details: bool`；`files::sort_tree_entries`（目录优先，名称升序或 mtime 降序+名称兜底）、`files::size_label`（B/KB/MB）；`tree_dir` 使用并可选在文件名右侧显示大小；设置编辑器顶部新增 `set-tree-sort`（名称/修改时间切换）与 `set-tree-details` 开关，持久化 `tree_sort`/`tree_details`。冒烟 `file tree sort and size details persist`（data.json 显示 `9 B`，配置写入 `tree_details = "true"`、`tree_sort = "modified"`）。
 - 回归：`settings search filters sections live`、`tab width stepper increments and persists`、`move tab left reorders open tabs`、`pin tab marks the tab in the strip`、`reopen closed tab restores it with Ctrl+Shift+T`、`quick open shows a hit count and relative paths`、`editor context menu runs command palette` 均 PASS；`tests/layout.py` 6/6 PASS；全量单测 106 全过。
 - 说明：设置编辑器卡片行顺序调整为 `换行/Vim → 文件树排序/大小 → 制表符 → 自动保存 → 清空行尾/末尾换行 → 参考线/空白`，保证 600×420 首屏可点。Winc 清单对应项已更新（自动格式化、标签上限、完整文件名等仍待做）。
+
+### 第二十七批：v0.4.0 发布准备 + 截图联系表复核
+
+- 版本：workspace `Cargo.toml` 0.4.0-dev → **0.4.0**（`Cargo.lock` 同步）；README 当前状态/功能/已知限制标题改为 0.4.0。
+- 发布工作流 `.github/workflows/release-portable.yml`：`VERSION: "0.4.0"`、名称 `Liditor 0.4.0 — portable`、`prerelease: false`、发布说明重写为 0.3.0-alpha 以来全部亮点（界面/跟随系统/开始页/渲染与 CPU-first/编辑/Markdown 四视图/Git hunk 与分支/LSP/设置/测试与已知限制）；`.release-trigger` 同步为 0.4.0 说明。推送触发 Linux+Windows 便携包构建与 GitHub Release `v0.4.0`。
+- 截图联系表复核（`liditor-perf --size 800x520 --scale 1 --script --at 1.45 --out --every 3 --cols 6 --strip`，约 16s）：命令面板双语副标题行排版正常（`关闭标签页 Close Tab … 文件 · Ctrl+W`，6 个结果/高亮行清晰）；设置「编辑器」分类 600/800 宽下新行全部首屏可见（行为/Vim、文件树排序/大小、制表符步进、自动保存、清空行尾/末尾换行、参考线与空白），无裁切；顶栏/标签/侧栏/面包屑/状态栏对齐正常。`tests/layout.py` 6/6 已过。
+- 重建 `rune-target/release/liditor` 与 `liditor-perf` 为 0.4.0 版本；单测 106 全过；新增 4 条冒烟与 7 条回归 PASS。
