@@ -304,3 +304,12 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 - 资产校验：`sha256sum -c SHA256SUMS.txt` Linux 包通过；解压后在本机 X11 启动便携二进制，`diag.log` 显示 `Liditor 0.4.0`、`init total=0.5ms`、`renderer cpu=true`（发布构建不带 `--tree/--script` 工具，交互用，无头测试请用 debug/perf 构建）。
 - 手感审计：生成深/浅两套 800×520 交互联系表（palette 双语副标题 + 设置编辑器分类），逐帧复核通过，记录见私有 `docs/手感审计-2026-12-17.md`（图在 `docs/images/`，均不入库）；`docs/windows-verification.md` 新增「9. 0.4.0 quick pass」10 分钟真机清单（`--diag`、WARP 玻璃门控、跟随系统、开始页、按钮无位移、标题栏、新保存/文件树选项、palette 双语/标签双击、Git hunk/分支）。
 - 待用户真机执行：Windows 便携包实机 10 分钟清单 + 30 秒 `--diag` 黑匣子；后续功能项（保存时自动格式化、标签上限/完整文件名、Git 行级暂存、提交历史图线/分页、大文件策略）。
+
+### 第二十八批：便携版 `data/` 数据目录（v0.4.1）
+
+- **核心路径解析**（`liditor-core/src/config.rs`）：新增 `portable_data_dir()`——`LIDITOR_DATA`/`EDITOR_DATA` 优先，否则检查可执行文件旁的 `data/` 目录是否存在；`config_path()` → `<data>/config.toml`、`state_file()` → `<data>/state/session.json`（主题目录、backups、history、默认 `diag.log` 均由这两个根派生，自动落在 `data/` 内）。便携模式下 `Config::load` 与 `restore_session` 不再回退读取 0.2.x 用户目录文件（`legacy_fallback_allowed()`）；`LIDITOR_CONFIG`/`LIDITOR_STATE` 仍可单独覆盖。无 `data/` 时行为不变（用户目录模式）。
+- **打包**：`scripts/package-portable.ps1` / `.sh` 生成 `data/README.txt` 说明目录并放在可执行文件旁；归档内 README 更新「Portable data」行为说明。Linux 0.4.1 本地打包校验含 `data/README.txt`。
+- **测试**：`config::tests::portable_data_dir_paths_and_overrides`（core 55）；全量单测 107 全过。临时目录集成验证：
+  - 便携模式（exe 旁 `data/`、伪造 `HOME`、无 `LIDITOR_*` 环境变量）→ `data/config.toml`（设置切换写入 `style = "classic"`）、`data/state/session.json`、`data/state/diag.log` 全部生成，伪造 HOME 内 0 个文件；
+  - 无 `data/` 对照组 → 文件落在 `HOME/.config/liditor/config.toml`、`HOME/.local/state/liditor/{session.json,diag.log}`，exe 旁无数据。
+- 发布：`Cargo.toml`/README 0.4.1、release 工作流 `VERSION 0.4.1` 与说明（New in 0.4.1 便携数据目录）、`.release-trigger` 更新；`docs/windows-verification.md` §9 第 1 条改为「Launch + portable data + diag」核对 `data\` 内文件与用户目录无写入。推送触发 `v0.4.1` 便携包发布。

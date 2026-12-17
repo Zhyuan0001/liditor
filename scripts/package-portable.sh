@@ -23,6 +23,15 @@ mkdir -p "$ROOT"
 install -m 0755 "$BIN" "$ROOT/liditor"
 install -m 0644 LICENSE "$ROOT/LICENSE.txt"
 install -m 0755 scripts/setup-env.sh "$ROOT/setup-env.sh"
+mkdir -p "$ROOT/data"
+cat > "$ROOT/data/README.txt" <<'DATA'
+Portable data for Liditor.
+
+Keep this folder next to the binary. While it exists, config.toml, themes/ and
+state/ (session, Hot Exit backups, local history, diag.log) are read and written
+here and nothing goes to your home directory. Delete or rename this folder to
+fall back to ~/.config/liditor and ~/.local/state/liditor.
+DATA
 
 cat > "$ROOT/README.txt" <<EOF
 Liditor ${VERSION} - Linux ${ARCH} portable
@@ -39,7 +48,9 @@ The binary is built on Ubuntu 22.04, so it needs glibc 2.35 or newer.
 
 Keys:  Ctrl+P command palette   Ctrl+E markdown preview   Ctrl+F find
        Ctrl+S save              F12 go to definition      F1 command palette
-Config: ~/.config/liditor/config.toml (theme, language, keys, LSP)
+Portable data: settings, themes and session live in the data/ folder beside this binary
+               (data/config.toml, data/themes/, data/state/). Nothing is written to your
+               home directory while data/ exists; delete it to use ~/.config/liditor instead.
 
 Docs and source: https://github.com/Zhyuan0001/liditor
 Licence: MIT, see LICENSE.txt

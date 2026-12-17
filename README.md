@@ -6,7 +6,7 @@ Markdown 实时预览、完整能力的 LSP 客户端（诊断/悬停/补全/签
 内置 Git 工作流（暂存/提交/差异/blame）以及常用 Vim 子集。界面完全由 [Rune](https://github.com/anomalyco/rune) 绘制，没有 Electron、
 没有 WebView、没有 Web 打包产物，单二进制、本地优先、零遥测。
 
-**当前状态：0.4.0** —— 在 0.3.0-alpha 基础上加入圆角现代/方正简洁两套界面风格
+**当前状态：0.4.1** —— 在 0.3.0-alpha 基础上加入圆角现代/方正简洁两套界面风格
 （磨砂玻璃、氛围渐变、柔影）、左上角品牌图标、分类设置中心与 Markdown 四种视图模式；远程仓库为
 [Zhyuan0001/liditor](https://github.com/Zhyuan0001/liditor)，便携包见 Releases。
 
@@ -33,7 +33,7 @@ scripts/            打包（portable/deb）与无 GPU 环境脚本
 docs/               公开文档（Windows 手工验证清单、架构与平台复盘 ARCHITECTURE.md）
 ```
 
-## 功能（0.4.0）
+## 功能（0.4.1）
 
 - **文件与工作区** — 打开文件/文件夹、懒加载文件树（`.gitignore` 感知，跳过隐藏与 `target`/`node_modules`；可按名称/修改时间排序并可选显示文件大小）、
   命令面板“保存全部”（保存所有有路径的脏缓冲，跳过未命名缓冲）、标签页双击关闭、
@@ -124,6 +124,11 @@ docs/               公开文档（Windows 手工验证清单、架构与平台�
 `~/.config/liditor/config.toml`（Windows：`%USERPROFILE%\.config\liditor\config.toml`；
 `LIDITOR_CONFIG` 覆盖路径；新文件缺失时回退读取旧 `~/.config/editor-lite/config.toml`）。
 
+**便携数据目录**：官方便携归档（zip / tar.gz）在可执行文件旁附带 `data/` 文件夹。只要该文件夹存在
+（或设置 `LIDITOR_DATA`），配置（`data/config.toml`）、自定义主题（`data/themes/`）、会话/Hot Exit 备份/本地历史/
+`diag.log`（`data/state/`）全部读写在其中，**完全不触碰用户目录**，也不读取旧 0.2.x 用户目录回退；
+`LIDITOR_CONFIG`/`LIDITOR_STATE` 仍可单独覆盖路径。删除或改名 `data/` 即回到用户目录模式（常规安装/开发运行即此模式）。
+
 ```toml
 theme = "night"          # 上一次选择的主题/旧配置兼容；新配置以 color_mode + theme_light/theme_dark 为准
 color_mode = "auto"      # auto（跟随系统）| light | dark
@@ -183,10 +188,10 @@ lua = "off"
   （含 `[lsp]` 注释模板），保存后主题、风格、语言、字体、Vim、Markdown 模式、键位与 LSP 配置即时重新加载。
 - `[keys]` 的值是命令面板中的命令 id（`save`、`find in file`、`toggle theme`、`problems panel`、`split editor` 等）。
 - 自定义主题：`<config 目录>/themes/*.toml`，格式为 `name`、`dark`、`[colors]`（`bg`/`surface`/`border`/`text`/`accent`/`selection`/…）与 `[syntax]`（`keyword`/`string`/`function`/…）；缺失角色回退到同深浅的内置基础色。选中项写为 `custom_theme = "文件id"`；设置“新建主题”会生成模板并打开，编辑保存后立即重载；“导入 VS Code 主题…”把 `*-color-theme.json` 的 `colors`/`tokenColors` 尽力映射到同名 TOML。
-- 会话、Hot Exit 备份、本地历史位于 `~/.local/state/liditor/`（`LIDITOR_STATE` 指定会话文件路径）。
-- 环境变量：`LIDITOR_ROOT` 打开文件夹；`EDITOR_ROOT` 等旧变量名仍兼容。
+- 会话、Hot Exit 备份、本地历史位于 `~/.local/state/liditor/`（便携模式下位于 `data/state/`；`LIDITOR_STATE` 指定会话文件路径）。
+- 环境变量：`LIDITOR_ROOT` 打开文件夹；`LIDITOR_DATA` 指定便携数据目录（优先级高于 exe 旁 `data/`）；`EDITOR_ROOT` 等旧变量名仍兼容。
 
-## 已知限制（0.4.0）
+## 已知限制（0.4.1）
 
 - 折叠后的原行号映射、gutter 折叠箭头与点击、`Alt+Click`/`Shift+Alt+拖动` 列选择、gutter Git 变更条、X11 自绘标题栏、无分隔线 gutter 由 `patches/rune/` 的 0001/0002/0003/0004/0005 补丁提供（`scripts/apply-rune-patches.sh` 会应用；未打补丁时退化为旧行为）。
 - Git：按文件/全部/按 hunk 暂存或取消暂存、提交/amend、差异视图、放弃更改确认、gutter 变更条与本地分支切换；未实现按行勾选暂存、图形化提交图、提交历史分页/搜索；提交/amend/blame 依赖本机 `git` 与已配置的作者身份。
@@ -207,6 +212,8 @@ cargo build -p liditor-app               # 产物 target/debug/liditor
 cargo test -p liditor-core -p liditor-lsp -p liditor-editor -p liditor-ui -p liditor-app
 python3 tests/smoke.py target/debug/liditor --fast
 python3 tests/smoke.py target/debug/liditor --only=find
+# 可选：安装 pyright 后去掉 --fast 可连同 8 条 LSP 用例一起跑（脚本查找 PATH 或 ~/lsp/node_modules/.bin）
+mkdir -p ~/lsp && npm install --prefix ~/lsp pyright
 python3 tests/layout.py target/debug/liditor   # 顶栏/标签无位移 + 900x600 / 1320x880 适配（--trace）
 cargo run --release -p liditor-core --example bench   # 10 万行文本 / 1 万文件微基准
 # 手感/性能基线（Rune 帧日志；需带 perf feature 的 release 构建）
