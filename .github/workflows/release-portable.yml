@@ -14,7 +14,7 @@ permissions:
 env:
   RUNE_REV: f118ed6f0aa1920ee2f3f773f9ad4f600658bff9
   RUNE_REPO: https://github.com/anomalyco/rune.git
-  VERSION: "0.4.3"
+  VERSION: "0.4.4"
   CARGO_TERM_COLOR: always
 
 jobs:
@@ -107,11 +107,28 @@ jobs:
           name: Liditor ${{ env.VERSION }} — portable
           prerelease: false
           body: |
-            Liditor 0.4.3 — a native lightweight code editor between Notepad4 and VS Code/Zed,
+            Liditor 0.4.4 — a native lightweight code editor between Notepad4 and VS Code/Zed,
             without plugins: Rust + Rune, one binary, no Electron, no WebView, no telemetry,
             Chinese UI by default (English live-switchable).
 
-            New in 0.4.3 (follow-up to the 0.4.2 Windows feedback):
+            New in 0.4.4 — visible frosted glass:
+            - Windows 11 Desktop Acrylic window backdrop: Liditor now opens a transparent
+              DirectComposition window with the OS Acrylic backdrop, so frosted panels blur the
+              desktop and other windows behind the editor. Toggle in Settings -> 外观 ->
+              `窗口亚克力背景（Windows 11）` (`window_backdrop`, default on; applies on restart) or
+              set `LIDITOR_WINDOW_BACKDROP=off`. Unsupported systems (Windows 10, WARP-only,
+              X11, headless) fall back to the opaque in-app glass automatically.
+            - Much stronger in-app glass: panels are far more translucent (top bar 0.42 / 0.24
+              with the OS backdrop, sidebar 0.42 / 0.28, tab bar 0.42 / 0.20, editor 0.66 / 0.58,
+              menus, cards, settings, find bar 0.64 / 0.54–0.56), blur radius raised to
+              30–37σ, a fourth aurora layer (accent / control / success / warning) and a
+              brighter top sheen plus highlight borders on every glass panel.
+            - Settings -> 外观 shows `窗口亚克力背景：已生效` when DWM accepted the backdrop, and
+              diag logs `window backdrop os_glass=...`. If an old config.toml still carries
+              `glass_effects = false`, switch 磨砂玻璃与氛围特效 on in 设置 → 外观 (on by default
+              since 0.4.3).
+
+            Also in 0.4.3 (follow-up to the 0.4.2 Windows feedback):
             - Fixed unfolding: a fold starting below the first line replaced from the previous
               line's newline, swallowing its header and losing the gutter arrow; folds now keep
               their arrow and unfold on the second click.
@@ -178,7 +195,7 @@ jobs:
               preview cards, colour-mode chips, tab-width stepper, keybinding recorder and
               persisted config.
 
-            Testing: 108 unit tests across the workspace, 122 headless smoke cases (fast subset
+            Testing: 108 unit tests across the workspace, 123 headless smoke cases (fast subset
             plus live pyright/LSP cases), layout-stability checks (`tests/layout.py`, 6/6) and
             frame-log feel budgets (`tests/feel.py`). Rune patches 0001-0006 are applied from
             `patches/rune/` in CI.

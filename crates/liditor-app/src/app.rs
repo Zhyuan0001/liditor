@@ -270,6 +270,9 @@ pub(crate) struct App {
     /// Whether Rune is currently presenting with its CPU renderer, synced from
     /// `Cx::renderer_kind()` at the top of every view build.
     pub renderer_cpu: std::cell::Cell<bool>,
+    /// True while the OS window backdrop (Windows 11 Desktop Acrylic / Mica) is active and glass
+    /// is on: surfaces lower their fill alpha so the blurred desktop shows through the window.
+    pub os_glass: std::cell::Cell<bool>,
     /// Zoom applied to the last view build (`s.zoom * ui_density`). `Cx::window_size()` reports
     /// the window divided by the previously committed zoom, so the view multiplies by this to
     /// recover the real window size before choosing the next zoom.
@@ -1000,6 +1003,7 @@ pub(crate) fn init() -> App {
         glass_degraded: software_render_hint() && !glass_forced_hint(),
         glass_forced: glass_forced_hint(),
         renderer_cpu: std::cell::Cell::new(false),
+        os_glass: std::cell::Cell::new(false),
         view_scale: std::cell::Cell::new(1.0),
         view_w: std::cell::Cell::new(1320.0),
         view_h: std::cell::Cell::new(880.0),

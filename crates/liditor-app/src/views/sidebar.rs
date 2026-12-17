@@ -167,7 +167,7 @@ pub(crate) fn activity_rail(s: &App, t: &tok::Theme) -> El {
     ];
     let mut rail = col().key("activity-rail").w(36.0).h_full().items_center().pt(6.0).gap(4.0);
     rail = if sf.modern && s.glass_on() {
-        rail.fill(p.bg.alpha(0.50)).backdrop_blur(sf.blur).border_sides([0.0, 0.0, 1.0, 0.0], p.text.alpha(0.06))
+        rail.fill(p.bg.alpha(if s.os_glass.get() { 0.22 } else { 0.40 })).backdrop_blur(sf.blur * 1.45).border_sides([0.0, 0.0, 1.0, 0.0], p.text.alpha(0.12))
     } else if sf.modern {
         rail.fill(p.bg).border_sides([0.0, 0.0, 1.0, 0.0], p.text.alpha(0.07))
     } else {
@@ -234,9 +234,9 @@ pub(crate) fn sidebar(s: &App, t: &tok::Theme, width: f32) -> El {
     let mut panel = col().key("sidebar").w(width).h_full();
     panel = if sf.modern && s.glass_on() {
         panel
-            .fill(p.surface.alpha(0.55))
-            .backdrop_blur(sf.blur)
-            .border_sides([0.0, 0.0, 0.0, 1.0], p.text.alpha(0.07))
+            .fill(p.surface.alpha(if s.os_glass.get() { 0.28 } else { 0.42 }))
+            .backdrop_blur(sf.blur * 1.45)
+            .border_sides([0.0, 0.0, 0.0, 1.0], p.text.alpha(0.12))
     } else if sf.modern {
         panel.fill(p.surface).border_sides([0.0, 0.0, 0.0, 1.0], p.text.alpha(0.07))
     } else {

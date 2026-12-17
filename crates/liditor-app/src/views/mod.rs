@@ -30,6 +30,11 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     cx.zoom(scale);
     s.sync_system_dark(cx.system_dark());
     s.sync_renderer(cx.renderer_kind());
+    // OS-level glass: Windows 11 Desktop Acrylic (or a headless preview of it) while glass is on.
+    let os_glass = (cx.window_backdrop().is_active() || preview_os_glass()) && s.glass_on();
+    if s.os_glass.replace(os_glass) != os_glass && crate::diag::enabled() {
+        crate::diag::log(format!("window backdrop os_glass={os_glass} backdrop={:?}", cx.window_backdrop()));
+    }
     let t = s.tokens();
     let k = s.kit();
     let insets = cx.chrome_insets();
@@ -164,7 +169,7 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
             .grow(1.0)
             .shrink()
             .min_w(0.0)
-            .fill(if sf.modern && s.glass_on() { p.bg.alpha(0.68) } else if sf.modern { p.bg } else { t.bg })
+            .fill(if sf.modern && s.glass_on() { p.bg.alpha(if s.os_glass.get() { 0.58 } else { 0.66 }) } else if sf.modern { p.bg } else { t.bg })
             .on_wheel(|s: &mut App, ev: rune::WheelEvent, _tx: &mut rune::Tx| {
                 if !ev.mods.primary() {
                     return false;
@@ -226,19 +231,23 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
 
     let sf = s.surface_style();
     let p = s.palette_colors();
-    let mut root = col().w_full().h_full().fill(t.bg);
+    let osg = s.os_glass.get();
+    // With the OS backdrop active the root stays translucent so the blurred desktop/windows show
+    // through every glass surface; otherwise the theme background sits under the aurora.
+    let mut root = col().w_full().h_full().fill(if osg { p.bg.alpha(0.16) } else { t.bg });
     if sf.modern && s.glass_on() {
-        // Ambient aurora layers under the frosted panels: blurred glass picks these colours up.
+        // Vivid ambient aurora layers under the frosted panels: blurred glass picks these colours up.
+        let boost = if p.dark { 1.0 } else { 0.8 };
         root = root
             .child(
                 el()
                     .key("ambient-a")
                     .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                    .fill(p.bg)
+                    .fill(if osg { p.bg.alpha(0.0) } else { p.bg })
                     .radial_gradient(
-                        [0.06, -0.10],
-                        [860.0, 660.0],
-                        [(0.0, p.accent.alpha(if p.dark { 0.42 } else { 0.32 })), (0.5, p.accent.alpha(0.10)), (1.0, p.accent.alpha(0.0))],
+                        [0.08, -0.12],
+                        [1050.0, 800.0],
+                        [(0.0, p.accent.alpha(if p.dark { 0.58 * boost } else { 0.40 * boost })), (0.45, p.accent.alpha(0.20)), (1.0, p.accent.alpha(0.0))],
                     ),
             )
             .child(
@@ -246,9 +255,9 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
                     .key("ambient-b")
                     .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
                     .radial_gradient(
-                        [0.98, 1.06],
-                        [780.0, 620.0],
-                        [(0.0, p.control.alpha(if p.dark { 0.30 } else { 0.20 })), (0.55, p.type_.alpha(0.08)), (1.0, p.type_.alpha(0.0))],
+                        [0.98, 1.08],
+                        [980.0, 760.0],
+                        [(0.0, p.control.alpha(if p.dark { 0.50 * boost } else { 0.30 * boost })), (0.5, p.type_.alpha(0.16)), (1.0, p.type_.alpha(0.0))],
                     ),
             )
             .child(
@@ -256,9 +265,19 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
                     .key("ambient-c")
                     .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
                     .radial_gradient(
-                        [0.42, 1.18],
-                        [720.0, 520.0],
-                        [(0.0, p.success.alpha(if p.dark { 0.16 } else { 0.10 })), (0.6, p.success.alpha(0.03)), (1.0, p.success.alpha(0.0))],
+                        [0.40, 1.20],
+                        [880.0, 640.0],
+                        [(0.0, p.success.alpha(if p.dark { 0.30 } else { 0.16 })), (0.55, p.success.alpha(0.08)), (1.0, p.success.alpha(0.0))],
+                    ),
+            )
+            .child(
+                el()
+                    .key("ambient-d")
+                    .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    .radial_gradient(
+                        [0.82, -0.16],
+                        [760.0, 560.0],
+                        [(0.0, p.warning.alpha(if p.dark { 0.24 } else { 0.12 })), (0.5, p.warning.alpha(0.05)), (1.0, p.warning.alpha(0.0))],
                     ),
             );
     }
@@ -400,8 +419,8 @@ pub(crate) fn glass_sheen(p: &liditor_ui::theme::Palette, radius: f32) -> El {
         .linear_gradient(
             165.0,
             [
-                (0.0, rune::oklcha(1.0, 0.0, 0.0, if p.dark { 0.09 } else { 0.22 })),
-                (0.42, rune::oklcha(1.0, 0.0, 0.0, if p.dark { 0.025 } else { 0.06 })),
+                (0.0, rune::oklcha(1.0, 0.0, 0.0, if p.dark { 0.18 } else { 0.32 })),
+                (0.40, rune::oklcha(1.0, 0.0, 0.0, if p.dark { 0.05 } else { 0.08 })),
                 (1.0, rune::oklcha(1.0, 0.0, 0.0, 0.0)),
             ],
         )
@@ -413,19 +432,29 @@ pub(crate) fn modal_card(width: f32, t: &rune::tok::Theme, s: &App) -> El {
     let sf = s.surface_style();
     let p = s.palette_colors();
     let glass = sf.modern && s.glass_on();
+    let osg = s.os_glass.get();
     let mut card = col()
         .w(width)
         .gap(8.0)
         .padding(14.0)
         .radius(if sf.modern { sf.radius + 2.0 } else { 10.0 })
-        .fill(if glass { p.surface.alpha(0.68) } else if sf.modern { p.surface } else { t.card })
-        .border(1.0, if sf.modern { p.text.alpha(if glass { 0.18 } else { 0.10 }) } else { t.card_border })
-        .shadow(if glass { 28.0 } else { 16.0 }, if glass { 58.0 } else { 36.0 }, liditor_ui::theme::shadow(&p));
+        .fill(if glass { p.surface.alpha(if osg { 0.56 } else { 0.66 }) } else if sf.modern { p.surface } else { t.card })
+        .border(1.0, if sf.modern { p.text.alpha(if glass { 0.22 } else { 0.10 }) } else { t.card_border })
+        .shadow(if glass { 30.0 } else { 16.0 }, if glass { 64.0 } else { 36.0 }, liditor_ui::theme::shadow(&p));
     if sf.modern {
         card = card.continuous_corners();
         if glass {
-            card = card.backdrop_blur(sf.blur * 1.4).child(glass_sheen(&p, sf.radius + 2.0));
+            card = card.backdrop_blur(sf.blur * 1.55).child(glass_sheen(&p, sf.radius + 2.0));
         }
     }
     card
+}
+
+/// Headless preview switch for the OS-backdrop styling (`LIDITOR_PREVIEW_OS_GLASS=1`), used by
+/// snapshots on systems without a Windows 11 Desktop Acrylic window.
+fn preview_os_glass() -> bool {
+    static ONCE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ONCE.get_or_init(|| {
+        std::env::var("LIDITOR_PREVIEW_OS_GLASS").is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true"))
+    })
 }

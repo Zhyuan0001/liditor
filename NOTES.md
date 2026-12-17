@@ -403,3 +403,10 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 - 资产：`liditor-0.4.3-windows-x64-portable.zip`（17.6MB）、`liditor-0.4.3-linux-x86_64-portable.tar.gz`（22.4MB）、`SHA256SUMS.txt`；Linux 包下载后 SHA256 校验通过，归档含 `data/README.txt`、`README.txt`、`LICENSE.txt`、`setup-env.sh`。
 - 本轮内容：折叠展开根因修复、关闭最后标签空状态页、贴边标签栏、C 文件不再进 Markdown 模式、活动栏+侧栏头收起、两栏设置+vsync、状态栏定宽与可点击路径弹层、浮动玻璃弹层（引用/Peek/面板/搜索/提示）、35+ 彩色语言徽章、图标按钮 tooltip、玻璃默认开启与加强；CI 修复（浮动列表打开时 blur 编辑器焦点、侧栏提交框条件渲染）。
 - 待办：等用户在 Windows 按 `docs/windows-verification.md` §11 复验 v0.4.3 并继续反馈（Vim 子集待后续细化）；`feel.py` 基线在 0.4.3 release 上重测；课程交付物同步。
+
+### 第三十五批：让玻璃可见（v0.4.4，Windows 11 Desktop Acrylic + 界面内玻璃大改）
+
+- **Windows 11 系统亚克力背景**：`main.rs` 在 Windows + 现代风格 + `glass_effects` + `window_backdrop`（新配置默认 true）时请求 `WindowOptions { transparent: true }` + `WindowBackdrop::Acrylic`（Rune 内置透明 DirectComposition 窗口 + `DWMWA_SYSTEMBACKDROP_TYPE`）；DWM 接受时 `Cx::window_backdrop().is_active()` 为真，`views::view` 设置 `App.os_glass`（并 diag `window backdrop os_glass=...`），否则（Win10/WARP/X11/无头）自动回退到不透明界面内玻璃；`LIDITOR_WINDOW_BACKDROP=off` 可临时关闭请求；设置外观新增 `set-window-backdrop` 开关与 `窗口亚克力背景：已生效` 状态行（i18n 三键）。
+- **界面内玻璃加强**：所有表面大幅降低不透明度并区分 `os_glass`（有系统亚克力时更透）：顶栏 0.42/0.24、侧栏 0.42/0.28、活动栏 0.40/0.22、标签栏 0.42/0.20、编辑器 0.66/0.58、状态栏 0.72/0.34、菜单与路径弹层 0.64/0.54、`modal_card` 0.66/0.56、设置面板 0.60/0.46、设置左栏 0.26/0.20、查找条 0.62/0.50；`backdrop_blur` 提高到 30–37σ（×1.35–1.7）；`glass_sheen` 顶部高光提高（暗 0.18/亮 0.32）；极光改为四层（accent/control/success/warning，亮暗分别加强，`os_glass` 时 ambient-a 基底透明让亚克力透出）；`views/mod.rs` 新增 `LIDITOR_PREVIEW_OS_GLASS=1` 仅用于无头截图预览。
+- 截图复核：强制玻璃 1000×700 主窗口与设置弹窗（`LIDITOR_GLASS=on LIDITOR_PREVIEW_OS_GLASS=1`）明显可见：顶栏/侧栏/标签栏/活动栏透出极光色，设置弹窗左栏与卡片半透明可见背后侧栏，路径弹层半透明。
+- 测试：config 单测新增 `window_backdrop` 解析断言；冒烟新增 `window acrylic backdrop toggle is searchable in settings and persists`（38.5s PASS）；`vsync toggle`、`settings search filters` 回归 PASS；单测 108（core 55 等）。发布准备：版本 0.4.4、workflow 说明、`.release-trigger`、README、`docs/windows-verification.md` §12（3 分钟玻璃核对 + diag 检查 + 回退说明）。

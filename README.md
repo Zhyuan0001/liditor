@@ -6,13 +6,14 @@ Markdown 实时预览、完整能力的 LSP 客户端（诊断/悬停/补全/签
 内置 Git 工作流（暂存/提交/差异/blame）以及常用 Vim 子集。界面完全由 [Rune](https://github.com/anomalyco/rune) 绘制，没有 Electron、
 没有 WebView、没有 Web 打包产物，单二进制、本地优先、零遥测。
 
-**当前状态：0.4.3** —— 在 0.3.0-alpha 基础上加入圆角现代/方正简洁两套界面风格
+**当前状态：0.4.4** —— 在 0.3.0-alpha 基础上加入圆角现代/方正简洁两套界面风格
 （磨砂玻璃、氛围渐变、柔影）、Markdown 四种视图模式；0.4.2 按 Windows 实测反馈重构为
 VS Code/Winc 式页面外壳（编辑区内标签栏、全高可调宽侧栏、扁平化文件树与彩色语言徽章、
 斜体预览/双击固定标签、左右与上下分栏、右侧代码小地图与精简状态栏）；0.4.3 继续整改：
 活动栏与侧栏收起按钮、两栏式设置窗口（左侧搜索+分类导航）、关闭最后标签的 Liditor 空状态页、
 状态栏可点击路径弹层（复制/显示/快速打开/符号跳转）、浮动玻璃弹层（查找引用/Peek/面板/搜索等）、
 悬停提示、`vsync` 垂直同步选项，并修复非首行代码折叠后无法展开与 C 文件误用 Markdown 视图的问题；
+0.4.4 让玻璃真正可见：Windows 11 透明窗口 + 系统 Desktop Acrylic 背景（`window_backdrop`，重启生效，`LIDITOR_WINDOW_BACKDROP=off` 可关闭；不支持的环境自动回退到界面内玻璃）、大幅降低所有面板不透明度、增强 30–37σ 背景模糊、第四层极光氛围、更亮的高光描边与顶部高光渐变；
 远程仓库为 [Zhyuan0001/liditor](https://github.com/Zhyuan0001/liditor)，便携包见 Releases。
 
 ## 定位与边界
@@ -38,7 +39,7 @@ scripts/            打包（portable/deb）与无 GPU 环境脚本
 docs/               公开文档（Windows 手工验证清单、架构与平台复盘 ARCHITECTURE.md）
 ```
 
-## 功能（0.4.3）
+## 功能（0.4.4）
 
 - **文件与工作区** — 打开文件/文件夹、懒加载文件树（`.gitignore` 感知，跳过隐藏与 `target`/`node_modules`；可按名称/修改时间排序并可选显示文件大小）、
   命令面板“保存全部”（保存所有有路径的脏缓冲，跳过未命名缓冲）、标签页双击关闭、
@@ -61,7 +62,7 @@ docs/               公开文档（Windows 手工验证清单、架构与平台�
   **字体抗锯齿/平滑选择**（`font_smoothing = "auto" | "gray" | "dilated" | "rgb" | "off" | "slug"`，默认跟随系统；`Ctrl+Alt+A` 或设置“字体抗锯齿与平滑”循环切换，写入 `config.toml`）、
   文件类型彩色图标（资源管理器与标签页，可在设置关闭 `file_icons = false`）。
 - **跨平台窗口与性能** — 自绘标题栏（Windows/macOS 由 Rune 接管窗口框架与窗口按钮；Linux 在 Wayland 与 X11 下均去掉系统标题栏、由 Rune 绘制窗口按钮与 5pt 边缘缩放带，标题栏可拖动/双击最大化/右键窗口菜单；`RUNE_LINUX_FRAME=0` 可保留原生框架；左上角品牌与菜单为拖拽区）；
-  磨砂特效默认全平台开启（`glass_effects` 默认 true），每帧按 Rune 实际渲染后端（`Cx::renderer_kind()`）门控：CPU 渲染（软件 Vulkan/lavapipe/WARP 或 CPU-first 阶段）时自动停用磨砂与氛围特效，避免模糊层把窗口交给软件 GPU，硬件 GPU 接管后自动恢复；`LIDITOR_GLASS=on` 可强制开启（截图/视觉检查）；**垂直同步** `vsync`（默认 `true`：帧率跟随显示器刷新率 60/120Hz，空闲不重绘；`false`：不等待垂直消隐、不限帧率但可能撕裂；在设置外观中切换，重启后生效）；
+  磨砂特效默认全平台开启（`glass_effects` 默认 true），每帧按 Rune 实际渲染后端（`Cx::renderer_kind()`）门控：CPU 渲染（软件 Vulkan/lavapipe/WARP 或 CPU-first 阶段）时自动停用磨砂与氛围特效，避免模糊层把窗口交给软件 GPU，硬件 GPU 接管后自动恢复；`LIDITOR_GLASS=on` 可强制开启（截图/视觉检查）；**Windows 11 窗口亚克力背景**（`window_backdrop` 默认 true，设置 → 外观可关，重启生效）：现代风格 + 磨砂开启时以透明 DirectComposition 窗口启动并请求系统 Desktop Acrylic（`WindowBackdrop::Acrylic`），磨砂面板因此能模糊桌面与背后窗口；DWM 接受后 `Cx::window_backdrop().is_active()` 为真，界面自动切到低不透明度（顶栏 0.24、侧栏 0.28、标签栏 0.20、编辑区 0.58、卡片 0.50–0.56）让亚克力透出，设置外观显示“窗口亚克力背景：已生效”，`diag.log` 记录 `window backdrop os_glass=...`；Win10/WARP/X11/无头环境自动回退为不透明界面内玻璃；`LIDITOR_WINDOW_BACKDROP=off` 可临时关闭请求；**垂直同步** `vsync`（默认 `true`：帧率跟随显示器刷新率 60/120Hz，空闲不重绘；`false`：不等待垂直消隐、不限帧率但可能撕裂；在设置外观中切换，重启后生效）；
   Git 全部 CLI 调用在后台单线程执行（`git_worker`，UI 线程零阻塞，非仓库退避 10s）；所有子进程在 Windows 使用 `CREATE_NO_WINDOW`；
   Windows 字体栈默认 Segoe UI / Microsoft YaHei UI / Cascadia Mono / Consolas；URI 键归一化（盘符小写、`%3A`、`\?\`）；图标透明圆角。
 - **诊断日志** — `LIDITOR_DIAG=1` 或 `--diag` 将启动信息、渲染后端切换与慢 poll 阶段耗时写入状态目录 `diag.log`（`LIDITOR_DIAG_FILE` 可指定路径），供 `Windows 真机 30 秒黑匣子` 用；真实帧/交互耗时请用 Rune 自带工具（`RUNE_COMMIT_BUDGET_MS=8`、`RUNE_PERF=1`、`RUNE_FRAME_LOG`）。
@@ -70,7 +71,7 @@ docs/               公开文档（Windows 手工验证清单、架构与平台�
   `style = "classic"`（方正简洁：直角、扁平、高对比、紧凑）；顶栏左上角为折角书页图标 + 菜单（文件/编辑/选择/视图/转到/帮助），
   右侧为预览/设置胶囊按钮；可在设置或命令面板（“切换界面风格”）即时切换并保存。现代风格包含：磨砂玻璃面板
   （顶栏/标签栏/侧栏/状态栏/菜单/设置/预览/模态）、双径向极光氛围背景、连续圆角、柔影与细描边。
-- **特效开关与性能自适应** — 设置“外观”中的“磨砂玻璃与氛围特效”可手动开关（`glass_effects = false` 时保留圆角布局但关闭模糊与极光）；玻璃面板（设置、弹层卡片、菜单、路径弹层）使用更低不透明度 + 更强 `backdrop_blur` + 高光描边 + 顶部渐变高光（`glass_sheen`）与三层极光氛围渐变；查找引用/Peek/代码操作/命令面板/项目搜索/各类输入提示均为浮在编辑器之上的玻璃卡片（浅遮罩，编辑器仍在背后可见，点遮罩或 `Esc` 关闭），不再整页替换编辑器；
+- **特效开关与性能自适应** — 设置“外观”中的“磨砂玻璃与氛围特效”可手动开关（`glass_effects = false` 时保留圆角布局但关闭模糊与极光；旧版 `config.toml` 若仍写着 `glass_effects = false` 请在设置里重新打开）；玻璃面板（顶栏、侧栏、活动栏、标签栏、状态栏、编辑器、菜单、设置弹窗、路径弹层、查找条、浮动卡片）大幅降低不透明度（顶栏 0.42、侧栏 0.42、标签栏 0.42、编辑区 0.66、菜单/卡片 0.64、查找条 0.62；Windows 亚克力生效时再降 0.12–0.22）+ 30–37σ `backdrop_blur` + 高光描边 + 更亮顶部渐变高光（`glass_sheen`）与四层极光氛围渐变（accent/control/success/warning）；查找引用/Peek/代码操作/命令面板/项目搜索/各类输入提示均为浮在编辑器之上的玻璃卡片（浅遮罩，编辑器仍在背后可见，点遮罩或 `Esc` 关闭），不再整页替换编辑器；
   启动时若检测到软件 Vulkan（环境变量指向 lavapipe/llvmpipe）或前 5 帧耗时超过约 420ms，会在当前会话自动降级为无磨砂并提示，
   再次点击开关即可强制开启（不覆盖自动降级标记直到手动开启）。
 - **折叠** — 缩进、Markdown 标题、`#region`/`#endregion` 与 LSP `foldingRange` 合并；
@@ -98,7 +99,7 @@ docs/               公开文档（Windows 手工验证清单、架构与平台�
   **本地分支切换**：点击 SCM 头部当前分支 `⎇ main` 打开分支选择浮层（当前分支置顶、显示 upstream），点击即可 `git switch` 到其他本地分支。
   **范围边界**：只做编辑器内的本地 Git 工作流——状态/暂存（文件/全部/按 hunk）/提交/amend/差异/放弃/blame/历史/本地分支切换；
   不做远程 fetch/pull/push/clone、凭据管理、合并/变基/冲突解决 UI、cherry-pick/revert/stash 栈、图形化分支图、submodule/worktree/LFS。
-- **设置中心** — 两栏式居中模态窗口（`settings`，左栏：搜索框 + 全部/外观/编辑器/Markdown/Git 与 LSP/键位 垂直导航 + 配置提示；右栏：当前分类标题/关闭按钮 + 卡片滚动区；点击遮罩或 `Esc` 关闭；现代风格开启磨砂时为半透明毛玻璃卡片），外观分类含“垂直同步（跟随显示器刷新率）”开关（`vsync`）；
+- **设置中心** — 两栏式居中模态窗口（`settings`，左栏：搜索框 + 全部/外观/编辑器/Markdown/Git 与 LSP/键位 垂直导航 + 配置提示；右栏：当前分类标题/关闭按钮 + 卡片滚动区；点击遮罩或 `Esc` 关闭；现代风格开启磨砂时为半透明毛玻璃卡片），外观分类含“垂直同步（跟随显示器刷新率）”开关（`vsync`）与“窗口亚克力背景（Windows 11）”开关（`window_backdrop`，重启生效）；磨砂开启且系统亚克力生效时显示“窗口亚克力背景：已生效”；
   主题缩略预览卡（迷你编辑器背景/语法色条/强调色 + 深浅标记）、自定义主题区（新建模板 / 导入 VS Code 主题）、界面风格双卡（附说明）、语言、字体、缩放、平滑；换行/Vim/自动保存/修剪/参考线/空白/制表符宽度数字步进器（1–8）；“全部”页底部另有“模块”总览卡片，集中开关 Git blame、Gutter 变更条、LSP 自动启动、文件图标、磨砂玻璃；
   Markdown 四模式卡片；Git blame、gutter 变更条、LSP 自动启动开关与运行中服务器数量；键位编辑器与快捷键帮助入口。
   所有改动即时写回 `config.toml`（保留注释与其他键）。键位编辑器支持录制下一组合键写入 `[keys]`、冲突标记与单条重置。
@@ -151,6 +152,7 @@ git_gutter_marks = true  # gutter Git 新增/修改/删除变更条
 lsp_enabled = true       # 自动启动语言服务器
 glass_effects = true     # 磨砂玻璃/极光特效（默认开；CPU 渲染时自动停用；也可在设置中切换）
 vsync = true             # 垂直同步：true 跟随显示器刷新率（60/120Hz），false 不限帧率（重启生效）
+window_backdrop = true   # Windows 11：透明窗口 + 系统 Desktop Acrylic 背景（重启生效；旧系统自动回退）
 accent = "default"       # 强调色（#RRGGBB 或 default）
 file_icons = true        # 文件类型彩色图标
 font_smoothing = "auto"  # auto | gray | dilated | rgb | off | slug
@@ -203,7 +205,7 @@ lua = "off"
 - 会话、Hot Exit 备份、本地历史位于 `~/.local/state/liditor/`（便携模式下位于 `data/state/`；`LIDITOR_STATE` 指定会话文件路径）。
 - 环境变量：`LIDITOR_ROOT` 打开文件夹；`LIDITOR_DATA` 指定便携数据目录（优先级高于 exe 旁 `data/`）；`EDITOR_ROOT` 等旧变量名仍兼容。
 
-## 已知限制（0.4.3）
+## 已知限制（0.4.4）
 
 - 折叠后的原行号映射、gutter 折叠箭头与点击、`Alt+Click`/`Shift+Alt+拖动` 列选择、gutter Git 变更条、X11 自绘标题栏、无分隔线 gutter 由 `patches/rune/` 的 0001/0002/0003/0004/0005/0006 补丁提供（`scripts/apply-rune-patches.sh` 会应用；未打补丁时退化为旧行为）。
 - Git：按文件/全部/按 hunk 暂存或取消暂存、提交/amend、差异视图、放弃更改确认、gutter 变更条与本地分支切换；未实现按行勾选暂存、图形化提交图、提交历史分页/搜索；提交/amend/blame 依赖本机 `git` 与已配置的作者身份。

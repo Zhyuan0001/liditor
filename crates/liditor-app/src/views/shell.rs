@@ -143,7 +143,7 @@ pub(crate) fn top_bar(s: &App, t: &tok::Theme, insets: rune::ChromeInsets) -> El
         .pr(8.0 + insets.trailing)
         .window_drag();
     bar = if sf.modern && s.glass_on() {
-        bar.fill(p.bg.alpha(0.52)).backdrop_blur(sf.blur * 1.15).border_sides([0.0, 1.0, 1.0, 1.0], p.text.alpha(0.12))
+        bar.fill(p.bg.alpha(if s.os_glass.get() { 0.24 } else { 0.42 })).backdrop_blur(sf.blur * 1.35).border_sides([0.0, 1.0, 1.0, 1.0], p.text.alpha(0.16))
     } else if sf.modern {
         bar.fill(p.surface).border_sides([0.0, 0.0, 1.0, 0.0], p.text.alpha(0.08))
     } else {
@@ -174,7 +174,7 @@ fn tab(s: &App, i: usize, t: &tok::Theme) -> El {
     let on = i == s.active;
     let p = s.palette_colors();
     let sf = s.surface_style();
-    let active_fill = if sf.modern && s.glass_on() { p.bg.alpha(0.68) } else { p.bg };
+    let active_fill = if sf.modern && s.glass_on() { p.bg.alpha(if s.os_glass.get() { 0.58 } else { 0.68 }) } else { p.bg };
     let mut dot = el()
         .size(6.0, 6.0)
         .radius(3.0)
@@ -312,7 +312,7 @@ pub(crate) fn tab_bar(s: &App, t: &tok::Theme) -> El {
     actions = actions.child(new_tab).child(split_right).child(split_down);
     let mut bar = row().key("tab-bar").w_full().h(TAB_H).items_center().gap(2.0).pl(0.0).pr(6.0);
     bar = if sf.modern && s.glass_on() {
-        bar.fill(p.tab_bar.alpha(0.55)).backdrop_blur(sf.blur * 1.15).border_sides([0.0, 0.0, 1.0, 0.0], p.text.alpha(0.08))
+        bar.fill(p.tab_bar.alpha(if s.os_glass.get() { 0.20 } else { 0.42 })).backdrop_blur(sf.blur * 1.35).border_sides([0.0, 0.0, 1.0, 0.0], p.text.alpha(0.12))
     } else if sf.modern {
         bar.fill(p.tab_bar).border_sides([0.0, 0.0, 1.0, 0.0], p.text.alpha(0.06))
     } else {
@@ -395,7 +395,13 @@ pub(crate) fn status_bar(s: &App, t: &tok::Theme, line: usize, column: usize, se
     }
     let Some(d) = s.docs.get(s.active) else {
         let mut bar = row().w_full().h(STATUS_H).items_center().justify_between().padding(6.0).gap(4.0);
-        bar = if sf.modern { bar.fill(p.surface).border_sides([1.0, 0.0, 0.0, 0.0], p.text.alpha(0.06)) } else { bar.fill(t.card).border_sides([1.0, 0.0, 0.0, 0.0], t.card_border) };
+        bar = if sf.modern && s.glass_on() {
+            bar.fill(p.surface.alpha(if s.os_glass.get() { 0.34 } else { 0.72 })).border_sides([1.0, 0.0, 0.0, 0.0], p.text.alpha(0.14))
+        } else if sf.modern {
+            bar.fill(p.surface).border_sides([1.0, 0.0, 0.0, 0.0], p.text.alpha(0.06))
+        } else {
+            bar.fill(t.card).border_sides([1.0, 0.0, 0.0, 0.0], t.card_border)
+        };
         return bar.child(left).child(row().items_center().gap(2.0));
     };
     // Interactive path chip: click opens the breadcrumb/path popover above the status bar.
@@ -480,7 +486,9 @@ pub(crate) fn status_bar(s: &App, t: &tok::Theme, line: usize, column: usize, se
     right = right.child(el().key("status-lang").w(72.0).h(18.0).px(4.0).items_center().justify_end().child(text(&lang).font(type_::SECTION).color(t.text).truncate()));
 
     let mut bar = row().w_full().h(STATUS_H).items_center().justify_between().padding(6.0).gap(4.0);
-    bar = if sf.modern {
+    bar = if sf.modern && s.glass_on() {
+        bar.fill(p.surface.alpha(if s.os_glass.get() { 0.34 } else { 0.72 })).border_sides([1.0, 0.0, 0.0, 0.0], p.text.alpha(0.14))
+    } else if sf.modern {
         bar.fill(p.surface).border_sides([1.0, 0.0, 0.0, 0.0], p.text.alpha(0.06))
     } else {
         bar.fill(t.card).border_sides([1.0, 0.0, 0.0, 0.0], t.card_border)
@@ -519,14 +527,14 @@ pub(crate) fn path_menu_overlay(s: &App, t: &tok::Theme) -> El {
         .padding(7.0)
         .gap(1.0)
         .radius(if sf.modern { sf.radius } else { 8.0 })
-        .fill(if sf.modern && s.glass_on() { p.surface.alpha(0.74) } else if sf.modern { p.surface } else { t.card })
-        .border(1.0, if sf.modern { p.text.alpha(0.16) } else { t.card_border })
-        .shadow(20.0, 40.0, liditor_ui::theme::shadow(&p))
+        .fill(if sf.modern && s.glass_on() { p.surface.alpha(if s.os_glass.get() { 0.54 } else { 0.64 }) } else if sf.modern { p.surface } else { t.card })
+        .border(1.0, if sf.modern { p.text.alpha(0.22) } else { t.card_border })
+        .shadow(22.0, 48.0, liditor_ui::theme::shadow(&p))
         .instant_changes();
     if sf.modern {
         panel = panel.continuous_corners();
         if s.glass_on() {
-            panel = panel.backdrop_blur(sf.blur * 1.25).child(crate::views::glass_sheen(&p, sf.radius));
+            panel = panel.backdrop_blur(sf.blur * 1.5).child(crate::views::glass_sheen(&p, sf.radius));
         }
     }
     panel = panel.child(
@@ -749,14 +757,14 @@ fn menu_panel(s: &App, t: &tok::Theme) -> El {
         .w(252.0)
         .padding(if sf.modern { 7.0 } else { 5.0 })
         .radius(if sf.modern { sf.radius } else { 8.0 })
-        .fill(if sf.modern && s.glass_on() { p.surface.alpha(0.72) } else if sf.modern { p.surface } else { t.card })
-        .border(1.0, if sf.modern { p.text.alpha(0.16) } else { t.card_border })
-        .shadow(20.0, 44.0, liditor_ui::theme::shadow(&p))
+        .fill(if sf.modern && s.glass_on() { p.surface.alpha(if s.os_glass.get() { 0.54 } else { 0.64 }) } else if sf.modern { p.surface } else { t.card })
+        .border(1.0, if sf.modern { p.text.alpha(0.22) } else { t.card_border })
+        .shadow(22.0, 48.0, liditor_ui::theme::shadow(&p))
         .instant_changes();
     if sf.modern {
         panel = panel.continuous_corners();
         if s.glass_on() {
-            panel = panel.backdrop_blur(sf.blur * 1.3).child(crate::views::glass_sheen(&p, sf.radius));
+            panel = panel.backdrop_blur(sf.blur * 1.5).child(crate::views::glass_sheen(&p, sf.radius));
         }
     }
     for row_item in menu::rows(menu) {
