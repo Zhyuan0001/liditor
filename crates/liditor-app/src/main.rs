@@ -50,13 +50,29 @@ fn main() {
     };
     // Draw the titlebar inside the view on every platform: one 32pt band with the brand and
     // menus (drag region) and Rune-drawn caption buttons / macOS traffic lights over the ends.
-    let vsync = liditor_core::config::Config::load().vsync;
-    rune::App::new(spec)
-        .vsync(vsync)
+    let cfg = liditor_core::config::Config::load();
+    let app = rune::App::new(spec)
+        .vsync(cfg.vsync)
         .titlebar(rune::Titlebar::new(views::TOP_H))
         .chrome(rune::Chrome { full_size_content: true, traffic_lights: Some((15.0, 9.0)), drag_regions: true })
         .on_field_menu(|s: &mut App, req, _tx| {
             s.field_menu = Some(req);
-        })
-        .run();
+        });
+    // Windows 11: a transparent DirectComposition window with the OS Desktop Acrylic backdrop lets
+    // frosted panels blur the desktop and other windows behind Liditor. Unsupported systems fall
+    // back to the opaque in-app glass automatically (cx.window_backdrop() stays None).
+    #[cfg(target_os = "windows")]
+    let backdrop_off = std::env::var("LIDITOR_WINDOW_BACKDROP")
+        .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "off" | "0" | "false"));
+    #[cfg(target_os = "windows")]
+    let app = if cfg.style == liditor_core::config::StyleChoice::Modern && cfg.glass_effects && cfg.window_backdrop && !backdrop_off {
+        if diag::enabled() {
+            diag::log("window transparent=true backdrop=Acrylic");
+        }
+        app.window_options(rune::WindowOptions { transparent: true, ..Default::default() })
+            .window_backdrop(rune::WindowBackdrop::Acrylic)
+    } else {
+        app
+    };
+    app.run();
 }

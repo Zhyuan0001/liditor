@@ -15,6 +15,8 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme, view_w: f32, view_h: f32) 
 
     let p = s.palette_colors();
     let sf = s.surface_style();
+    let osg = s.os_glass.get();
+    let glass_panel = sf.modern && s.glass_on();
     let q = s.settings_search.text.trim().to_lowercase();
     let searching = !q.is_empty();
     let hit = |cat: SettingsCat, keys: &[&'static str]| -> bool {
@@ -49,7 +51,7 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme, view_w: f32, view_h: f32) 
             .gap(5.0)
             .padding(9.0)
             .radius(if sf.modern { sf.radius_sm } else { 4.0 })
-            .fill(if sf.modern { p.surface.alpha(0.42) } else { t.bg })
+            .fill(if sf.modern { p.surface.alpha(if glass_panel { 0.30 } else { 0.42 }) } else { t.bg })
             .border(1.0, if sf.modern { p.text.alpha(0.07) } else { t.card_border });
         if sf.modern {
             c = c.continuous_corners();
@@ -110,13 +112,14 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme, view_w: f32, view_h: f32) 
     let show_style = hit(SettingsCat::Appearance, &["settings.style", "style", "风格", "圆角", "现代", "方正", "classic", "modern", "rounded"]);
     let show_glass = hit(SettingsCat::Appearance, &["settings.glass", "glass", "磨砂", "玻璃", "特效", "性能", "模糊", "blur", "performance"]);
     let show_vsync = hit(SettingsCat::Appearance, &["settings.vsync", "vsync", "垂直同步", "帧率", "fps", "刷新率", "120", "60", "frame rate"]);
+    let show_backdrop = hit(SettingsCat::Appearance, &["settings.window_backdrop", "window_backdrop", "亚克力", "acrylic", "mica", "透明", "窗口背景", "backdrop"]);
     let show_accent = hit(SettingsCat::Appearance, &["settings.accent", "accent", "强调色", "配色", "颜色", "color"]);
     let show_file_icons = hit(SettingsCat::Appearance, &["settings.file_icons", "图标", "icon", "icons", "文件图标"]);
     let show_lang = hit(SettingsCat::Appearance, &["settings.language", "language", "语言", "中文", "english"]);
     let show_font = hit(SettingsCat::Appearance, &["settings.font", "font", "字体", "system", "dejavu", "liberation", "noto", "lmmono", "font_primary", "font_fallback", "本机字体", "字体列表", "mono"]);
     let show_zoom = hit(SettingsCat::Appearance, &["settings.zoom", "zoom", "缩放", "settings.ui_density", "density", "密度", "尺寸", "大小", "scale"]);
     let show_aa = hit(SettingsCat::Appearance, &["settings.font_smoothing", "smoothing", "平滑", "抗锯齿", "antialias", "aa"]);
-    if show_theme || show_style || show_glass || show_vsync || show_accent || show_file_icons || show_lang || show_font || show_zoom || show_aa {
+    if show_theme || show_style || show_glass || show_vsync || show_backdrop || show_accent || show_file_icons || show_lang || show_font || show_zoom || show_aa {
         shown_any = true;
         let mut parts: Vec<El> = Vec::new();
 
@@ -315,6 +318,18 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme, view_w: f32, view_h: f32) 
             if auto_off {
                 parts.push(text(s.t("settings.glass_degraded")).font(type_::SECTION).color(p.warning));
             }
+            if s.os_glass.get() {
+                parts.push(text(s.t("settings.window_backdrop_on")).font(type_::SECTION).color(p.success));
+            }
+        }
+        if show_backdrop {
+            let label = format!("{}: {}", s.t("settings.window_backdrop"), s.t(if s.config.window_backdrop { "settings.on" } else { "settings.off" }));
+            parts.push(toggle("set-window-backdrop", label, s.config.window_backdrop, &p, &sf, &|s: &mut App| {
+                s.config.window_backdrop = !s.config.window_backdrop;
+                s.persist("window_backdrop", if s.config.window_backdrop { "true" } else { "false" });
+                s.note = format!("{}: {} — {}", s.t("settings.window_backdrop"), s.t(if s.config.window_backdrop { "settings.on" } else { "settings.off" }), s.t("settings.restart_hint"));
+            }));
+            parts.push(text(s.t("settings.window_backdrop_desc")).font(type_::SECTION).color(t.text_secondary.alpha(0.82)));
         }
         if show_vsync {
             let label = format!("{}: {}", s.t("settings.vsync"), s.t(if s.config.vsync { "settings.on" } else { "settings.off" }));
@@ -919,21 +934,21 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme, view_w: f32, view_h: f32) 
         .w(modal_w)
         .h(modal_h)
         .radius(if sf.modern { sf.radius + 4.0 } else { 8.0 })
-        .fill(if glass { p.surface.alpha(0.68) } else if sf.modern { p.surface } else { t.card })
-        .border(1.0, if sf.modern { p.text.alpha(if glass { 0.18 } else { 0.10 }) } else { t.card_border })
-        .shadow(if glass { 30.0 } else { 20.0 }, if glass { 64.0 } else { 40.0 }, liditor_ui::theme::shadow(&p))
+        .fill(if glass { p.surface.alpha(if osg { 0.46 } else { 0.60 }) } else if sf.modern { p.surface } else { t.card })
+        .border(1.0, if sf.modern { p.text.alpha(if glass { 0.24 } else { 0.10 }) } else { t.card_border })
+        .shadow(if glass { 34.0 } else { 20.0 }, if glass { 72.0 } else { 40.0 }, liditor_ui::theme::shadow(&p))
         .instant_changes();
     if sf.modern {
         panel = panel.continuous_corners();
         if glass {
-            panel = panel.backdrop_blur(sf.blur * 1.45).child(crate::views::glass_sheen(&p, sf.radius + 4.0));
+            panel = panel.backdrop_blur(sf.blur * 1.7).child(crate::views::glass_sheen(&p, sf.radius + 4.0));
         }
     }
 
     // ---- left navigation column
     let mut nav = col().w(nav_w).h_full().shrink().padding(14.0).gap(3.0);
     nav = if sf.modern {
-        nav.fill(p.bg.alpha(if glass { 0.28 } else { 0.35 }))
+        nav.fill(p.bg.alpha(if glass { if osg { 0.20 } else { 0.26 } } else { 0.35 }))
     } else {
         nav.fill(t.bg)
     };

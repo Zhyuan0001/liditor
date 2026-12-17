@@ -154,7 +154,7 @@ pub(crate) fn find_bar(s: &App, t: &tok::Theme) -> El {
         );
 
     let card_radius = if sf.modern { sf.radius_sm } else { 4.0 };
-    let base_fill = if sf.modern && glass { p.surface.alpha(0.92) } else if sf.modern { p.surface } else { t.card };
+    let base_fill = if sf.modern && glass { p.surface.alpha(if s.os_glass.get() { 0.50 } else { 0.62 }) } else if sf.modern { p.surface } else { t.card };
     let mut card = col()
         .key("find-panel")
         .w_full()
@@ -162,13 +162,13 @@ pub(crate) fn find_bar(s: &App, t: &tok::Theme) -> El {
         .padding(6.0)
         .radius(card_radius)
         .fill(base_fill)
-        .border(1.0, if sf.modern { p.text.alpha(0.10) } else { t.card_border })
-        .shadow(10.0, 24.0, theme::shadow(&p))
+        .border(1.0, if sf.modern { p.text.alpha(if glass { 0.22 } else { 0.10 }) } else { t.card_border })
+        .shadow(if glass { 20.0 } else { 10.0 }, if glass { 42.0 } else { 24.0 }, theme::shadow(&p))
         .child(row1);
     if sf.modern {
         card = card.continuous_corners();
         if glass {
-            card = card.backdrop_blur(sf.blur);
+            card = card.backdrop_blur(sf.blur * 1.5).child(crate::views::glass_sheen(&p, card_radius));
         }
     }
     if !has_replace {

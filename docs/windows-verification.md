@@ -242,6 +242,32 @@ Use `liditor-0.4.3-windows-x64-portable.zip` on the same C project from the 0.4.
     surfaces over the aurora background; menu items highlight with the accent colour on hover.
     On WARP/CPU rendering glass still turns off automatically (`已自动降级`).
 
+## 12. 0.4.4 glass check — where the frosted glass went (about 3 minutes)
+
+Use `liditor-0.4.4-windows-x64-portable.zip` on Windows 11 22H2+ with a hardware GPU and the
+modern style.
+
+1. **Make sure glass is on** — Settings (`Ctrl+,`) → 外观: `磨砂玻璃与氛围特效` must be `开`
+   (default since 0.4.3; an old `config.toml` with `glass_effects = false` keeps it off — toggle
+   it). Right below it the new `窗口亚克力背景（Windows 11）` toggle should be `开` and, once the
+   window is focused, the row under 磨砂 shows `窗口亚克力背景：已生效`.
+2. **What you should see** — the window background is translucent and blurred: desktop wallpaper
+   and windows behind Liditor show through the top bar, activity rail, sidebar, tab bar, status
+   bar and the editor (blurred by Windows Desktop Acrylic), with coloured aurora glow bleeding
+   through. Open a menu, the path popover, `Ctrl+F`, `Ctrl+,` and `Shift+F12` references: each
+   floating panel is clearly see-through, blurs the code behind it and has a bright top sheen and
+   border.
+3. **If it still looks flat** — run `liditor.exe --diag`, open Settings briefly, close the app and
+   check `data\state\diag.log`: it should contain `renderer cpu=false`, `window transparent=true
+   backdrop=Acrylic` and `window backdrop os_glass=true`. If `os_glass=false`:
+   - Windows 10 / Remote Desktop / Transparency effects off / Battery Saver / High Contrast:
+     Desktop Acrylic is disabled by Windows, Liditor falls back to the in-app frosted aurora look
+     (still much more see-through than 0.4.3).
+   - Force the in-app look with `set LIDITOR_WINDOW_BACKDROP=off` before launching, or turn
+     `窗口亚克力背景` off in Settings (restart).
+   - On a WARP-only machine (no hardware GPU) the transparent window falls back to in-app glass;
+     keep `glass_effects` on or turn it off for speed.
+
 ## Recording results
 
 Copy this table into the issue or the release notes and fill it in:

@@ -1535,6 +1535,14 @@ CASES = [
         "has": ['"key": "status-path"'],
     },
     {
+        "name": "window acrylic backdrop toggle is searchable in settings and persists",
+        "events": [key(",", 0.2, cmd=True), typed("亚克力", 0.55), click("set-window-backdrop", 1.1)],
+        "at": 1.6,
+        "zh": True,
+        "config_written": ['window_backdrop = "false"'],
+        "has": ['"key": "set-window-backdrop"'],
+    },
+    {
         "name": "vsync toggle is searchable in settings and persists",
         "events": [key(",", 0.2, cmd=True), click("settings-search", 0.5), typed("vsync", 0.7), click("set-vsync", 1.2)],
         "at": 1.7,

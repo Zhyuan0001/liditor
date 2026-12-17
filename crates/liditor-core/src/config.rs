@@ -331,6 +331,10 @@ pub struct Config {
     /// Present frames in sync with the display refresh (on) or without waiting for vblank (off,
     /// uncapped frame rate; may tear). Read at startup.
     pub vsync: bool,
+    /// On Windows 11, open a transparent DirectComposition window with the OS Desktop Acrylic
+    /// backdrop behind the app so the frosted glass also blurs the desktop/windows behind it.
+    /// Read at startup; unsupported systems fall back to the opaque in-app glass.
+    pub window_backdrop: bool,
     /// Custom accent colour as `#RRGGBB`; `None` keeps the theme's own accent.
     pub accent: Option<String>,
     /// Colored file-type badges in the explorer and tabs.
@@ -389,6 +393,7 @@ impl Default for Config {
             // (`glass_on`), so software/WARP machines fall back to flat surfaces automatically.
             glass_effects: true,
             vsync: true,
+            window_backdrop: true,
             accent: None,
             file_icons: true,
             font_smoothing: None,
@@ -558,6 +563,7 @@ impl Config {
                 ("", "lsp_enabled") => c.lsp_enabled = parse_bool(val, true),
                 ("", "glass_effects") => c.glass_effects = parse_bool(val, true),
                 ("", "vsync") => c.vsync = parse_bool(val, true),
+                ("", "window_backdrop") => c.window_backdrop = parse_bool(val, true),
                 ("", "accent") => {
                     c.accent = (!val.is_empty() && !val.eq_ignore_ascii_case("default")).then(|| val.to_string());
                 }
@@ -1016,9 +1022,11 @@ lua = "off"
         assert!(!cfg.lsp_enabled);
         assert!(cfg.glass_effects);
         assert!(cfg.vsync);
-        let cfg2 = Config::parse("glass_effects = false\naccent = \"#BF5AF2\"\nfile_icons = false\nvsync = false\n");
+        assert!(cfg.window_backdrop);
+        let cfg2 = Config::parse("glass_effects = false\naccent = \"#BF5AF2\"\nfile_icons = false\nvsync = false\nwindow_backdrop = false\n");
         assert!(!cfg2.glass_effects);
         assert!(!cfg2.vsync);
+        assert!(!cfg2.window_backdrop);
         assert_eq!(cfg2.accent.as_deref(), Some("#BF5AF2"));
         assert!(!cfg2.file_icons);
         assert_eq!(Config::parse("accent = default\n").accent, None);
