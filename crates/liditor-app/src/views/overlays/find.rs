@@ -119,6 +119,7 @@ pub(crate) fn find_bar(s: &App, t: &tok::Theme) -> El {
                 .center()
                 .hover_fill(if sf.modern { p.text.alpha(0.08) } else { t.hover })
                 .child(text("↑").color(t.text_secondary))
+                .help(format!("{} (Shift+Enter)", s.t("find.prev")))
                 .on_press(|s: &mut App| s.step_find(-1)),
         )
         .child(
@@ -131,6 +132,7 @@ pub(crate) fn find_bar(s: &App, t: &tok::Theme) -> El {
                 .center()
                 .hover_fill(if sf.modern { p.text.alpha(0.08) } else { t.hover })
                 .child(text("↓").color(t.text_secondary))
+                .help(format!("{} (Enter)", s.t("find.next")))
                 .on_press(|s: &mut App| s.step_find(1)),
         )
         .child(
@@ -143,6 +145,7 @@ pub(crate) fn find_bar(s: &App, t: &tok::Theme) -> El {
                 .center()
                 .hover_fill(if sf.modern { p.text.alpha(0.08) } else { t.hover })
                 .child(text("×").font(type_::LABEL).color(t.text_secondary))
+                .help(format!("{} (Esc)", s.t("common.close")))
                 .on_press_tx(|s: &mut App, tx: &mut rune::Tx| {
                     s.remember_find_query();
                     s.find = None;

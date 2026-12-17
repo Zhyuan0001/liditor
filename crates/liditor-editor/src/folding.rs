@@ -20,8 +20,9 @@ pub fn fold_replacements(text: &str, state: &FoldState, ranges: &[FoldRange]) ->
     let mut out = Vec::new();
     for hidden in collapsed {
         // The header end is the byte just before the hidden range: the newline of the header.
-        // Find the header line start so an empty header line still maps to a valid span.
-        let header_line = starts.partition_point(|&s| s < hidden.start).saturating_sub(2);
+        // `hidden.start` is `starts[header_line + 1]`, so the partition point (the number of
+        // starts before it) is one past the header line.
+        let header_line = starts.partition_point(|&s| s < hidden.start).saturating_sub(1);
         let header_end = starts.get(header_line + 1).copied().map(|s| s.saturating_sub(1)).unwrap_or(0).max(starts.get(header_line).copied().unwrap_or(0));
         let has_next_line = hidden.end < text.len();
         let replacement = if has_next_line { format!("{FOLD_MARKER}\n") } else { FOLD_MARKER.to_string() };
@@ -86,6 +87,25 @@ mod tests {
         assert_eq!(reps.len(), 1);
         assert_eq!(reps[0].1, " …");
         assert_eq!(&text[..reps[0].0.start], "head");
+    }
+
+    #[test]
+    fn fold_starting_after_the_first_line_keeps_its_header() {
+        let text = "intro\nhead {\n  a\n  b\n}\nnext\n";
+        let ranges = vec![FoldRange { start_line: 1, end_line: 3, kind: FoldKind::Indent }];
+        let mut st = FoldState::new();
+        st.collapse(1);
+        let reps = fold_replacements(text, &st, &ranges);
+        assert_eq!(reps.len(), 1);
+        let (range, marker) = &reps[0];
+        assert!(text[..range.start].ends_with("head {"), "replacement must start after the header line");
+        assert!(text[range.end..].starts_with("}\nnext\n"));
+        assert_eq!(marker, " …\n");
+        let mut shown = text.to_string();
+        for (r, m) in reps.iter().rev() {
+            shown.replace_range(r.clone(), m);
+        }
+        assert_eq!(shown, "intro\nhead { …\n}\nnext\n");
     }
 
     #[test]

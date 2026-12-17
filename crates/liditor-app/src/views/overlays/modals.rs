@@ -11,13 +11,40 @@ use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, el, row, text, text_input};
 
 use crate::app::App;
 use crate::files::{self, fs_prompt_title};
-use crate::views::{PROBLEMS_H, modal_card};
+use crate::views::{PROBLEMS_H, STATUS_H, TOP_H, modal_card};
 
 // ---------------------------------------------------------------- small prompts
 
+/// A floating glass card over the still-visible editor: a soft scrim (click to dismiss) with the
+/// card centered horizontally near the top, like VS Code's quick input.
+pub(crate) fn floating_layer(s: &App, card: El) -> El {
+    let p = s.palette_colors();
+    let area_h = (s.view_h.get() - TOP_H - STATUS_H).max(120.0);
+    col()
+        .w_full()
+        .h_full()
+        .items_center()
+        .justify_start()
+        .pt((area_h * 0.08).clamp(14.0, 64.0))
+        .child(
+            el()
+                .key("overlay-scrim")
+                .absolute(0.0, 0.0)
+                .w_full()
+                .h_full()
+                .fill(liditor_ui::theme::scrim_soft(&p))
+                .on_press(|s: &mut App| s.dismiss_overlay()),
+        )
+        .child(card)
+}
+
 fn centered_panel(s: &App, t: &tok::Theme, width: f32, child: El) -> El {
-    let _ = s;
-    col().grow(1.0).h_full().fill(t.bg).padding(24.0).items_center().child(modal_card(width, t, s).child(child))
+    floating_layer(s, modal_card(width, t, s).child(child))
+}
+
+/// Available height for a scrolling list inside a floating card.
+fn list_height(s: &App, reserve: f32, max: f32) -> f32 {
+    (s.view_h.get() - TOP_H - STATUS_H - reserve).clamp(96.0, max)
 }
 
 pub(crate) fn goto_view(s: &App, t: &tok::Theme) -> El {
@@ -144,7 +171,7 @@ pub(crate) fn fs_prompt_view(s: &App, t: &tok::Theme) -> El {
     let title = fs_prompt_title(s.lang, p.kind);
     let target = p.target.to_string_lossy().to_string();
     let mut body = col()
-        .w(520.0)
+        .w_full()
         .gap(8.0)
         .child(text(title).font(type_::SECTION).color(t.text_secondary))
         .child(
@@ -212,7 +239,8 @@ pub(crate) fn fs_prompt_view(s: &App, t: &tok::Theme) -> El {
                 }),
         )
     };
-    col().grow(1.0).h_full().fill(t.bg).padding(24.0).items_center().child(body)
+    let body = body.w_full();
+    floating_layer(s, modal_card(520.0, t, s).child(body))
 }
 
 pub(crate) fn rename_prompt_view(s: &App, t: &tok::Theme) -> El {
@@ -326,7 +354,9 @@ pub(crate) fn locations_view(s: &App, t: &tok::Theme) -> El {
                 .gap(8.0)
                 .padding(6.0)
                 .radius(4.0)
-                .fill(if on { p.accent.alpha(0.18) } else { t.card })
+                .fill(if on { p.accent.alpha(0.18) } else { p.accent.alpha(0.0) })
+                .hover_fill(p.accent.alpha(0.14))
+                .motion(rune::Spring::NONE)
                 .child(text(&name).font(type_::LABEL).color(t.text))
                 .child(text(&dir).font(type_::SECTION).color(t.text_secondary).grow(1.0))
                 .child(text(&position).font(type_::SECTION).color(p.accent))
@@ -343,8 +373,8 @@ pub(crate) fn locations_view(s: &App, t: &tok::Theme) -> El {
                 .child(text(s.t(list.title_key)).font(type_::SECTION).color(t.text_secondary))
                 .child(text(format!("{}  ·  Esc", list.items.len())).font(type_::SECTION).color(t.text_secondary)),
         )
-        .child(col().key("locations-list").w_full().h(360.0).scroll(ScrollSpec { stick_bottom: false }).child(rows));
-    col().grow(1.0).h_full().fill(liditor_ui::theme::scrim(&s.palette_colors())).padding(16.0).items_center().child(panel)
+        .child(col().key("locations-list").w_full().h(((list.items.len().min(12) as f32) * 27.0 + 6.0).clamp(56.0, list_height(s, 140.0, 360.0))).scroll(ScrollSpec { stick_bottom: false }).child(rows));
+    floating_layer(s, panel)
 }
 
 pub(crate) fn peek_view(s: &App, t: &tok::Theme) -> El {
@@ -383,13 +413,15 @@ pub(crate) fn peek_view(s: &App, t: &tok::Theme) -> El {
                         .radius(4.0)
                         .center()
                         .fill(t.control_off)
+                        .hover_fill(t.hover)
+                        .motion(rune::Spring::NONE)
                         .child(text(s.t("common.close")).font(type_::SECTION).color(t.text))
                         .on_press(|s: &mut App| s.peek = None),
                 ),
         )
-        .child(col().key("peek-lines").w_full().h(340.0).scroll(ScrollSpec { stick_bottom: false }).child(lines))
+        .child(col().key("peek-lines").w_full().h(((peek.lines.len().min(16) as f32) * 22.0 + 10.0).clamp(70.0, list_height(s, 150.0, 340.0))).scroll(ScrollSpec { stick_bottom: false }).child(lines))
         .child(text(format!("{}  ·  Esc", files::pretty(&peek.loc.path, &s.root))).font(type_::SECTION).color(t.text_secondary));
-    col().grow(1.0).h_full().fill(liditor_ui::theme::scrim(&s.palette_colors())).padding(16.0).items_center().child(panel)
+    floating_layer(s, panel)
 }
 
 pub(crate) fn code_actions_view(s: &App, t: &tok::Theme) -> El {
@@ -427,7 +459,7 @@ pub(crate) fn code_actions_view(s: &App, t: &tok::Theme) -> El {
                 .child(text("Esc").font(type_::SECTION).color(t.text_secondary)),
         )
         .child(rows);
-    col().grow(1.0).h_full().fill(liditor_ui::theme::scrim(&s.palette_colors())).padding(16.0).items_center().child(panel)
+    floating_layer(s, panel)
 }
 
 pub(crate) fn diff_view(s: &App, k: &rune_kit::Kit, t: &tok::Theme) -> El {
@@ -559,7 +591,7 @@ pub(crate) fn branches_view(s: &App, t: &tok::Theme) -> El {
                     ),
             )
             .child(text(s.t("branches.hint")).font(type_::SECTION).color(t.text_secondary))
-            .child(col().key("branches-list").w_full().h(220.0).scroll(ScrollSpec { stick_bottom: false }).child(rows)),
+            .child(col().key("branches-list").w_full().h(((list.len().min(8) as f32) * 28.0 + 6.0).clamp(64.0, 220.0)).scroll(ScrollSpec { stick_bottom: false }).child(rows)),
     )
 }
 
@@ -614,8 +646,8 @@ pub(crate) fn history_view(s: &App, t: &tok::Theme) -> El {
                 .child(text(&title).font(type_::SECTION).color(t.text_secondary))
                 .child(text("Esc").font(type_::SECTION).color(t.text_secondary)),
         )
-        .child(col().key("history-list").w_full().h(360.0).scroll(ScrollSpec { stick_bottom: false }).child(rows));
-    col().grow(1.0).h_full().fill(liditor_ui::theme::scrim(&s.palette_colors())).padding(16.0).items_center().child(panel)
+        .child(col().key("history-list").w_full().h(((s.history.as_ref().map_or(3, |h| h.entries.len()).min(12) as f32) * 27.0 + 6.0).clamp(64.0, list_height(s, 140.0, 360.0))).scroll(ScrollSpec { stick_bottom: false }).child(rows));
+    floating_layer(s, panel)
 }
 
 // ---------------------------------------------------------------- problems
@@ -769,7 +801,7 @@ pub(crate) fn git_discard_view(s: &App, t: &tok::Theme) -> El {
         list = list.child(text(format!("… +{}", count - 8)).font(type_::SECTION).color(t.text_secondary));
     }
     let body = col()
-        .w(460.0)
+        .w_full()
         .gap(8.0)
         .child(text(s.t("git.discard_title")).font(type_::SECTION).color(t.text_secondary))
         .child(text(s.t("git.discard_body")).font(type_::LABEL).color(t.text))
@@ -806,7 +838,7 @@ pub(crate) fn git_discard_view(s: &App, t: &tok::Theme) -> El {
                         .on_press(|s: &mut App| s.git_confirm_discard()),
                 ),
         );
-    col().grow(1.0).h_full().fill(t.bg).padding(24.0).items_center().child(body)
+    floating_layer(s, modal_card(480.0, t, s).child(body))
 }
 
 // ---------------------------------------------------------------- keymap editor
@@ -883,14 +915,10 @@ pub(crate) fn keymap_view(s: &App, t: &tok::Theme) -> El {
     }
     let hint = if s.key_record.is_some() { s.t("keymap.recording").to_string() } else { s.t("keymap.hint").to_string() };
     let hint_color = if s.key_record.is_some() { p.accent } else { t.text_secondary };
-    col()
+    let card = col()
         .key("keymap")
         .w_full()
-        .grow(1.0)
-        .h_full()
-        .padding(28.0)
         .gap(8.0)
-        .fill(t.bg)
         .child(
             row()
                 .w_full()
@@ -913,7 +941,8 @@ pub(crate) fn keymap_view(s: &App, t: &tok::Theme) -> El {
                 ),
         )
         .child(text(hint).font(type_::SECTION).color(hint_color))
-        .child(col().key("keymap-scroll").w_full().grow(1.0).scroll(ScrollSpec { stick_bottom: false }).child(list))
+        .child(col().key("keymap-scroll").w_full().h(list_height(s, 150.0, 380.0)).scroll(ScrollSpec { stick_bottom: false }).child(list));
+    floating_layer(s, modal_card(660.0, t, s).child(card))
 }
 
 // ---------------------------------------------------------------- settings

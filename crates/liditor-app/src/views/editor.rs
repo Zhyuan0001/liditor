@@ -7,7 +7,6 @@ use rune::{El, ScrollSpec, col, el, row, text};
 use rune_kit::{CodeEditor, Kit, Markdown};
 
 use crate::app::App;
-use crate::files;
 use crate::keys;
 use crate::vim_ops::VimMode;
 
@@ -347,11 +346,12 @@ pub(crate) fn welcome(s: &App, t: &tok::Theme, pane_h: f32) -> El {
         .h(pane_h)
         .fill(t.bg)
         .items_center()
-        .pt((pane_h * 0.10).clamp(18.0, 120.0))
+        .pt((pane_h * 0.06).clamp(12.0, 96.0))
         .child(
             col()
                 .w(440.0)
                 .gap(0.0)
+                .child(el().size(46.0, 46.0).mb(8.0).pixels(&crate::brand::logo()))
                 .child(text("Liditor").font(type_::TITLE).color(t.text))
                 .child(
                     text(format!("{} {}", s.t("welcome.version"), env!("CARGO_PKG_VERSION")))
@@ -359,7 +359,12 @@ pub(crate) fn welcome(s: &App, t: &tok::Theme, pane_h: f32) -> El {
                         .color(t.text_secondary)
                         .padding(2.0),
                 )
-                .child(spacer(14.0))
+                .child(if s.docs.is_empty() {
+                    text(s.t("welcome.all_closed")).font(type_::SECTION).color(p.accent).padding(4.0)
+                } else {
+                    text("").font(type_::SECTION).h(0.0)
+                })
+                .child(spacer(12.0))
                 .child(text(s.t("welcome.start")).font(type_::SECTION).color(t.text_secondary).padding(4.0))
                 .child(settings)
                 .child(new_file)
@@ -374,53 +379,9 @@ pub(crate) fn welcome(s: &App, t: &tok::Theme, pane_h: f32) -> El {
         )
 }
 
-/// The breadcrumbs bar above the editor: folder path, file name and the symbol trail of the
-/// caret line (from the Outline: Markdown headings or language-server document symbols).
-/// Markdown buffers also get the four view-mode icons at the right end.
-pub(crate) fn breadcrumbs(s: &App, t: &tok::Theme) -> El {
-    let Some(d) = s.docs.get(s.active) else { return el().w_full().h(0.0) };
-    if d.path.is_none() && !d.is_markdown() {
-        return el().w_full().h(0.0);
-    }
-    let p = s.palette_colors();
-    let mut crumbs: Vec<String> = Vec::new();
-    if let Some(path) = d.path.as_ref() {
-        crumbs.push(s.root.file_name().and_then(|n| n.to_str()).unwrap_or("workspace").to_string());
-        let rel = files::pretty(path, &s.root);
-        let parts: Vec<&str> = rel.split('/').filter(|x| !x.is_empty()).collect();
-        for (i, part) in parts.iter().enumerate() {
-            if i + 1 == parts.len() {
-                break;
-            }
-            crumbs.push((*part).to_string());
-        }
-    }
-    crumbs.push(d.name.clone());
-    let trail = s.symbol_trail();
-    let mut crumbs_row = row().items_center().gap(4.0).grow(1.0).min_w(0.0);
-    let total = crumbs.len() + trail.len();
-    let mut idx = 0usize;
-    for c in crumbs.iter().chain(trail.iter()) {
-        crumbs_row = crumbs_row.child(
-            text(c)
-                .font(type_::SECTION)
-                .color(if idx + 1 == total { t.text } else { t.text_secondary }),
-        );
-        if idx + 1 < total {
-            crumbs_row = crumbs_row.child(text("›").font(type_::SECTION).color(p.accent.alpha(0.8)));
-        }
-        idx += 1;
-    }
-    let mut row_el = row().key("breadcrumbs").w_full().shrink().min_w(0.0).h(24.0).items_center().gap(4.0).padding(10.0).fill(t.bg).child(crumbs_row);
-    if d.is_markdown() {
-        row_el = row_el.child(md_view_icons(s, t));
-    }
-    row_el
-}
-
-/// The four Markdown layout buttons (source / live edit / split / preview) shown at the right
-/// end of the breadcrumb bar; the active mode is highlighted and clicking persists it.
-fn md_view_icons(s: &App, t: &tok::Theme) -> El {
+/// The four Markdown layout buttons (source / live edit / split / preview) shown in the tab bar
+/// for Markdown buffers; the active mode is highlighted and clicking persists it.
+pub(crate) fn md_view_icons(s: &App, t: &tok::Theme) -> El {
     use liditor_core::config::MarkdownMode;
     let p = s.palette_colors();
     let sf = s.surface_style();
@@ -446,6 +407,7 @@ fn md_view_icons(s: &App, t: &tok::Theme) -> El {
             .border(1.0, if active { p.accent } else { p.accent.alpha(0.0) })
             .hover_fill(if active { p.accent.alpha(0.30) } else { p.text.alpha(0.08) })
             .child(text(glyph).font(type_::SECTION).color(if active { p.accent } else { t.text_secondary }))
+            .help(label.to_string())
             .on_press(move |s: &mut App| s.set_md_mode(mode));
         group = group.child(button);
     }
@@ -559,6 +521,7 @@ pub(crate) fn pane_header(s: &App, idx: usize, t: &tok::Theme) -> El {
         .hover_fill(p.text.alpha(0.12))
         .motion(rune::Spring::NONE)
         .child(rune::icon(&liditor_ui::icons::CLOSE, 12.0).color(t.text_secondary))
+        .help(s.t("close split").to_string())
         .on_press(|s: &mut App| s.close_split());
     r.child(close).on_press(move |s: &mut App| {
         if idx < s.docs.len() && s.split == Some(idx) {

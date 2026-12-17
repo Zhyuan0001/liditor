@@ -133,10 +133,21 @@ pub(crate) fn on_key(s: &mut App, e: &KeyEvent, tx: &mut Tx) -> bool {
     // 3. Overlay dismiss keys (the overlay inputs handle their own typing/Escape; these cover
     //    just the mouse-driven ones).
     if matches!(e.key, Key::Escape) {
+        if s.path_menu {
+            s.path_menu = false;
+            return true;
+        }
+        if s.settings_open {
+            s.settings_open = false;
+            return true;
+        }
         if s.completions.take().is_some() {
             return true;
         }
         if s.hover.take().is_some() {
+            return true;
+        }
+        if s.branches.take().is_some() {
             return true;
         }
         if s.peek.take().is_some() {
@@ -324,9 +335,13 @@ pub(crate) fn on_key(s: &mut App, e: &KeyEvent, tx: &mut Tx) -> bool {
         }
     }
     if ctrl_char(e, ',') && !e.mods.shift && !e.mods.alt {
-        s.settings_open = !s.settings_open;
+        let opening = !s.settings_open;
+        s.settings_open = opening;
         s.menu = None;
         s.help_open = false;
+        if opening {
+            s.request_focus("settings-search");
+        }
         return true;
     }
     if (e.mods.cmd || e.mods.ctrl) && e.mods.alt {

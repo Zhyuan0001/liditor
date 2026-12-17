@@ -11,28 +11,71 @@ use liditor_ui::theme;
 use crate::app::App;
 use crate::files::{FsKind, is_text_file, name_of, size_label, sort_tree_entries};
 
-/// Crisp 16 px SVG file-type icon tinted by language family.
-pub(crate) fn file_badge(name: &str, p: &theme::Palette, _sf: &theme::Surface) -> El {
-    let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
-    let (glyph, color): (&'static rune::Icon, rune::Color) = match ext.as_str() {
-        "rs" => (&glyphs::FILE_CODE, p.warning),
-        "py" | "pyi" => (&glyphs::FILE_CODE, p.success),
-        "c" | "h" | "cpp" | "cc" | "cxx" | "hpp" | "hh" | "java" | "kt" | "cs" | "swift" | "m" | "mm" => {
-            (&glyphs::FILE_CODE, p.info)
-        }
-        "js" | "mjs" | "cjs" | "jsx" => (&glyphs::FILE_CODE, p.warning),
-        "ts" | "tsx" => (&glyphs::FILE_CODE, p.info),
-        "go" => (&glyphs::FILE_CODE, p.info),
-        "sh" | "bash" | "zsh" | "ps1" => (&glyphs::FILE_CODE, p.success),
-        "html" | "htm" => (&glyphs::FILE_TEXT, p.error),
-        "css" | "scss" | "less" => (&glyphs::FILE_TEXT, p.accent),
-        "md" | "markdown" => (&glyphs::FILE_TEXT, p.info),
-        "json" | "jsonc" | "toml" | "yaml" | "yml" | "lock" => (&glyphs::FILE_TEXT, p.warning),
-        "txt" | "log" | "csv" | "env" => (&glyphs::FILE_TEXT, p.muted),
-        "png" | "jpg" | "jpeg" | "gif" | "svg" | "webp" | "bmp" | "ico" => (&glyphs::FILE_IMAGE, p.control),
-        _ => (&glyphs::FILE, p.muted),
+/// Colored 16 px file-type badge: a two-letter language mark on a tinted chip, so C, H, C++,
+/// Python, Rust, JS/TS, Markdown, JSON or TOML files are told apart at a glance.
+pub(crate) fn file_badge(name: &str, p: &theme::Palette, sf: &theme::Surface) -> El {
+    let lower = name.to_ascii_lowercase();
+    if matches!(lower.as_str(), "png" | "jpg" | "jpeg" | "gif" | "svg" | "webp" | "bmp" | "ico" | "tif" | "tiff") {
+        return el().size(16.0, 16.0).center().child(rune::icon(&glyphs::FILE_IMAGE, 15.0).color(p.control));
+    }
+    let ext = lower.rsplit('.').next().unwrap_or("");
+    let hue = |l_dark: f32, l_light: f32, c: f32, h: f32| rune::oklcha(if p.dark { l_dark } else { l_light }, c, h, 1.0);
+    let blue = hue(0.78, 0.56, 0.15, 255.0);
+    let cyan = hue(0.80, 0.58, 0.12, 205.0);
+    let green = hue(0.80, 0.56, 0.15, 145.0);
+    let amber = hue(0.83, 0.60, 0.14, 85.0);
+    let orange = hue(0.78, 0.58, 0.16, 50.0);
+    let red = hue(0.72, 0.55, 0.17, 25.0);
+    let pink = hue(0.75, 0.55, 0.17, 350.0);
+    let magenta = hue(0.74, 0.54, 0.17, 325.0);
+    let purple = hue(0.74, 0.54, 0.16, 295.0);
+    let teal = hue(0.80, 0.56, 0.12, 170.0);
+    let (label, color): (&str, rune::Color) = match ext {
+        "c" => ("C", blue),
+        "h" => ("H", cyan),
+        "cpp" | "cc" | "cxx" | "c++" => ("C+", magenta),
+        "hpp" | "hh" | "hxx" => ("H+", purple),
+        "py" | "pyi" => ("Py", green),
+        "rs" => ("Rs", orange),
+        "js" | "mjs" | "cjs" | "jsx" => ("Js", amber),
+        "ts" | "tsx" => ("Ts", blue),
+        "go" => ("Go", cyan),
+        "java" | "kt" | "kts" => ("Ja", red),
+        "cs" => ("C#", purple),
+        "swift" => ("Sw", orange),
+        "m" | "mm" => ("Ob", cyan),
+        "sh" | "bash" | "zsh" => ("Sh", green),
+        "ps1" => ("PS", blue),
+        "bat" | "cmd" => ("Bt", teal),
+        "html" | "htm" => ("<>", orange),
+        "css" | "scss" | "sass" | "less" => ("#", pink),
+        "md" | "markdown" | "mdx" => ("Md", blue),
+        "json" | "jsonc" => ("{}", amber),
+        "toml" => ("Tm", orange),
+        "yaml" | "yml" => ("Ym", red),
+        "xml" => ("Xm", orange),
+        "ini" | "cfg" | "conf" | "env" | "properties" => ("Cf", teal),
+        "txt" | "log" => ("Tx", p.muted),
+        "csv" | "tsv" => ("Cv", green),
+        "lock" => ("Lk", p.muted),
+        "cmake" | "uvprojx" | "uvoptx" | "uvproj" => ("CM", cyan),
+        "ld" | "sct" | "icf" => ("Ld", cyan),
+        "s" | "asm" => ("As", amber),
+        "pdf" => ("Pd", red),
+        "zip" | "7z" | "rar" | "tar" | "gz" | "xz" => ("Zp", amber),
+        "exe" | "dll" | "so" | "a" | "lib" | "o" | "obj" | "bin" | "elf" | "hex" => ("Bn", p.muted),
+        _ => ("Fl", p.muted),
     };
-    el().size(16.0, 16.0).center().child(rune::icon(glyph, 15.0).color(color))
+    let _ = teal;
+    let _ = pink;
+    let badge = el()
+        .size(16.0, 16.0)
+        .radius(if sf.modern { 4.0 } else { 2.5 })
+        .center()
+        .fill(color.alpha(if p.dark { 0.20 } else { 0.14 }))
+        .border(1.0, color.alpha(0.45))
+        .child(text(label).font(type_::MONO_CAPTION).color(color));
+    if sf.modern { badge.continuous_corners() } else { badge }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -108,14 +151,77 @@ where
         .hover_fill(p.text.alpha(0.10))
         .motion(rune::Spring::NONE)
         .child(rune::icon(glyph, 14.0).color(t.text_secondary))
+        .help(label.to_string())
         .on_press_tx(f)
 }
 
+/// The slim activity rail at the far left (Explorer / Outline / Source Control). It stays
+/// visible when the sidebar is collapsed so the sidebar can always be reopened from there.
+pub(crate) fn activity_rail(s: &App, t: &tok::Theme) -> El {
+    let p = s.palette_colors();
+    let sf = s.surface_style();
+    let entries: [(&str, SidebarTab, &'static rune::Icon, &'static str); 3] = [
+        ("rail-explorer", SidebarTab::Explorer, &liditor_ui::icons::SIDEBAR, "rail.explorer"),
+        ("rail-outline", SidebarTab::Outline, &liditor_ui::icons::OUTLINE, "rail.outline"),
+        ("rail-scm", SidebarTab::SourceControl, &liditor_ui::icons::BRANCH, "rail.scm"),
+    ];
+    let mut rail = col().key("activity-rail").w(36.0).h_full().items_center().pt(6.0).gap(4.0);
+    rail = if sf.modern && s.glass_on() {
+        rail.fill(p.bg.alpha(0.50)).backdrop_blur(sf.blur).border_sides([0.0, 0.0, 1.0, 0.0], p.text.alpha(0.06))
+    } else if sf.modern {
+        rail.fill(p.bg).border_sides([0.0, 0.0, 1.0, 0.0], p.text.alpha(0.07))
+    } else {
+        rail.fill(t.card).border_sides([0.0, 0.0, 1.0, 0.0], t.card_border)
+    };
+    for (key, tab, glyph, help_key) in entries {
+        let active = s.sidebar_open && s.sidebar_tab == tab;
+        let mut btn = el()
+            .key(key)
+            .role("button")
+            .label(s.t(help_key))
+            .size(32.0, 32.0)
+            .radius(if sf.modern { sf.radius_xs } else { 4.0 })
+            .center()
+            .fill(if active { p.accent.alpha(if p.dark { 0.18 } else { 0.12 }) } else { p.text.alpha(0.0) })
+            .hover_fill(if active { p.accent.alpha(if p.dark { 0.24 } else { 0.16 }) } else { p.text.alpha(0.08) })
+            .motion(rune::Spring::NONE)
+            .child(rune::icon(glyph, 17.0).color(if active { p.accent } else { t.text_secondary }))
+            .help(s.t(help_key).to_string())
+            .on_press(move |s: &mut App| {
+                if s.sidebar_open && s.sidebar_tab == tab {
+                    s.sidebar_open = false;
+                } else {
+                    s.sidebar_tab = tab;
+                    s.sidebar_open = true;
+                }
+            });
+        if sf.modern {
+            btn = btn.continuous_corners();
+        }
+        rail = rail.child(btn);
+    }
+    rail
+}
+
 pub(crate) fn sidebar(s: &App, t: &tok::Theme, width: f32) -> El {
-    let mut tabs = row().w_full().h(28.0).items_center().gap(2.0).padding(6.0);
+    let mut tabs = row().w_full().h(30.0).items_center().gap(2.0).px(6.0);
     for tab in SidebarTab::ALL {
         tabs = tabs.child(tab_button(s, tab, t));
     }
+    let collapse = el()
+        .key("sidebar-toggle")
+        .role("button")
+        .label(s.t("sidebar.collapse"))
+        .size(22.0, 22.0)
+        .radius(4.0)
+        .center()
+        .fill(s.palette_colors().text.alpha(0.0))
+        .hover_fill(s.palette_colors().text.alpha(0.10))
+        .motion(rune::Spring::NONE)
+        .child(rune::icon(&liditor_ui::icons::SIDE_COLLAPSE, 14.0).color(t.text_secondary))
+        .help(s.t("sidebar.collapse_tip").to_string())
+        .on_press(|s: &mut App| s.sidebar_open = false);
+    tabs = tabs.child(collapse);
 
     let content = match s.sidebar_tab {
         SidebarTab::Explorer => explorer(s, t),

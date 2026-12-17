@@ -328,6 +328,9 @@ pub struct Config {
     pub lsp_enabled: bool,
     /// Frosted-glass panels, ambient gradients and other modern surface effects.
     pub glass_effects: bool,
+    /// Present frames in sync with the display refresh (on) or without waiting for vblank (off,
+    /// uncapped frame rate; may tear). Read at startup.
+    pub vsync: bool,
     /// Custom accent colour as `#RRGGBB`; `None` keeps the theme's own accent.
     pub accent: Option<String>,
     /// Colored file-type badges in the explorer and tabs.
@@ -382,9 +385,10 @@ impl Default for Config {
             git_blame: true,
             git_gutter_marks: true,
             lsp_enabled: true,
-            // Frosted glass defaults off on Windows: WARP/old iGPU machines can stutter;
-            // users with a real GPU can switch it on in Settings.
-            glass_effects: !cfg!(windows),
+            // On by default everywhere: glass is gated per frame on the active renderer
+            // (`glass_on`), so software/WARP machines fall back to flat surfaces automatically.
+            glass_effects: true,
+            vsync: true,
             accent: None,
             file_icons: true,
             font_smoothing: None,
@@ -553,6 +557,7 @@ impl Config {
                 ("", "git_gutter_marks") => c.git_gutter_marks = parse_bool(val, true),
                 ("", "lsp_enabled") => c.lsp_enabled = parse_bool(val, true),
                 ("", "glass_effects") => c.glass_effects = parse_bool(val, true),
+                ("", "vsync") => c.vsync = parse_bool(val, true),
                 ("", "accent") => {
                     c.accent = (!val.is_empty() && !val.eq_ignore_ascii_case("default")).then(|| val.to_string());
                 }
@@ -1009,9 +1014,11 @@ lua = "off"
         assert!(!cfg.git_blame);
         assert!(cfg.git_gutter_marks);
         assert!(!cfg.lsp_enabled);
-        assert_eq!(cfg.glass_effects, !cfg!(windows));
-        let cfg2 = Config::parse("glass_effects = false\naccent = \"#BF5AF2\"\nfile_icons = false\n");
+        assert!(cfg.glass_effects);
+        assert!(cfg.vsync);
+        let cfg2 = Config::parse("glass_effects = false\naccent = \"#BF5AF2\"\nfile_icons = false\nvsync = false\n");
         assert!(!cfg2.glass_effects);
+        assert!(!cfg2.vsync);
         assert_eq!(cfg2.accent.as_deref(), Some("#BF5AF2"));
         assert!(!cfg2.file_icons);
         assert_eq!(Config::parse("accent = default\n").accent, None);
