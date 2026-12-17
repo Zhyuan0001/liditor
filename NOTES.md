@@ -335,3 +335,9 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 ### 修补（第三十批后）：format_on_save 仅对已修改缓冲生效
 
 - `save_path` 的 `format_on_save` 增加 `doc.dirty` 条件：对干净文件按 Ctrl+S 不再触发外部格式化器（避免无意义重写/耗时；保持保存无变更行为）。冒烟 `format on save runs the external formatter before writing` 改为先键入换行使缓冲变脏再保存，仍 PASS（28.4s）。
+
+### 第三十一批（关键修复）：ui_density / zoom 下编辑区底部空白带
+
+- **根因**：`Cx::window_size()` 返回的是「窗口尺寸 ÷ 上一次提交的 zoom」（首帧才是未缩放值），`views::view` 又除以 `scale`，导致视图把可用高度/宽度多缩了一次：`pane_h` 按 `1/scale` 变小，CodeEditor 内部滚动视口比编辑列矮一大截（在 1320×880、密度 1.16 下滚动态 533.98 vs 编辑区 644.62 视图点；Windows 密度 1.32 + 125% DPI 下就是截图里约 190px 的编辑区底部空白），`view_w` 也被低估（查找条/分栏宽度偏差）。首帧无缩放所以 600×420 冒烟从未暴露。
+- **修复**：`App` 新增 `view_scale: Cell<f32>`（初始 1.0）记录上一帧应用的 `zoom*density`；`views::view` 开头用 `cx.window_size() * prev` 恢复真实窗口点尺寸，再用真实宽度算 `density_scale` 与新 `scale`、写回 `view_scale` 并 `cx.zoom(scale)`；`pane_h = view_h - chrome`（去掉多余的 `-6.0`），编辑视口恰好铺到状态栏。
+- **回归**：`tests/layout.py` 的 900×600 与 1320×880 用例新增 `same_bottom`：`editor/scroll-scroll-area` 底边必须等于 `editor` 与 `sidebar` 底边（取动画结束后的最终矩形，不把设置抽屉滑入时的宽度动画算作位移）；旧代码在 1320×880 下滚动视口底边比编辑区短 110.6pt，会被直接判失败。修复后 trace 中 scroll-scroll-area 高度 = 644.62 = editor 高度，`layout.py` 6/6 PASS。

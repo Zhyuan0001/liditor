@@ -76,6 +76,7 @@ CASES = [
         "events": [click("settings-toggle", 0.2)],
         "at": 0.6,
         "anchors": ["menu-file", "toggle-preview", "settings-toggle", "new-tab", "set-cat-all", "settings-close"],
+        "same_bottom": [["editor/scroll-scroll-area", "editor"], ["editor/scroll-scroll-area", "sidebar"]],
         "present": ["settings"],
     },
     {
@@ -84,6 +85,7 @@ CASES = [
         "events": [click("settings-toggle", 0.2)],
         "at": 0.6,
         "anchors": ["menu-file", "toggle-preview", "settings-toggle", "new-tab", "set-cat-all", "settings-close"],
+        "same_bottom": [["editor/scroll-scroll-area", "editor"], ["editor/scroll-scroll-area", "sidebar"]],
         "present": ["settings"],
     },
 ]
@@ -186,6 +188,22 @@ def check(case, header, names, rects, raw):
             fails.append(f"{a}: empty rect {observed[0]}")
         if x < -0.01 or y < -0.01 or x + w > width + 0.01 or y + h > height + 0.01:
             fails.append(f"{a}: rect {observed[0]} outside {width:.0f}x{height:.0f}")
+    def last_rect(anchor):
+        # The final geometry (the settings drawer animates widths; bottoms stay put).
+        last = None
+        for eid, path in names.items():
+            if path.endswith("/" + anchor) and rects.get(eid):
+                last = rects[eid][-1]
+        return last
+
+    for a, b in case.get("same_bottom", []):
+        ra, rb = last_rect(a), last_rect(b)
+        if ra and rb:
+            ba, bb = ra[1] + ra[3], rb[1] + rb[3]
+            if abs(ba - bb) > 0.5:
+                fails.append(f"{a} bottom {ba} != {b} bottom {bb} (blank band below the editor)")
+        else:
+            fails.append(f"cannot compare bottoms of {a} ({ra}) and {b} ({rb})")
     for needle in case.get("present", []):
         if needle not in raw:
             fails.append(f"tree is missing {needle!r}")
