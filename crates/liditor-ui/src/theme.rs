@@ -86,6 +86,11 @@ pub fn scrim(p: &Palette) -> Color {
     oklcha(0.0, 0.0, 0.0, if p.dark { 0.48 } else { 0.22 })
 }
 
+/// Lighter scrim for floating popups that should keep the editor visible behind the glass card.
+pub fn scrim_soft(p: &Palette) -> Color {
+    oklcha(0.0, 0.0, 0.0, if p.dark { 0.30 } else { 0.13 })
+}
+
 /// Drop shadow colour for cards, menus and floating panels.
 pub fn shadow(p: &Palette) -> Color {
     oklcha(0.0, 0.0, 0.0, if p.dark { 0.42 } else { 0.16 })

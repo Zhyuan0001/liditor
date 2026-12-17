@@ -12,8 +12,7 @@ use crate::views::{STATUS_H, TAB_H, TOP_H};
 /// menu labels differ in length), so six menus plus the right-side chips still fit a 600 pt window.
 const BRAND_W: f32 = 86.0;
 const MENU_GAP: f32 = 3.0;
-const SIDEBAR_BTN_W: f32 = 26.0;
-const TOP_PAD_L: f32 = 6.0;
+const TOP_PAD_L: f32 = 8.0;
 
 fn menu_width(menu: Menu, lang: liditor_core::config::Language) -> f32 {
     if lang.is_zh() {
@@ -31,7 +30,7 @@ fn menu_width(menu: Menu, lang: liditor_core::config::Language) -> f32 {
 
 /// Left edge of menu `menu`'s button, matching the row layout built in [`top_bar`].
 fn menu_x(menu: Menu, lang: liditor_core::config::Language, leading: f32) -> f32 {
-    let mut x = TOP_PAD_L + leading + SIDEBAR_BTN_W + 2.0 + BRAND_W + MENU_GAP;
+    let mut x = TOP_PAD_L + leading + BRAND_W + MENU_GAP;
     for m in Menu::ALL {
         if m == menu {
             break;
@@ -60,7 +59,8 @@ fn ghost_icon_button(
         .fill(if active { p.text.alpha(0.10) } else { p.text.alpha(0.0) })
         .hover_fill(p.text.alpha(0.12))
         .motion(rune::Spring::NONE)
-        .child(rune::icon(glyph, 15.0).color(if active { p.accent } else { t.text_secondary }));
+        .child(rune::icon(glyph, 15.0).color(if active { p.accent } else { t.text_secondary }))
+        .help(label.to_string());
     if sf.modern {
         e = e.continuous_corners();
     }
@@ -120,15 +120,19 @@ pub(crate) fn top_bar(s: &App, t: &tok::Theme, insets: rune::ChromeInsets) -> El
     for m in Menu::ALL {
         menu_row = menu_row.child(menu_button(s, m, t));
     }
-    let sidebar_btn = ghost_icon_button("sidebar-toggle", s.t("top.sidebar"), &liditor_ui::icons::SIDEBAR, s.sidebar_open, &p, t, &sf)
-        .on_press(|s: &mut App| s.sidebar_open = !s.sidebar_open);
     let settings_btn = ghost_icon_button("settings-toggle", s.t("top.settings"), &liditor_ui::icons::SETTINGS, s.settings_open, &p, t, &sf)
+        .help(format!("{} (Ctrl+,)", s.t("top.settings")))
         .on_press(|s: &mut App| {
-            s.settings_open = !s.settings_open;
+            let opening = !s.settings_open;
+            s.settings_open = opening;
             s.menu = None;
             s.help_open = false;
+            s.path_menu = false;
+            if opening {
+                s.request_focus("settings-search");
+            }
         });
-    let left = row().items_center().gap(2.0).child(sidebar_btn).child(menu_row);
+    let left = row().items_center().gap(2.0).child(menu_row);
 
     let mut bar = row()
         .w_full()
@@ -139,7 +143,7 @@ pub(crate) fn top_bar(s: &App, t: &tok::Theme, insets: rune::ChromeInsets) -> El
         .pr(8.0 + insets.trailing)
         .window_drag();
     bar = if sf.modern && s.glass_on() {
-        bar.fill(p.bg.alpha(0.62)).backdrop_blur(sf.blur).border_sides([0.0, 0.0, 1.0, 0.0], p.text.alpha(0.07))
+        bar.fill(p.bg.alpha(0.52)).backdrop_blur(sf.blur * 1.15).border_sides([0.0, 1.0, 1.0, 1.0], p.text.alpha(0.12))
     } else if sf.modern {
         bar.fill(p.surface).border_sides([0.0, 0.0, 1.0, 0.0], p.text.alpha(0.08))
     } else {
@@ -161,6 +165,7 @@ fn tab_bar_action(key: &str, label: &str, glyph: &'static rune::Icon, active: bo
         .hover_fill(p.text.alpha(0.12))
         .motion(rune::Spring::NONE)
         .child(rune::icon(glyph, 14.0).color(if active { p.accent } else { t.text_secondary }))
+        .help(label.to_string())
         .on_press(f)
 }
 
@@ -168,9 +173,8 @@ fn tab(s: &App, i: usize, t: &tok::Theme) -> El {
     let d = &s.docs[i];
     let on = i == s.active;
     let p = s.palette_colors();
-    let span = s.config.tab_width.max(1);
-    let _ = span;
     let sf = s.surface_style();
+    let active_fill = if sf.modern && s.glass_on() { p.bg.alpha(0.68) } else { p.bg };
     let mut dot = el()
         .size(6.0, 6.0)
         .radius(3.0)
@@ -183,29 +187,30 @@ fn tab(s: &App, i: usize, t: &tok::Theme) -> El {
         .key(format!("close-{i}"))
         .role("button")
         .label(s.t("tabs.close"))
-        .size(16.0, 16.0)
+        .size(18.0, 18.0)
         .radius(4.0)
         .center()
         .fill(p.text.alpha(0.0))
-        .hover_fill(p.text.alpha(0.12))
+        .hover_fill(p.text.alpha(0.14))
         .motion(rune::Spring::NONE)
         .child(rune::icon(&rune_kit::glyphs::CLOSE, 11.0).color(t.text_secondary))
+        .help(s.t("tabs.close").to_string())
         .on_press(move |s: &mut App| s.close(i));
-    let tab_fill = if on { p.bg } else { p.text.alpha(0.0) };
+    // Flush VS Code-style tabs: full tab-bar height, no rounded capsule or left gap, active tab
+    // fills with the editor background and shows a 2pt accent strip along its top edge.
     let mut row_el = row()
-        .h(TAB_H - 4.0)
+        .h(TAB_H)
         .items_center()
         .gap(6.0)
-        .pl(9.0)
-        .pr(5.0)
-        .radius(if sf.modern { sf.radius_xs } else { 0.0 })
-        .fill(tab_fill)
-        .hover_fill(if on { p.bg } else { p.text.alpha(0.06) })
-        .border_sides([2.0, 0.0, 0.0, 0.0], if on { p.accent } else { p.accent.alpha(0.0) })
+        .pl(10.0)
+        .pr(6.0)
+        .fill(if on { active_fill } else { p.text.alpha(0.0) })
+        .hover_fill(if on { active_fill } else { p.text.alpha(0.06) })
+        .border_sides([0.0, 0.0, 1.0, 0.0], if on { active_fill } else { p.text.alpha(0.05) })
         .motion(rune::Spring::NONE)
         .child(dot);
-    if sf.modern {
-        row_el = row_el.continuous_corners();
+    if on {
+        row_el = row_el.child(el().pin(Some(0.0), Some(0.0), Some(0.0), None).h(2.0).fill(p.accent));
     }
     if let Some(b) = s.config.file_icons.then(|| crate::views::sidebar::file_badge(&d.name, &p, &sf)) {
         row_el = row_el.child(b);
@@ -220,7 +225,7 @@ fn tab(s: &App, i: usize, t: &tok::Theme) -> El {
         .role("tab")
         .label(&d.name)
         .h(TAB_H)
-        .pt(3.0)
+        .shrink()
         .child(row_el)
         .on_press(move |s: &mut App| {
             s.activate(i);
@@ -271,11 +276,12 @@ fn tab(s: &App, i: usize, t: &tok::Theme) -> El {
         })
 }
 
-/// The editor column's tab strip: open tabs on the left, split / new-tab actions on the right.
+/// The editor column's tab strip: flush tabs on the left, Markdown view buttons (for Markdown
+/// buffers), split / new-tab actions on the right.
 pub(crate) fn tab_bar(s: &App, t: &tok::Theme) -> El {
     let p = s.palette_colors();
     let sf = s.surface_style();
-    let mut tabs = row().items_center().gap(1.0).grow(1.0).shrink().min_w(0.0);
+    let mut tabs = row().items_center().gap(0.0).grow(1.0).shrink().min_w(0.0);
     for i in 0..s.docs.len() {
         tabs = tabs.child(tab(s, i, t));
     }
@@ -293,17 +299,26 @@ pub(crate) fn tab_bar(s: &App, t: &tok::Theme) -> El {
         .hover_fill(p.text.alpha(0.10))
         .motion(rune::Spring::NONE)
         .child(rune::icon(&rune_kit::glyphs::PLUS, 13.0).color(t.text_secondary))
+        .help(format!("{} (Ctrl+N)", s.t("tabs.new")))
         .on_press(|s: &mut App| {
             s.new_doc();
         });
-    let mut bar = row().key("tab-bar").w_full().h(TAB_H).items_center().gap(2.0).padding(6.0);
-    bar = if sf.modern {
+    let mut actions = row().items_center().gap(2.0);
+    if s.docs.get(s.active).is_some_and(|d| d.is_markdown()) {
+        actions = actions
+            .child(crate::views::editor::md_view_icons(s, t))
+            .child(el().w(1.0).h(18.0).fill(p.text.alpha(0.08)));
+    }
+    actions = actions.child(new_tab).child(split_right).child(split_down);
+    let mut bar = row().key("tab-bar").w_full().h(TAB_H).items_center().gap(2.0).pl(0.0).pr(6.0);
+    bar = if sf.modern && s.glass_on() {
+        bar.fill(p.tab_bar.alpha(0.55)).backdrop_blur(sf.blur * 1.15).border_sides([0.0, 0.0, 1.0, 0.0], p.text.alpha(0.08))
+    } else if sf.modern {
         bar.fill(p.tab_bar).border_sides([0.0, 0.0, 1.0, 0.0], p.text.alpha(0.06))
     } else {
         bar.fill(p.tab_bar)
     };
-    bar.child(tabs)
-        .child(row().items_center().gap(1.0).child(new_tab).child(split_right).child(split_down))
+    bar.child(tabs).child(actions)
 }
 
 fn status_chip_colored(key: &str, label: &str, color: rune::Color, t: &tok::Theme, f: fn(&mut App)) -> El {
@@ -322,16 +337,53 @@ fn status_chip_colored(key: &str, label: &str, color: rune::Color, t: &tok::Them
         .on_press(move |s: &mut App| f(s))
 }
 
+/// A status-bar chip with a reserved width, so its value changing (language, encoding, line
+/// length) never shifts its neighbours around.
+fn status_slot(key: &str, label: &str, color: rune::Color, t: &tok::Theme, width: f32, f: fn(&mut App)) -> El {
+    el()
+        .key(key)
+        .role("button")
+        .label(label)
+        .w(width)
+        .h(18.0)
+        .px(4.0)
+        .radius(4.0)
+        .items_center()
+        .justify_end()
+        .fill(t.control_off.alpha(0.0))
+        .hover_fill(t.control_off)
+        .motion(rune::Spring::NONE)
+        .child(text(label).font(type_::SECTION).color(color).truncate())
+        .on_press(move |s: &mut App| f(s))
+}
+
+/// Breadcrumb-style path of the active buffer: workspace › folders › file › symbol trail.
+pub(crate) fn path_display(s: &App) -> String {
+    let Some(d) = s.docs.get(s.active) else {
+        return s.t("status.no_file").to_string();
+    };
+    let mut crumbs: Vec<String> = Vec::new();
+    if let Some(path) = d.path.as_ref() {
+        let ws = s.root.file_name().and_then(|n| n.to_str()).filter(|n| !n.is_empty()).unwrap_or("workspace");
+        crumbs.push(ws.to_string());
+        let rel = crate::files::pretty(path, &s.root);
+        for part in rel.split('/').filter(|x| !x.is_empty()) {
+            crumbs.push(part.to_string());
+        }
+    } else {
+        crumbs.push(d.name.clone());
+    }
+    crumbs.extend(s.symbol_trail());
+    crumbs.join(" › ")
+}
+
 pub(crate) fn status_bar(s: &App, t: &tok::Theme, line: usize, column: usize, selected: usize) -> El {
     let sf = s.surface_style();
-    let Some(d) = s.docs.get(s.active) else {
-        return row().w_full().h(STATUS_H).fill(t.card);
-    };
     let p = s.palette_colors();
     let (errors, warnings) = s.problems_counts();
     let problems_label = format!("{} {} {} {}", errors, s.t("status.errors"), warnings, s.t("status.warnings"));
     let problems_color = if errors > 0 { p.error } else if warnings > 0 { p.warning } else { t.text_secondary.alpha(0.75) };
-    let mut left = row().items_center().gap(4.0)
+    let mut left = row().items_center().gap(4.0).grow(1.0).shrink().min_w(0.0)
         .child(status_chip_colored("status-problems", &problems_label, problems_color, t, |s: &mut App| s.problems_open = !s.problems_open));
     if s.git.is_repo {
         if let Some(branch) = &s.git.branch {
@@ -339,12 +391,42 @@ pub(crate) fn status_bar(s: &App, t: &tok::Theme, line: usize, column: usize, se
         }
     }
     if !s.note.is_empty() {
-        left = left.child(text(&s.note).font(type_::SECTION).color(p.info));
+        left = left.child(text(&s.note).font(type_::SECTION).color(p.info).truncate().shrink().min_w(0.0));
     }
+    let Some(d) = s.docs.get(s.active) else {
+        let mut bar = row().w_full().h(STATUS_H).items_center().justify_between().padding(6.0).gap(4.0);
+        bar = if sf.modern { bar.fill(p.surface).border_sides([1.0, 0.0, 0.0, 0.0], p.text.alpha(0.06)) } else { bar.fill(t.card).border_sides([1.0, 0.0, 0.0, 0.0], t.card_border) };
+        return bar.child(left).child(row().items_center().gap(2.0));
+    };
+    // Interactive path chip: click opens the breadcrumb/path popover above the status bar.
+    let path_text = path_display(s);
+    let path_chip = row()
+        .key("status-path")
+        .role("button")
+        .label(&path_text)
+        .h(18.0)
+        .padding(4.0)
+        .gap(4.0)
+        .radius(4.0)
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .items_center()
+        .fill(p.text.alpha(if s.path_menu { 0.08 } else { 0.0 }))
+        .hover_fill(p.text.alpha(0.08))
+        .motion(rune::Spring::NONE)
+        .child(text(&path_text).font(type_::SECTION).color(t.text_secondary).truncate().grow(1.0).min_w(0.0))
+        .help(s.t("status.path_tip").to_string())
+        .on_press(|s: &mut App| {
+            s.path_menu = !s.path_menu;
+            s.menu = None;
+            s.settings_open = false;
+        });
+    left = left.child(path_chip);
 
     let mut right = row().items_center().gap(2.0);
     if s.vim {
-        right = right.child(text(s.vim_label()).font(type_::SECTION).color(p.accent).padding(4.0));
+        right = right.child(el().w(54.0).h(18.0).items_center().justify_end().child(text(s.vim_label()).font(type_::SECTION).color(p.accent)));
     }
     if d.conflict {
         right = right
@@ -357,16 +439,16 @@ pub(crate) fn status_bar(s: &App, t: &tok::Theme, line: usize, column: usize, se
         format!("{} {line}, {} {column}", s.t("status.ln"), s.t("status.col"))
     };
     let pos_text = if selected > 0 { format!("{pos_core}  ({selected})") } else { pos_core };
-    right = right.child(text(pos_text).font(type_::SECTION).color(t.text).padding(4.0));
+    right = right.child(el().w(if s.is_zh() { 118.0 } else { 118.0 }).h(18.0).px(4.0).items_center().justify_end().child(text(&pos_text).font(type_::SECTION).color(t.text).truncate()));
     right = right
-        .child(status_chip_colored("status-indent", &format!("{}: {}", s.t("status.spaces"), s.config.tab_width.max(1)), t.text_secondary, t, |s: &mut App| {
+        .child(status_slot("status-indent", &format!("{}: {}", s.t("status.spaces"), s.config.tab_width.max(1)), t.text_secondary, t, 72.0, |s: &mut App| {
             s.settings_open = true;
             s.settings_cat = crate::app::SettingsCat::Editor;
         }))
-        .child(status_chip_colored("encoding", d.encoding.label(), t.text_secondary, t, |s: &mut App| {
+        .child(status_slot("encoding", d.encoding.label(), t.text_secondary, t, 68.0, |s: &mut App| {
             s.encoding_prompt = Some(crate::app::EncodingPrompt { reopen: true });
         }))
-        .child(status_chip_colored("eol", d.eol.label(), t.text_secondary, t, |s: &mut App| {
+        .child(status_slot("eol", d.eol.label(), t.text_secondary, t, 50.0, |s: &mut App| {
             if let Some(d) = s.docs.get_mut(s.active) {
                 d.eol = d.eol.next();
                 d.dirty = true;
@@ -375,7 +457,7 @@ pub(crate) fn status_bar(s: &App, t: &tok::Theme, line: usize, column: usize, se
                 s.note = note;
             }
         }))
-        .child(status_chip_colored("bom", if d.bom { "BOM" } else { s.t("status.no_bom") }, t.text_secondary, t, |s: &mut App| {
+        .child(status_slot("bom", if d.bom { "BOM" } else { s.t("status.no_bom") }, t.text_secondary, t, 66.0, |s: &mut App| {
             if let Some(d) = s.docs.get_mut(s.active) {
                 d.bom = !d.bom;
                 d.dirty = true;
@@ -385,16 +467,17 @@ pub(crate) fn status_bar(s: &App, t: &tok::Theme, line: usize, column: usize, se
             }
         }));
     if d.read_only {
-        right = right.child(status_chip_colored("readonly", s.t("status.read_only"), p.warning, t, |s: &mut App| {
+        right = right.child(el().w(58.0).h(18.0).px(4.0).radius(4.0).items_center().justify_end().child(text(s.t("status.read_only")).font(type_::SECTION).color(p.warning).truncate()).on_press(|s: &mut App| {
             s.note = s.t("msg.read_only_non_utf8").to_string();
         }));
     }
     let cursors = s.cursor_count();
     if cursors > 1 {
-        right = right.child(text(format!("{cursors} {}", s.t("status.cursors"))).font(type_::SECTION).color(p.accent).padding(4.0));
+        right = right.child(el().w(58.0).h(18.0).items_center().justify_end().child(text(format!("{cursors} {}", s.t("status.cursors"))).font(type_::SECTION).color(p.accent).truncate()));
     }
+    // Fixed slot for the language label so a change of document never shifts the other chips.
     let lang = d.lang.unwrap_or_else(|| s.t("status.plain")).to_string();
-    right = right.child(text(lang).font(type_::SECTION).color(t.text).padding(4.0));
+    right = right.child(el().key("status-lang").w(88.0).h(18.0).px(4.0).items_center().justify_end().child(text(&lang).font(type_::SECTION).color(t.text).truncate()));
 
     let mut bar = row().w_full().h(STATUS_H).items_center().justify_between().padding(6.0).gap(4.0);
     bar = if sf.modern {
@@ -403,6 +486,233 @@ pub(crate) fn status_bar(s: &App, t: &tok::Theme, line: usize, column: usize, se
         bar.fill(t.card).border_sides([1.0, 0.0, 0.0, 0.0], t.card_border)
     };
     bar.child(left).child(right)
+}
+
+/// Invisible click-catcher that closes the path popover.
+pub(crate) fn path_menu_scrim(s: &App) -> El {
+    if !s.path_menu {
+        return el().w(0.0).h(0.0);
+    }
+    el()
+        .key("path-menu-scrim")
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .fill(oklcha(0.0, 0.0, 0.0, 0.001))
+        .on_press(|s: &mut App| s.path_menu = false)
+}
+
+/// The path popover opened from the status-bar path chip: clickable breadcrumb segments
+/// (workspace, folders, file, current symbol) and path actions.
+pub(crate) fn path_menu_overlay(s: &App, t: &tok::Theme) -> El {
+    if !s.path_menu {
+        return el().w(0.0).h(0.0);
+    }
+    let Some(d) = s.docs.get(s.active) else {
+        return el().w(0.0).h(0.0);
+    };
+    let p = s.palette_colors();
+    let sf = s.surface_style();
+    let mut panel = col()
+        .key("path-menu")
+        .w(400.0)
+        .padding(7.0)
+        .gap(1.0)
+        .radius(if sf.modern { sf.radius } else { 8.0 })
+        .fill(if sf.modern && s.glass_on() { p.surface.alpha(0.74) } else if sf.modern { p.surface } else { t.card })
+        .border(1.0, if sf.modern { p.text.alpha(0.16) } else { t.card_border })
+        .shadow(20.0, 40.0, liditor_ui::theme::shadow(&p))
+        .instant_changes();
+    if sf.modern {
+        panel = panel.continuous_corners();
+        if s.glass_on() {
+            panel = panel.backdrop_blur(sf.blur * 1.25).child(crate::views::glass_sheen(&p, sf.radius));
+        }
+    }
+    panel = panel.child(
+        row().w_full().justify_between().items_center().padding(4.0)
+            .child(text(s.t("status.path_label")).font(type_::SECTION).color(t.text_secondary))
+            .child(text(format!("{}  ·  Esc", s.t("status.path_quick_open"))).font(type_::SECTION).color(t.text_secondary.alpha(0.7))),
+    );
+    // Breadcrumb segments with the filesystem target each one reveals.
+    let mut crumbs: Vec<(String, std::path::PathBuf, bool)> = Vec::new();
+    if let Some(path) = d.path.clone() {
+        let ws = s.root.file_name().and_then(|n| n.to_str()).filter(|n| !n.is_empty()).unwrap_or("workspace").to_string();
+        crumbs.push((ws, s.root.clone(), false));
+        let rel = crate::files::pretty(&path, &s.root);
+        let parts: Vec<&str> = rel.split('/').filter(|x| !x.is_empty()).collect();
+        let mut acc = s.root.clone();
+        for (i, part) in parts.iter().enumerate() {
+            acc = acc.join(part);
+            let last = i + 1 == parts.len();
+            crumbs.push(((*part).to_string(), acc.clone(), last));
+        }
+    } else {
+        crumbs.push((d.name.clone(), std::path::PathBuf::new(), true));
+    }
+    let trail = s.symbol_trail();
+    let total = crumbs.len() + trail.len();
+    let mut idx = 0usize;
+    for (i, (name, target, is_file)) in crumbs.into_iter().enumerate() {
+        let last = idx + 1 == total;
+        let mut row_el = row()
+            .key(format!("path-crumb-{i}"))
+            .role("button")
+            .label(&name)
+            .w_full()
+            .h(26.0)
+            .items_center()
+            .gap(8.0)
+            .padding(6.0)
+            .radius(4.0)
+            .fill(p.accent.alpha(0.0))
+            .hover_fill(p.accent.alpha(0.14))
+            .motion(rune::Spring::NONE)
+            .child(el().w(16.0).h(16.0).center().child(if is_file && s.config.file_icons {
+                crate::views::sidebar::file_badge(&d.name, &p, &sf)
+            } else {
+                rune::icon(if last { &rune_kit::glyphs::FILE } else { &rune_kit::glyphs::FOLDER }, 14.0).color(t.text_secondary)
+            }))
+            .child(text(&name).font(type_::SECTION).color(if last { t.text } else { t.text_secondary }).grow(1.0))
+            .on_press(move |s: &mut App| {
+                if target.as_os_str().is_empty() {
+                    s.path_menu = false;
+                } else if is_file {
+                    s.path_menu = false;
+                    s.reveal_in_explorer(&target);
+                } else {
+                    s.reveal_in_explorer(&target);
+                }
+            });
+        if !last {
+            row_el = row_el.child(text("›").font(type_::SECTION).color(p.accent.alpha(0.7)));
+        }
+        panel = panel.child(row_el);
+        idx += 1;
+    }
+    // Symbol trail: clicking a symbol jumps to its outline entry.
+    for (j, sym) in trail.iter().enumerate() {
+        let last = idx + 1 == total;
+        let target_line = s.outline.iter().rev().find(|item| &item.name == sym).map(|item| item.line as usize);
+        let mut row_el = row()
+            .key(format!("path-sym-{j}"))
+            .role("button")
+            .label(sym)
+            .w_full()
+            .h(24.0)
+            .items_center()
+            .gap(8.0)
+            .padding(6.0)
+            .radius(4.0)
+            .fill(p.accent.alpha(0.0))
+            .hover_fill(p.accent.alpha(0.14))
+            .motion(rune::Spring::NONE)
+            .child(el().w(16.0).h(16.0).center().child(text("§").font(type_::SECTION).color(p.accent)))
+            .child(text(sym).font(type_::SECTION).color(if last { p.accent } else { t.text_secondary }).grow(1.0));
+        if !last {
+            row_el = row_el.child(text("›").font(type_::SECTION).color(p.accent.alpha(0.7)));
+        }
+        panel = panel.child(row_el.on_press(move |s: &mut App| {
+            s.path_menu = false;
+            if let Some(line) = target_line {
+                s.goto_line_col(line + 1, 1);
+            }
+        }));
+        idx += 1;
+    }
+    panel = panel.child(el().w_full().h(1.0).fill(p.text.alpha(0.08)));
+    let full = d.path.clone().map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|| d.name.clone());
+    let rel = d.path.as_ref().map(|p| crate::files::pretty(p, &s.root)).unwrap_or_else(|| d.name.clone());
+    let rel_for_note = rel.clone();
+    panel = panel.child(
+        row()
+            .key("path-copy")
+            .role("button")
+            .label(s.t("status.path_copy"))
+            .w_full()
+            .h(26.0)
+            .items_center()
+            .gap(8.0)
+            .padding(6.0)
+            .radius(4.0)
+            .fill(p.accent.alpha(0.0))
+            .hover_fill(p.accent.alpha(0.14))
+            .motion(rune::Spring::NONE)
+            .child(text(s.t("status.path_copy")).font(type_::SECTION).color(t.text).grow(1.0))
+            .child(text(if full.chars().count() > 34 { format!("…{}", full.chars().rev().take(33).collect::<String>().chars().rev().collect::<String>()) } else { full.clone() }).font(type_::SECTION).color(t.text_secondary))
+            .on_press_tx(move |s: &mut App, tx: &mut rune::Tx| {
+                tx.copy(full.clone());
+                s.path_menu = false;
+                s.note = format!("{}: {}", s.t("status.path_copy"), rel_for_note.clone());
+            }),
+    );
+    let rel_copy = rel.clone();
+    panel = panel.child(
+        row()
+            .key("path-copy-rel")
+            .role("button")
+            .label(s.t("status.path_copy_rel"))
+            .w_full()
+            .h(26.0)
+            .items_center()
+            .gap(8.0)
+            .padding(6.0)
+            .radius(4.0)
+            .fill(p.accent.alpha(0.0))
+            .hover_fill(p.accent.alpha(0.14))
+            .motion(rune::Spring::NONE)
+            .child(text(s.t("status.path_copy_rel")).font(type_::SECTION).color(t.text).grow(1.0))
+            .child(text(&rel_copy).font(type_::SECTION).color(t.text_secondary).truncate())
+            .on_press_tx(move |s: &mut App, tx: &mut rune::Tx| {
+                tx.copy(rel_copy.clone());
+                s.path_menu = false;
+                s.note = format!("{}: {}", s.t("status.path_copy_rel"), rel_copy.clone());
+            }),
+    );
+    if let Some(path) = d.path.clone() {
+        panel = panel.child(
+            row()
+                .key("path-reveal")
+                .role("button")
+                .label(s.t("status.path_reveal"))
+                .w_full()
+                .h(26.0)
+                .items_center()
+                .gap(8.0)
+                .padding(6.0)
+                .radius(4.0)
+                .fill(p.accent.alpha(0.0))
+                .hover_fill(p.accent.alpha(0.14))
+                .motion(rune::Spring::NONE)
+                .child(rune::icon(&liditor_ui::icons::REVEAL, 14.0).color(t.text_secondary))
+                .child(text(s.t("status.path_reveal")).font(type_::SECTION).color(t.text).grow(1.0))
+                .on_press(move |s: &mut App| s.reveal_in_explorer(&path)),
+        );
+    }
+    panel = panel.child(
+        row()
+            .key("path-quick-open")
+            .role("button")
+            .label(s.t("status.path_quick_open"))
+            .w_full()
+            .h(26.0)
+            .items_center()
+            .gap(8.0)
+            .padding(6.0)
+            .radius(4.0)
+            .fill(p.accent.alpha(0.0))
+            .hover_fill(p.accent.alpha(0.14))
+            .motion(rune::Spring::NONE)
+            .child(rune::icon(&rune_kit::glyphs::SEARCH, 14.0).color(t.text_secondary))
+            .child(text(s.t("status.path_quick_open")).font(type_::SECTION).color(t.text).grow(1.0))
+            .child(text("Ctrl+P").font(type_::SECTION).color(t.text_secondary))
+            .on_press_tx(|s: &mut App, tx: &mut rune::Tx| {
+                s.path_menu = false;
+                s.palette = Some(crate::search_ops::Palette::new(false));
+                tx.focus("palette-input", false);
+            }),
+    );
+    panel.pin(Some(8.0), None, None, Some(STATUS_H + 6.0))
 }
 
 // ---------------------------------------------------------------- menus
@@ -439,14 +749,14 @@ fn menu_panel(s: &App, t: &tok::Theme) -> El {
         .w(252.0)
         .padding(if sf.modern { 7.0 } else { 5.0 })
         .radius(if sf.modern { sf.radius } else { 8.0 })
-        .fill(if sf.modern && s.glass_on() { p.surface.alpha(0.86) } else if sf.modern { p.surface } else { t.card })
-        .border(1.0, if sf.modern { p.text.alpha(0.10) } else { t.card_border })
-        .shadow(12.0, 28.0, liditor_ui::theme::shadow(&p))
+        .fill(if sf.modern && s.glass_on() { p.surface.alpha(0.72) } else if sf.modern { p.surface } else { t.card })
+        .border(1.0, if sf.modern { p.text.alpha(0.16) } else { t.card_border })
+        .shadow(20.0, 44.0, liditor_ui::theme::shadow(&p))
         .instant_changes();
     if sf.modern {
         panel = panel.continuous_corners();
         if s.glass_on() {
-            panel = panel.backdrop_blur(sf.blur);
+            panel = panel.backdrop_blur(sf.blur * 1.3).child(crate::views::glass_sheen(&p, sf.radius));
         }
     }
     for row_item in menu::rows(menu) {
@@ -468,9 +778,9 @@ fn menu_panel(s: &App, t: &tok::Theme) -> El {
                         .items_center()
                         .gap(12.0)
                         .padding(8.0)
-                        .radius(4.0)
-                        .fill(t.card.alpha(0.0))
-                        .hover_fill(t.control_off)
+                        .radius(5.0)
+                        .fill(p.accent.alpha(0.0))
+                        .hover_fill(p.accent.alpha(0.14))
                         .motion(rune::Spring::NONE)
                         .child(text(shown).font(type_::SECTION).color(t.text).grow(1.0))
                         .child(text(hint).font(type_::SECTION).color(t.text_secondary))

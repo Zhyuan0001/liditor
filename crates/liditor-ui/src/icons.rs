@@ -78,3 +78,31 @@ pub static CLOSE: Icon = Icon {
     view: 16.0,
     body: r#"<path d="M4.25 11.75L11.75 4.25M11.75 11.75L4.25 4.25" stroke="currentColor" stroke-linecap="round"/>"#,
 };
+
+/// Outline (bulleted lines).
+pub static OUTLINE: Icon = Icon {
+    name: "liditor-outline",
+    view: 16.0,
+    body: r#"<path d="M5.5 4H13.5M5.5 8H13.5M5.5 12H10.5" stroke="currentColor" stroke-linecap="round"/><circle cx="2.6" cy="4" r="0.9" fill="currentColor"/><circle cx="2.6" cy="8" r="0.9" fill="currentColor"/><circle cx="2.6" cy="12" r="0.9" fill="currentColor"/>"#,
+};
+
+/// Source control (git branch).
+pub static BRANCH: Icon = Icon {
+    name: "liditor-branch",
+    view: 16.0,
+    body: r#"<circle cx="4.5" cy="3.5" r="1.6" stroke="currentColor"/><circle cx="4.5" cy="12.5" r="1.6" stroke="currentColor"/><circle cx="11.5" cy="5.5" r="1.6" stroke="currentColor"/><path d="M4.5 5.1V10.9M11.5 7.1C11.5 9.4 9.8 10.4 7.4 10.8" stroke="currentColor" stroke-linecap="round"/>"#,
+};
+
+/// Collapse sidebar (panel with a left-pointing chevron).
+pub static SIDE_COLLAPSE: Icon = Icon {
+    name: "liditor-side-collapse",
+    view: 16.0,
+    body: r#"<rect x="1.5" y="2.5" width="13" height="11" rx="1.5" stroke="currentColor"/><path d="M6 2.5V13.5M11.5 5.8L9.3 8L11.5 10.2" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+
+/// Reveal / folder-open in the explorer.
+pub static REVEAL: Icon = Icon {
+    name: "liditor-reveal",
+    view: 16.0,
+    body: r#"<path d="M1.5 4H6L7.5 5.5H13.5V8M1.5 4V12.5H7M9.5 10.2L11.5 12.2L9.5 14.2M11.5 12.2H14.5" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};

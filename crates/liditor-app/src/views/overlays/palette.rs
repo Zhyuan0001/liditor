@@ -24,7 +24,9 @@ fn palette_row(s: &App, index: usize, label: &str, alt: &str, sub: &str, active:
         .gap(10.0)
         .padding(5.0)
         .radius(4.0)
-        .fill(if active { p.accent.alpha(0.18) } else { t.card })
+        .fill(if active { p.accent.alpha(0.18) } else { p.accent.alpha(0.0) })
+        .hover_fill(p.accent.alpha(0.13))
+        .motion(rune::Spring::NONE)
         .child(text(label).font(type_::LABEL).color(if active { t.text } else { t.text_secondary }));
     if alt.is_empty() {
         r = r.child(el().grow(1.0));
@@ -212,16 +214,16 @@ pub(crate) fn palette_view(s: &App, t: &tok::Theme) -> El {
                 }),
         )
         .child(el().w_full().h(1.0).fill(t.card_border))
-        .child(col().key("palette-list").w_full().h(300.0).scroll(ScrollSpec { stick_bottom: false }).child(body));
+        .child(
+            col()
+                .key("palette-list")
+                .w_full()
+                .h((s.view_h.get() - crate::views::TOP_H - crate::views::STATUS_H - 170.0).clamp(110.0, 300.0))
+                .scroll(ScrollSpec { stick_bottom: false })
+                .child(body),
+        );
 
-    col()
-        .grow(1.0)
-        .h_full()
-        .fill(liditor_ui::theme::scrim(&s.palette_colors()))
-        .padding(12.0)
-        .items_center()
-        .justify_start()
-        .child(panel)
+    crate::views::overlays::floating_layer(s, panel)
 }
 
 fn no_match_row(s: &App, t: &tok::Theme) -> El {

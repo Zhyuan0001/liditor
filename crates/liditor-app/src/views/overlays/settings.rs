@@ -109,13 +109,14 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme, view_w: f32, view_h: f32) 
         );
     let show_style = hit(SettingsCat::Appearance, &["settings.style", "style", "风格", "圆角", "现代", "方正", "classic", "modern", "rounded"]);
     let show_glass = hit(SettingsCat::Appearance, &["settings.glass", "glass", "磨砂", "玻璃", "特效", "性能", "模糊", "blur", "performance"]);
+    let show_vsync = hit(SettingsCat::Appearance, &["settings.vsync", "vsync", "垂直同步", "帧率", "fps", "刷新率", "120", "60", "frame rate"]);
     let show_accent = hit(SettingsCat::Appearance, &["settings.accent", "accent", "强调色", "配色", "颜色", "color"]);
     let show_file_icons = hit(SettingsCat::Appearance, &["settings.file_icons", "图标", "icon", "icons", "文件图标"]);
     let show_lang = hit(SettingsCat::Appearance, &["settings.language", "language", "语言", "中文", "english"]);
     let show_font = hit(SettingsCat::Appearance, &["settings.font", "font", "字体", "system", "dejavu", "liberation", "noto", "lmmono", "font_primary", "font_fallback", "本机字体", "字体列表", "mono"]);
     let show_zoom = hit(SettingsCat::Appearance, &["settings.zoom", "zoom", "缩放", "settings.ui_density", "density", "密度", "尺寸", "大小", "scale"]);
     let show_aa = hit(SettingsCat::Appearance, &["settings.font_smoothing", "smoothing", "平滑", "抗锯齿", "antialias", "aa"]);
-    if show_theme || show_style || show_glass || show_accent || show_file_icons || show_lang || show_font || show_zoom || show_aa {
+    if show_theme || show_style || show_glass || show_vsync || show_accent || show_file_icons || show_lang || show_font || show_zoom || show_aa {
         shown_any = true;
         let mut parts: Vec<El> = Vec::new();
 
@@ -314,6 +315,15 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme, view_w: f32, view_h: f32) 
             if auto_off {
                 parts.push(text(s.t("settings.glass_degraded")).font(type_::SECTION).color(p.warning));
             }
+        }
+        if show_vsync {
+            let label = format!("{}: {}", s.t("settings.vsync"), s.t(if s.config.vsync { "settings.on" } else { "settings.off" }));
+            parts.push(toggle("set-vsync", label, s.config.vsync, &p, &sf, &|s: &mut App| {
+                s.config.vsync = !s.config.vsync;
+                s.persist("vsync", if s.config.vsync { "true" } else { "false" });
+                s.note = format!("{}: {} — {}", s.t("settings.vsync"), s.t(if s.config.vsync { "settings.on" } else { "settings.off" }), s.t("settings.restart_hint"));
+            }));
+            parts.push(text(s.t("settings.vsync_desc")).font(type_::SECTION).color(t.text_secondary.alpha(0.82)));
         }
         if show_accent {
             parts.push(text(s.t("settings.accent")).font(type_::SECTION).color(t.text).padding(2.0));
@@ -884,98 +894,145 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme, view_w: f32, view_h: f32) 
         body = body.child(text(s.t("settings.no_match")).font(type_::SECTION).color(t.text_secondary).padding(8.0));
     }
 
-    // Category chips in two rows: six categories do not fit one 320pt row.
-    let mut cats = col().w_full().gap(3.0);
-    for chunk in SettingsCat::ALL.chunks(3) {
-        let mut r = row().w_full().gap(3.0);
-        for &cat in chunk {
-            let active = s.settings_cat == cat;
-            let label = s.t(cat.label_key());
-            r = r.child(
-                el()
-                    .key(format!("set-cat-{}", cat.id()))
-                    .role("button")
-                    .label(label)
-                    .h(22.0)
-                    .grow(1.0)
-                    .radius(if sf.modern { 11.0 } else { 3.0 })
-                    .center()
-                    .fill(if active { p.accent } else if sf.modern { p.text.alpha(0.07) } else { t.control_off })
-                    .child(text(label).font(type_::SECTION).color(if active { p.bg } else { t.text_secondary }))
-                    .on_press(move |s: &mut App| {
-                        s.settings_cat = cat;
-                        if !s.settings_search.text.is_empty() {
-                            s.settings_search.set_selection(0, s.settings_search.text.len());
-                            s.settings_search.insert("");
-                        }
-                    }),
-            );
-        }
-        cats = cats.child(r);
-    }
-
     let search = text_input(&s.settings_search, type_::MONO_CAPTION)
         .key("settings-search")
         .single_line()
         .w_full()
-        .h(26.0)
+        .h(28.0)
+        .px(8.0)
+        .radius(if sf.modern { sf.radius_xs } else { 4.0 })
         .color(t.text)
         .placeholder(s.t("settings.search_placeholder"), t.text_secondary)
         .on_edit(|s: &mut App| &mut s.settings_search);
 
-    let modal_w = (view_w - 40.0).clamp(420.0, 760.0).min((view_w - 16.0).max(240.0));
-    let modal_h = (view_h - 48.0).clamp(340.0, 640.0).min((view_h - 16.0).max(220.0));
+    let modal_w = (view_w - 48.0).clamp(520.0, 880.0).min((view_w - 16.0).max(300.0));
+    let modal_h = (view_h - 44.0).clamp(360.0, 680.0).min((view_h - 16.0).max(240.0));
     let modal_x = ((view_w - modal_w) * 0.5).max(0.0);
     let modal_y = ((view_h - modal_h) * 0.5).max(0.0);
-    let mut panel = col().key("settings").absolute(modal_x, modal_y).w(modal_w).h(modal_h).gap(8.0).padding(14.0);
-    panel = if sf.modern && s.glass_on() {
-        panel
-            .fill(p.surface.alpha(0.86))
-            .backdrop_blur(sf.blur * 1.15)
-            .border(1.0, p.text.alpha(0.12))
-            .shadow(24.0, 48.0, liditor_ui::theme::shadow(&p))
-            .radius(sf.radius + 2.0)
-            .continuous_corners()
-    } else if sf.modern {
-        panel
-            .fill(p.surface)
-            .border(1.0, p.text.alpha(0.10))
-            .shadow(20.0, 40.0, liditor_ui::theme::shadow(&p))
-            .radius(sf.radius + 2.0)
-            .continuous_corners()
+    // Two-pane settings dialog: search + category navigation on the left, the section cards on
+    // the right — a real preferences window rather than the old drawer contents in a box.
+    let nav_w = if modal_w < 640.0 { 136.0 } else { 176.0 };
+    let glass = sf.modern && s.glass_on();
+    let mut panel = col()
+        .key("settings")
+        .absolute(modal_x, modal_y)
+        .w(modal_w)
+        .h(modal_h)
+        .radius(if sf.modern { sf.radius + 4.0 } else { 8.0 })
+        .fill(if glass { p.surface.alpha(0.68) } else if sf.modern { p.surface } else { t.card })
+        .border(1.0, if sf.modern { p.text.alpha(if glass { 0.18 } else { 0.10 }) } else { t.card_border })
+        .shadow(if glass { 30.0 } else { 20.0 }, if glass { 64.0 } else { 40.0 }, liditor_ui::theme::shadow(&p))
+        .instant_changes();
+    if sf.modern {
+        panel = panel.continuous_corners();
+        if glass {
+            panel = panel.backdrop_blur(sf.blur * 1.45).child(crate::views::glass_sheen(&p, sf.radius + 4.0));
+        }
+    }
+
+    // ---- left navigation column
+    let mut nav = col().w(nav_w).h_full().shrink().padding(14.0).gap(3.0);
+    nav = if sf.modern {
+        nav.fill(p.bg.alpha(if glass { 0.28 } else { 0.35 }))
     } else {
-        panel.fill(t.card).border(1.0, t.card_border).radius(8.0)
+        nav.fill(t.bg)
     };
-    panel
+    nav = nav.child(
+        row().w_full().items_center().gap(8.0).padding(4.0).pb(8.0)
+            .child(el().size(20.0, 20.0).pixels(&crate::brand::logo()))
+            .child(text(s.t("settings.title")).font(type_::TITLE).color(t.text)),
+    );
+    nav = nav.child(search).child(el().w_full().h(6.0));
+    for cat in SettingsCat::ALL {
+        let active = s.settings_cat == cat && !searching;
+        let label = s.t(cat.label_key());
+        let glyph = match cat {
+            SettingsCat::All => "◇",
+            SettingsCat::Appearance => "◐",
+            SettingsCat::Editor => "✎",
+            SettingsCat::Markdown => "M↓",
+            SettingsCat::Git => "⎇",
+            SettingsCat::Keys => "⌘",
+        };
+        let mut item = row()
+            .key(format!("set-cat-{}", cat.id()))
+            .role("button")
+            .label(label)
+            .w_full()
+            .h(30.0)
+            .items_center()
+            .gap(8.0)
+            .pl(6.0)
+            .pr(8.0)
+            .radius(if sf.modern { sf.radius_xs } else { 4.0 })
+            .fill(if active { p.accent.alpha(if p.dark { 0.20 } else { 0.13 }) } else { p.accent.alpha(0.0) })
+            .hover_fill(if active { p.accent.alpha(if p.dark { 0.26 } else { 0.17 }) } else { p.text.alpha(0.07) })
+            .motion(rune::Spring::NONE)
+            .child(el().w(2.5).h(14.0).radius(1.0).fill(if active { p.accent } else { p.accent.alpha(0.0) }))
+            .child(text(glyph).font(type_::SECTION).color(if active { p.accent } else { t.text_secondary }).w(16.0))
+            .child(text(label).font(type_::SECTION).color(if active { p.accent } else { t.text }).grow(1.0))
+            .on_press(move |s: &mut App| {
+                s.settings_cat = cat;
+                if !s.settings_search.text.is_empty() {
+                    s.settings_search.set_selection(0, s.settings_search.text.len());
+                    s.settings_search.insert("");
+                }
+            });
+        if sf.modern {
+            item = item.continuous_corners();
+        }
+        nav = nav.child(item);
+    }
+    nav = nav
+        .child(el().w_full().grow(1.0))
         .child(
-            row()
-                .w_full()
-                .justify_between()
-                .items_center()
-                .child(text(s.t("settings.title")).font(type_::TITLE).color(t.text))
-                .child(text(s.t("settings.persist_hint")).font(type_::SECTION).color(t.text_secondary.alpha(0.75)).grow(1.0).padding(7.0))
-                .child(
-                    el()
-                        .key("settings-close")
-                        .role("button")
-                        .label(s.t("common.close"))
-                        .size(24.0, 24.0)
-                        .radius(if sf.modern { 12.0 } else { 5.0 })
-                        .center()
-                        .fill(if sf.modern { p.text.alpha(0.07) } else { t.control_off })
-                        .hover_fill(if sf.modern { p.text.alpha(0.14) } else { t.card })
-                        .motion(rune::Spring::NONE)
-                        .child(rune::icon(&rune_kit::glyphs::CLOSE, 13.0).color(t.text_secondary))
-                        .on_press(|s: &mut App| s.settings_open = false),
-                ),
-        )
-        .child(search)
+            col().w_full().gap(2.0).padding(6.0)
+                .child(text("config.toml").font(type_::MONO_CAPTION).color(t.text_secondary.alpha(0.7)))
+                .child(text(s.t("settings.persist_hint")).font(type_::SECTION).color(t.text_secondary.alpha(0.7))),
+        );
+
+    // ---- right content column
+    let section_title = s.t(s.settings_cat.label_key());
+    let header = row()
+        .w_full()
+        .items_center()
+        .gap(8.0)
+        .child(text(if searching { s.t("settings.title") } else { section_title }).font(type_::TITLE).color(t.text).grow(1.0))
+        .child(
+            el()
+                .key("settings-close")
+                .role("button")
+                .label(s.t("common.close"))
+                .size(26.0, 26.0)
+                .radius(if sf.modern { 13.0 } else { 5.0 })
+                .center()
+                .fill(if sf.modern { p.text.alpha(0.07) } else { t.control_off })
+                .hover_fill(if sf.modern { p.text.alpha(0.14) } else { t.card })
+                .motion(rune::Spring::NONE)
+                .child(rune::icon(&rune_kit::glyphs::CLOSE, 13.0).color(t.text_secondary))
+                .help(format!("{} (Esc)", s.t("common.close")))
+                .on_press(|s: &mut App| s.settings_open = false),
+        );
+    let content = col()
+        .w_full()
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .h_full()
+        .padding(16.0)
+        .gap(10.0)
+        .child(header)
         .child(
             col()
                 .key("settings-scroll")
                 .w_full()
                 .grow(1.0)
+                .shrink()
+                .min_w(0.0)
                 .scroll(ScrollSpec { stick_bottom: false })
-                .child(col().w_full().gap(8.0).child(cats).child(body)),
-        )
+                .child(col().w_full().gap(8.0).pr(6.0).child(body)),
+        );
+
+    panel
+        .child(row().w_full().h_full().items_stretch().child(nav).child(el().w(1.0).h_full().fill(p.text.alpha(if sf.modern { 0.08 } else { 0.15 }))).child(content.grow(1.0)))
 }

@@ -1,4 +1,4 @@
-//! The root view and its layout: top bar, tabs, sidebar, editor, overlays and status bar.
+//! The root view and its layout: top bar, activity rail, tabs, sidebar, editor, overlays and status bar.
 
 pub(crate) mod editor;
 pub(crate) mod overlays;
@@ -14,6 +14,8 @@ pub(crate) const TOP_H: f32 = 32.0;
 pub(crate) const TAB_H: f32 = 34.0;
 pub(crate) const STATUS_H: f32 = 24.0;
 pub(crate) const PROBLEMS_H: f32 = 200.0;
+/// Width of the vertical activity rail (Explorer / Outline / Source Control) at the far left.
+pub(crate) const RAIL_W: f32 = 36.0;
 
 /// The Rune view callback: chrome, the active body view, status bar and floating layers.
 pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
@@ -33,62 +35,33 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     let insets = cx.chrome_insets();
     let view_h = window.1 / scale;
     let view_w = window.0 / scale;
+    s.view_w.set(view_w);
+    s.view_h.set(view_h);
     let (line, column) = s.caret();
     let selected = s.docs.get(s.active).map(|d| d.edit.selected().chars().count()).unwrap_or(0);
-    let welcome = s.welcome_blank();
+    // No buffers at all (every tab closed, or an empty start): the Liditor start/empty surface.
+    let welcome = s.welcome_blank() || s.docs.is_empty();
 
     let top = shell::top_bar(s, &t, insets);
     let status = shell::status_bar(s, &t, line, column, selected);
 
     let body = if s.help_open {
         overlays::help_panel(s, &t)
-    } else if s.goto.is_some() {
-        overlays::goto_view(s, &t)
-    } else if s.ex.is_some() {
-        overlays::ex_view(s, &t)
-    } else if s.save_as.is_some() {
-        overlays::save_as_view(s, &t)
-    } else if s.fs_prompt.is_some() {
-        overlays::fs_prompt_view(s, &t)
-    } else if s.rename_prompt.is_some() {
-        overlays::rename_prompt_view(s, &t)
-    } else if s.encoding_prompt.is_some() {
-        overlays::encoding_view(s, &t)
-    } else if s.git_discard.is_some() {
-        overlays::git_discard_view(s, &t)
-    } else if s.git_prompt {
-        overlays::git_commit_view(s, &t)
-    } else if s.key_map_open {
-        overlays::keymap_view(s, &t)
-    } else if s.code_actions.is_some() {
-        overlays::code_actions_view(s, &t)
-    } else if s.locations.is_some() {
-        overlays::locations_view(s, &t)
-    } else if s.peek.is_some() {
-        overlays::peek_view(s, &t)
     } else if s.diff_open {
         overlays::diff_view(s, &k, &t)
-    } else if s.history.is_some() {
-        overlays::history_view(s, &t)
-    } else if s.branches.is_some() {
-        overlays::branches_view(s, &t)
-    } else if s.palette.is_some() {
-        overlays::palette_view(s, &t)
-    } else if s.search.is_some() {
-        overlays::search_view(s, &t)
     } else {
         let problems_h = if s.problems_open { PROBLEMS_H } else { 0.0 };
-        let crumbs_h = if !welcome && s.docs.get(s.active).is_some_and(|d| d.path.is_some() || d.is_markdown()) { 24.0 } else { 0.0 };
         let tabs_h = if welcome { 0.0 } else { TAB_H };
-        let chrome = TOP_H + tabs_h + STATUS_H + problems_h + crumbs_h;
+        let chrome = TOP_H + tabs_h + STATUS_H + problems_h;
         let pane_h = (view_h - chrome).max(180.0);
         let sidebar_visible = s.sidebar_open && !welcome;
+        let rail_w = if welcome { 0.0 } else { RAIL_W };
         let sidebar_w = s.sidebar_w.clamp(160.0, 480.0);
         let resize_w = if sidebar_visible { 5.0 } else { 0.0 };
-        let editor_origin_x = if sidebar_visible { sidebar_w + resize_w } else { 0.0 };
-        let editor_w = view_w - editor_origin_x;
+        let editor_origin_x = rail_w + if sidebar_visible { sidebar_w + resize_w } else { 0.0 };
+        let editor_w = (view_w - editor_origin_x).max(80.0);
         let find_w = (editor_w - 20.0).clamp(300.0, 460.0);
-        let find_y = crumbs_h + 6.0;
+        let find_y = 6.0;
         let editor_origin_y = TOP_H + tabs_h;
         let area_h = (view_h - TOP_H - tabs_h - STATUS_H).max(120.0);
         let caret_anchor = cx.caret("editor").map(|r| {
@@ -99,7 +72,11 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
         use liditor_core::config::MarkdownMode;
         let sf = s.surface_style();
         let p = s.palette_colors();
-        let main = match s.md_mode {
+        // Markdown layouts (preview / live / split) only apply to Markdown buffers; source code
+        // always renders in the plain code editor.
+        let active_md = s.docs.get(s.active).is_some_and(|d| d.is_markdown());
+        let md_mode = if active_md { s.md_mode } else { MarkdownMode::Source };
+        let main = match md_mode {
             MarkdownMode::Preview => row()
                 .w_full()
                 .grow(1.0)
@@ -124,7 +101,9 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
                     .child(editor::preview_pane(s, &k, &t, pane_h, frac))
             }
             MarkdownMode::Source => {
-                if let Some(second) = s.split.filter(|i| *i < s.docs.len() && *i != s.active) {
+                if welcome {
+                    row().w_full().grow(1.0).child(editor::welcome(s, &t, pane_h))
+                } else if let Some(second) = s.split.filter(|i| *i < s.docs.len() && *i != s.active) {
                     use crate::app::SplitAxis;
                     let frac = s.split_frac.clamp(0.2, 0.8);
                     match s.split_axis {
@@ -164,8 +143,6 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
                                 )
                         }
                     }
-                } else if s.welcome_blank() {
-                    row().w_full().grow(1.0).child(editor::welcome(s, &t, pane_h))
                 } else {
                     let ed = editor::editor_doc(s, s.active, &k, &t, pane_h, None);
                     let small_enough = s.docs.get(s.active).is_some_and(|d| d.edit.text.len() <= 512 * 1024);
@@ -202,7 +179,6 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
                 }
                 true
             })
-            .child(if !welcome && s.docs.get(s.active).is_some_and(|d| d.path.is_some() || d.is_markdown()) { editor::breadcrumbs(s, &t) } else { col().w_full().h(0.0) })
             .child(main)
             .child(editor::lsp_overlay(s, &t, caret_anchor, editor_w, area_h))
             .child(if s.problems_open { overlays::problems_panel(s, &t) } else { col().w_full().h(0.0) })
@@ -213,6 +189,9 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
             });
 
         let mut body_row = row().w_full().grow(1.0).h_full();
+        if !welcome {
+            body_row = body_row.child(sidebar::activity_rail(s, &t));
+        }
         if sidebar_visible {
             body_row = body_row.child(sidebar::sidebar(s, &t, sidebar_w));
             body_row = body_row.child(
@@ -249,7 +228,7 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     let p = s.palette_colors();
     let mut root = col().w_full().h_full().fill(t.bg);
     if sf.modern && s.glass_on() {
-        // Ambient aurora layers under the frosted panels: blurred panels pick these colours up.
+        // Ambient aurora layers under the frosted panels: blurred glass picks these colours up.
         root = root
             .child(
                 el()
@@ -257,9 +236,9 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
                     .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
                     .fill(p.bg)
                     .radial_gradient(
-                        [0.08, -0.08],
-                        [680.0, 520.0],
-                        [(0.0, p.accent.alpha(if p.dark { 0.24 } else { 0.18 })), (0.5, p.accent.alpha(0.05)), (1.0, p.accent.alpha(0.0))],
+                        [0.06, -0.10],
+                        [860.0, 660.0],
+                        [(0.0, p.accent.alpha(if p.dark { 0.42 } else { 0.32 })), (0.5, p.accent.alpha(0.10)), (1.0, p.accent.alpha(0.0))],
                     ),
             )
             .child(
@@ -267,15 +246,28 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
                     .key("ambient-b")
                     .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
                     .radial_gradient(
-                        [0.96, 1.04],
-                        [620.0, 500.0],
-                        [(0.0, p.control.alpha(if p.dark { 0.15 } else { 0.10 })), (0.55, p.type_.alpha(0.04)), (1.0, p.type_.alpha(0.0))],
+                        [0.98, 1.06],
+                        [780.0, 620.0],
+                        [(0.0, p.control.alpha(if p.dark { 0.30 } else { 0.20 })), (0.55, p.type_.alpha(0.08)), (1.0, p.type_.alpha(0.0))],
+                    ),
+            )
+            .child(
+                el()
+                    .key("ambient-c")
+                    .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    .radial_gradient(
+                        [0.42, 1.18],
+                        [720.0, 520.0],
+                        [(0.0, p.success.alpha(if p.dark { 0.16 } else { 0.10 })), (0.6, p.success.alpha(0.03)), (1.0, p.success.alpha(0.0))],
                     ),
             );
     }
     let mut layers = Vec::new();
     field_menu_overlay(s, &k, scale, &mut layers);
     let mut root = root.child(top).child(body).child(status);
+    if let Some(layer) = floating_layer(s, &t, view_w, view_h) {
+        root = root.child(layer);
+    }
     if s.settings_open {
         // Settings is a centered modal dialog over a scrim (glassy in modern style), not a drawer.
         root = root
@@ -285,16 +277,66 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
                     .absolute(0.0, 0.0)
                     .w_full()
                     .h_full()
-                    .fill(liditor_ui::theme::scrim(&p))
+                    .fill(if sf.modern { liditor_ui::theme::scrim_soft(&p) } else { liditor_ui::theme::scrim(&p) })
                     .on_press(|s: &mut App| s.settings_open = false),
             )
             .child(overlays::settings_panel(s, &t, view_w, view_h));
     }
+    root = root.child(shell::path_menu_scrim(s)).child(shell::path_menu_overlay(s, &t));
     root = root.child(shell::menu_scrim(s)).child(shell::menu_overlay(s, &t, insets));
     for layer in layers {
         root = root.child(layer);
     }
     root
+}
+
+/// Picks the floating prompt/list overlay for the current state and wraps it in a layer that
+/// sits over the editor and above the status bar (the page stays visible behind the scrim).
+fn floating_layer(s: &App, t: &rune::tok::Theme, view_w: f32, view_h: f32) -> Option<El> {
+    use overlays::*;
+    let content = if s.goto.is_some() {
+        goto_view(s, t)
+    } else if s.ex.is_some() {
+        ex_view(s, t)
+    } else if s.save_as.is_some() {
+        save_as_view(s, t)
+    } else if s.fs_prompt.is_some() {
+        fs_prompt_view(s, t)
+    } else if s.rename_prompt.is_some() {
+        rename_prompt_view(s, t)
+    } else if s.encoding_prompt.is_some() {
+        encoding_view(s, t)
+    } else if s.git_discard.is_some() {
+        git_discard_view(s, t)
+    } else if s.git_prompt {
+        git_commit_view(s, t)
+    } else if s.key_map_open {
+        keymap_view(s, t)
+    } else if s.code_actions.is_some() {
+        code_actions_view(s, t)
+    } else if s.locations.is_some() {
+        locations_view(s, t)
+    } else if s.peek.is_some() {
+        peek_view(s, t)
+    } else if s.history.is_some() {
+        history_view(s, t)
+    } else if s.branches.is_some() {
+        branches_view(s, t)
+    } else if s.palette.is_some() {
+        palette_view(s, t)
+    } else if s.search.is_some() {
+        search_view(s, t)
+    } else {
+        return None;
+    };
+    Some(
+        el()
+            .key("overlay-layer")
+            .absolute(0.0, TOP_H)
+            .w(view_w)
+            .h((view_h - TOP_H - STATUS_H).max(120.0))
+            .child(content),
+    )
 }
 
 /// Mounts Rune's pending field menu request (editor right-click) as an in-window
@@ -350,24 +392,40 @@ fn pretty_shortcut(raw: &str) -> String {
         .join("+")
 }
 
+/// A subtle top-down highlight laid over frosted panels so the glass reads as a lit surface.
+pub(crate) fn glass_sheen(p: &liditor_ui::theme::Palette, radius: f32) -> El {
+    el()
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .radius(radius)
+        .linear_gradient(
+            165.0,
+            [
+                (0.0, rune::oklcha(1.0, 0.0, 0.0, if p.dark { 0.09 } else { 0.22 })),
+                (0.42, rune::oklcha(1.0, 0.0, 0.0, if p.dark { 0.025 } else { 0.06 })),
+                (1.0, rune::oklcha(1.0, 0.0, 0.0, 0.0)),
+            ],
+        )
+        .a11y_hidden()
+}
+
 /// A reusable centered modal card used by the overlay views.
 pub(crate) fn modal_card(width: f32, t: &rune::tok::Theme, s: &App) -> El {
     let sf = s.surface_style();
     let p = s.palette_colors();
+    let glass = sf.modern && s.glass_on();
     let mut card = col()
         .w(width)
         .gap(8.0)
         .padding(14.0)
-        .radius(if sf.modern { sf.radius } else { 10.0 })
-        .fill(if sf.modern && s.glass_on() { p.surface.alpha(0.88) } else if sf.modern { p.surface } else { t.card })
-        .border(1.0, if sf.modern { p.text.alpha(0.10) } else { t.card_border })
-        .shadow(16.0, 36.0, liditor_ui::theme::shadow(&p));
+        .radius(if sf.modern { sf.radius + 2.0 } else { 10.0 })
+        .fill(if glass { p.surface.alpha(0.68) } else if sf.modern { p.surface } else { t.card })
+        .border(1.0, if sf.modern { p.text.alpha(if glass { 0.18 } else { 0.10 }) } else { t.card_border })
+        .shadow(if glass { 28.0 } else { 16.0 }, if glass { 58.0 } else { 36.0 }, liditor_ui::theme::shadow(&p));
     if sf.modern {
         card = card.continuous_corners();
-        if s.glass_on() {
-            card = card.backdrop_blur(sf.blur);
+        if glass {
+            card = card.backdrop_blur(sf.blur * 1.4).child(glass_sheen(&p, sf.radius + 2.0));
         }
     }
-    let _ = p;
     card
 }

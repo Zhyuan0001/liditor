@@ -50,7 +50,9 @@ fn main() {
     };
     // Draw the titlebar inside the view on every platform: one 32pt band with the brand and
     // menus (drag region) and Rune-drawn caption buttons / macOS traffic lights over the ends.
+    let vsync = liditor_core::config::Config::load().vsync;
     rune::App::new(spec)
+        .vsync(vsync)
         .titlebar(rune::Titlebar::new(views::TOP_H))
         .chrome(rune::Chrome { full_size_content: true, traffic_lights: Some((15.0, 9.0)), drag_regions: true })
         .on_field_menu(|s: &mut App, req, _tx| {

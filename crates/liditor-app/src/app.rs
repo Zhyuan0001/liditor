@@ -274,6 +274,12 @@ pub(crate) struct App {
     /// the window divided by the previously committed zoom, so the view multiplies by this to
     /// recover the real window size before choosing the next zoom.
     pub view_scale: std::cell::Cell<f32>,
+    /// Logical view size of the last frame (window points divided by scale), for overlays that
+    /// size lists relative to the available area.
+    pub view_w: std::cell::Cell<f32>,
+    pub view_h: std::cell::Cell<f32>,
+    /// The status-bar path popover (breadcrumb segments and path actions) is open.
+    pub path_menu: bool,
     /// Live bindings updated by the editor's scroll callback for the minimap viewport indicator.
     pub minimap_offset: rune::Live<[f32; 2]>,
     pub minimap_height_frac: rune::Live<f32>,
@@ -841,6 +847,52 @@ impl App {
         self.docs.get(self.active).is_some_and(|d| d.welcome && d.path.is_none() && d.edit.text.is_empty())
     }
 
+    /// Close any floating prompt, picker or popup (scrim click, Esc fallback).
+    pub(crate) fn dismiss_overlay(&mut self) {
+        if self.search.is_some() {
+            self.cancel_project_search();
+            self.search = None;
+        }
+        self.goto = None;
+        self.ex = None;
+        self.save_as = None;
+        self.fs_prompt = None;
+        self.rename_prompt = None;
+        self.encoding_prompt = None;
+        self.git_discard = None;
+        self.git_prompt = false;
+        self.key_map_open = false;
+        self.code_actions = None;
+        self.locations = None;
+        self.peek = None;
+        self.branches = None;
+        self.history = None;
+        self.palette = None;
+        self.path_menu = false;
+        self.settings_open = false;
+        self.menu = None;
+        self.request_focus("editor");
+    }
+
+    /// Open the explorer on `path`'s folder, expanding every ancestor so the entry is visible.
+    pub(crate) fn reveal_in_explorer(&mut self, path: &std::path::Path) {
+        self.sidebar_tab = crate::views::sidebar::SidebarTab::Explorer;
+        self.sidebar_open = true;
+        let mut dir = path.parent();
+        while let Some(d) = dir {
+            if !d.starts_with(&self.root) {
+                break;
+            }
+            self.tree_expanded.insert(d.to_path_buf());
+            if d == self.root {
+                break;
+            }
+            dir = d.parent();
+        }
+        self.tree_sel = Some(path.to_path_buf());
+        self.path_menu = false;
+    }
+
     /// Drop the recent-workspace list shown on the start page.
     pub(crate) fn clear_recent_workspaces(&mut self) {
         self.recent_workspaces.clear();
@@ -949,6 +1001,9 @@ pub(crate) fn init() -> App {
         glass_forced: glass_forced_hint(),
         renderer_cpu: std::cell::Cell::new(false),
         view_scale: std::cell::Cell::new(1.0),
+        view_w: std::cell::Cell::new(1320.0),
+        view_h: std::cell::Cell::new(880.0),
+        path_menu: false,
         minimap_offset: rune::Live::new([0.0, 0.0]),
         minimap_height_frac: rune::Live::new(1.0),
         preview_text: String::new(),
@@ -1334,10 +1389,6 @@ impl App {
         if i >= self.docs.len() {
             return;
         }
-        if self.docs.len() <= 1 {
-            self.note = self.t("msg.last_tab").to_string();
-            return;
-        }
         if self.docs[i].dirty && self.close_armed != Some(i) {
             self.close_armed = Some(i);
             self.note = format!("{} — {}", self.docs[i].name, self.t("msg.unsaved_close"));
@@ -1356,7 +1407,7 @@ impl App {
             self.notify_closed(p);
         }
         if self.active >= self.docs.len() {
-            self.active = self.docs.len() - 1;
+            self.active = self.docs.len().saturating_sub(1);
         }
         if self.split == Some(i) {
             self.split = None;

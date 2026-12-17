@@ -371,3 +371,19 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 - Linux 包本地核验：SHA256 与 `SHA256SUMS.txt` 一致（`51c8c568…`）；归档含 `liditor`、`README.txt`、`LICENSE.txt`、`setup-env.sh`、`data/README.txt`；解包后以 `LIDITOR_DATA=$PWD/data LIDITOR_DIAG=1` 启动，`diag.log` 首行 `=== Liditor 0.4.2 diag session`、`startup … style=Modern glass_effects=true glass_degraded=true`、`renderer cpu=true`，配置/会话仅写入包内 `data/state/`。
 - 本地冒烟：在软件 Vulkan 虚拟机上完整 `smoke.py --fast` 单条耗时大（20 余条已跑均为 PASS，0 FAIL，含 8 条 pyright SKIP），未跑完即停止；完整 109 条 fast 回归由 CI 承担（`bc83b8f` 与 `54a4279` 均绿）。
 - 待办：等用户在 Windows 上按 `docs/windows-verification.md` §10 复验 v0.4.2（新 UI、空白带、玻璃设置弹窗、小地图、分栏、预览/固定标签、状态栏）并继续收集细节反馈。
+
+### 第三十四批：Windows 0.4.2 反馈整改（手感/布局/折叠/玻璃/弹层）
+
+- **折叠展开修复（根因）**：`liditor-editor/src/folding.rs` 的 `fold_replacements` 把 header 行算成 `partition_point - 2`（应 −1），首行折叠靠 `saturating_sub` 掩盖，任何非首行折叠都会吞掉 header 行、把「 …」挪到上一行并让折叠箭头（`fold-<line>`）消失，导致“收起后展不开”。改为 −1 并新增单测 `fold_starting_after_the_first_line_keeps_its_header`；冒烟新增 `folded block keeps its unfold arrow below the first line`、`folded block below the first line expands again`。
+- **标签与空状态**：允许关闭最后一个标签（去掉 `docs.len() <= 1` 拦截）；无文档时显示 Liditor 开始/空状态页（大 logo、版本、`所有标签页已关闭` 提示、设置/新建/打开文件/打开文件夹/转到文件/转到行/查找/命令面板、最近工作区），`Ctrl+N` 回到编辑器。冒烟：`closing the last tab shows the empty Liditor surface`、`new file from the empty surface opens an editor tab`。
+- **标签栏去割裂**：标签改为满高贴边（无圆角胶囊与左/上空隙），激活标签用编辑器底色 + 顶部 2pt 强调条，标签列 0 间距，标签栏右侧承载 Markdown 视图图标组（仅 Markdown 文件显示）、新建标签、向右/向下拆分。
+- **Markdown 模式串文件修复**：`views::view` 仅在当前文档是 Markdown 时应用 `Preview/Live/Split`，源码文件始终走 `Source` 编辑器；冒烟 `C sources stay in the code editor even when Markdown mode is preview`。
+- **侧栏开关移位**：顶栏移除侧栏按钮（左上角只留 logo + 菜单）；新增最左 36pt 活动栏（`activity-rail`：资源管理器/大纲/Git，`rail-explorer`/`rail-outline`/`rail-scm`），侧栏头部右端加 `sidebar-toggle` 收起按钮；侧栏关闭后由活动栏重新打开。顶栏 `menu_x`/布局去掉 `SIDEBAR_BTN_W`；烟测更新/新增 2 条（收起后仅剩活动栏；活动栏重开侧栏）。
+- **设置弹窗重做**：两栏偏好设置窗口——左栏（品牌 + 搜索框 + 6 个分类导航 `set-cat-*` 带图标/强调条 + config.toml 提示），右栏（当前分类标题 + 关闭 + 卡片滚动区）；宽 520–880 / 高 360–680；`Ctrl+,` 或齿轮打开时聚焦搜索框。外观分类新增 `set-vsync`（`vsync` 配置，ON=跟随显示器 60/120Hz，OFF=不限帧率；`main.rs` 启动读取 `Config::load().vsync` 传给 `App::vsync`；提示重启生效）。冒烟 `vsync toggle is searchable in settings and persists`。
+- **状态栏精简与稳定**：语言、编码、EOL、BOM、缩进、行列、只读、多光标等改成定宽槽（语言槽 88pt，不再因 `C`/`markdown`/`纯文本` 长度左右弹动）；移除面包屑行，文件路径改为状态栏左侧可点击 `status-path`（`工作区 › 路径 › 符号`），点开 `path-menu` 弹层：可点击的路径段 `path-crumb-*`（文件夹/工作区 → 在资源管理器中展开显示；文件 → 显示）、符号 `path-sym-*`（跳到 Outline 行）、`path-copy`/`path-copy-rel`（`Tx::copy` 复制并提示）、`path-reveal`、`path-quick-open`；Esc/点空白关闭。冒烟 2 条（打开弹层与 Esc 关闭）。
+- **浮动玻璃弹层**：`locations`（查找引用）、`peek`、`code_actions`、`palette`、项目搜索、goto/ex/save-as/fs/rename/encoding、Git 提交/放弃、分支、历史、键位页全部改为浮在编辑器之上的卡片（`floating_layer`：`scrim_soft` 浅遮罩 + 居中靠上玻璃卡片，编辑器在背后仍可见；点遮罩或 Esc 关闭），不再整页替换；列表高度随窗口与条目数自适应；`modal_card`/菜单面板/路径弹层/设置弹窗玻璃化加强（alpha 0.68–0.74 + `backdrop_blur ×1.3–1.45` + 高光描边 + 顶部 `glass_sheen` 渐变）。
+- **玻璃默认与可见度**：`glass_effects` 默认全平台 `true`（CPU 渲染仍由 `glass_on()` 每帧门控自动停用，硬件 GPU 接管即恢复）；极光氛围三层径向渐变加强（accent 0.42/control 0.30/success 0.16 暗色）；菜单项 hover 改为 `accent.alpha(0.14)`，顶栏/菜单面板/标签栏在玻璃模式下半透明 + 模糊。
+- **文件图标**：`file_badge` 改为 16px 彩色字符徽章（C 蓝 / H 青 / C+ 品红 / H+ 紫 / Py 绿 / Rs 橙 / Js 黄 / Ts 蓝 / Go 青 / Ja 红 / C# 紫 / Sh 绿 / Md 蓝 / {} 琥珀 / Tm 橙 / Ym 红 / CM 青 / Tx 灰 / 图片 SVG 等约 35 类，未知用灰色 Fl），颜色用 `oklcha` 按深浅主题调亮度。
+- **悬停提示**：为图标按钮全面加 Rune `El::help(...)`（侧栏 6 工具按钮、活动栏、收起侧栏、设置齿轮 `设置 (Ctrl+,)`、新建/拆分标签、标签关闭、Markdown 视图、分栏关闭、查找上/下/关闭、路径按钮等），悬停约 0.5s 由 Rune 自绘 tooltip。
+- **查找/导航交互**：浮动列表行加 hover 反馈；`dismiss_overlay()` 统一关闭瞬时弹层；Esc 关闭路径弹层/设置/分支；设置打开聚焦搜索。
+- 测试：单测 108（core 55 + lsp 15 + editor 15 + ui 11 + app 12；新增 folding 回归 1）；`layout.py` 6/6；新增冒烟 8 条 + 更新 3 条（侧栏 2 条、坐标 2 条、设置命名 1 条）；定向回归 35+ 条全部 PASS；截图复核（main/settings/path/empty/glass-settings/locations）。

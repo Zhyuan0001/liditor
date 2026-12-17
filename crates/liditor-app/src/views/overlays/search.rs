@@ -268,6 +268,13 @@ pub(crate) fn search_view(s: &App, t: &tok::Theme) -> El {
         );
     }
 
-    panel = panel.child(col().key("search-results").w_full().h(150.0).scroll(ScrollSpec { stick_bottom: false }).child(list));
-    col().grow(1.0).h_full().fill(t.bg).padding(12.0).items_center().child(panel)
+    panel = panel.child(
+        col()
+            .key("search-results")
+            .w_full()
+            .h((s.view_h.get() - crate::views::TOP_H - crate::views::STATUS_H - 300.0).clamp(72.0, 150.0))
+            .scroll(ScrollSpec { stick_bottom: false })
+            .child(list),
+    );
+    crate::views::overlays::floating_layer(s, panel)
 }
