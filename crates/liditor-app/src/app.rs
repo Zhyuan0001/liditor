@@ -1248,7 +1248,10 @@ impl App {
             self.note = self.t("msg.read_only_refuse").to_string();
             return;
         }
-        if self.config.format_on_save && self.docs[self.active].path.is_some() {
+        if self.config.format_on_save
+            && self.docs[self.active].path.is_some()
+            && self.docs[self.active].dirty
+        {
             let _ = self.external_format_document();
         }
         let mut text = match self.docs.get(self.active) {
