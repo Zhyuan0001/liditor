@@ -423,30 +423,79 @@ pub fn env_any(names: &[&str]) -> Option<String> {
     None
 }
 
-/// Path of the user config file. `LIDITOR_CONFIG` (or the legacy `EDITOR_CONFIG`) overrides it.
-pub fn config_path() -> PathBuf {
-    if let Some(p) = env_any(&["LIDITOR_CONFIG", "EDITOR_CONFIG"]) {
-        return PathBuf::from(p);
+/// Resolve the portable data directory: `LIDITOR_DATA` (or the legacy `EDITOR_DATA`) when set,
+/// otherwise a `data` directory beside the executable when one exists. While this is `Some`,
+/// config, themes, session, backups, history and `diag.log` all live inside it and nothing is
+/// read from or written to the user profile.
+pub fn portable_data_dir() -> Option<PathBuf> {
+    if let Some(p) = env_any(&["LIDITOR_DATA", "EDITOR_DATA"]) {
+        return Some(PathBuf::from(p));
     }
-    PathBuf::from(home_dir()).join(".config/liditor/config.toml")
+    let exe = std::env::current_exe().ok()?;
+    data_dir_beside(&exe)
 }
 
-/// Where 0.2.x kept its config, read as a fallback when the Liditor file does not exist yet.
+/// `data` beside `exe` when that directory exists (portable archives ship one).
+fn data_dir_beside(exe: &Path) -> Option<PathBuf> {
+    let dir = exe.parent()?.join("data");
+    dir.is_dir().then_some(dir)
+}
+
+fn config_path_for(data: Option<&Path>, override_path: Option<PathBuf>, home: &str) -> PathBuf {
+    if let Some(p) = override_path {
+        return p;
+    }
+    match data {
+        Some(dir) => dir.join("config.toml"),
+        None => Path::new(home).join(".config/liditor/config.toml"),
+    }
+}
+
+fn state_file_for(data: Option<&Path>, override_path: Option<PathBuf>, home: &str) -> PathBuf {
+    if let Some(p) = override_path {
+        return p;
+    }
+    match data {
+        Some(dir) => dir.join("state").join("session.json"),
+        None => Path::new(home).join(".local/state/liditor/session.json"),
+    }
+}
+
+/// Path of the config file: `LIDITOR_CONFIG` (or legacy `EDITOR_CONFIG`), else `<data>/config.toml`
+/// in portable mode, else `~/.config/liditor/config.toml`.
+pub fn config_path() -> PathBuf {
+    config_path_for(
+        portable_data_dir().as_deref(),
+        env_any(&["LIDITOR_CONFIG", "EDITOR_CONFIG"]).map(PathBuf::from),
+        &home_dir(),
+    )
+}
+
+/// Where 0.2.x kept its config, read as a fallback when the Liditor file does not exist yet
+/// (never consulted in portable mode).
 pub fn legacy_config_path() -> PathBuf {
     PathBuf::from(home_dir()).join(".config/editor-lite/config.toml")
 }
 
-/// Path of the session file. `LIDITOR_STATE` / `EDITOR_STATE` point directly at the JSON file.
+/// Path of the session file: `LIDITOR_STATE` / `EDITOR_STATE`, else `<data>/state/session.json`
+/// in portable mode, else `~/.local/state/liditor/session.json`.
 pub fn state_file() -> PathBuf {
-    if let Some(p) = env_any(&["LIDITOR_STATE", "EDITOR_STATE"]) {
-        return PathBuf::from(p);
-    }
-    PathBuf::from(home_dir()).join(".local/state/liditor/session.json")
+    state_file_for(
+        portable_data_dir().as_deref(),
+        env_any(&["LIDITOR_STATE", "EDITOR_STATE"]).map(PathBuf::from),
+        &home_dir(),
+    )
 }
 
-/// Where 0.2.x kept its session, read as a fallback when the Liditor state directory is empty.
+/// Where 0.2.x kept its session, read as a fallback when the Liditor state directory is empty
+/// (never consulted in portable mode).
 pub fn legacy_state_file() -> PathBuf {
     PathBuf::from(home_dir()).join(".local/state/editor-lite/session.json")
+}
+
+/// Whether the legacy 0.2.x user-profile files may be read as fallbacks.
+pub fn legacy_fallback_allowed() -> bool {
+    portable_data_dir().is_none()
 }
 
 impl Config {
@@ -557,10 +606,17 @@ impl Config {
         c
     }
 
-    /// Load the config file, falling back to the 0.2.x location when the new file is absent.
+    /// Load the config file, falling back to the 0.2.x location when the new file is absent
+    /// (not in portable mode, where the user profile is never consulted).
     pub fn load() -> Config {
         let path = config_path();
-        let raw = std::fs::read_to_string(&path).or_else(|_| std::fs::read_to_string(legacy_config_path()));
+        let raw = std::fs::read_to_string(&path).or_else(|e| {
+            if legacy_fallback_allowed() {
+                std::fs::read_to_string(legacy_config_path())
+            } else {
+                Err(e)
+            }
+        });
         match raw {
             Ok(raw) => Config::parse(&raw),
             Err(_) => Config::default(),
@@ -962,5 +1018,31 @@ lua = "off"
         assert_eq!(Config::default().style, StyleChoice::Modern);
         let out = set_top_level("lang = \"zh\"\n", "style", "classic");
         assert_eq!(Config::parse(&out).style, StyleChoice::Classic);
+    }
+
+    #[test]
+    fn portable_data_dir_paths_and_overrides() {
+        let home = "/home/tester";
+        let data = Path::new("/opt/liditor/data");
+        assert_eq!(config_path_for(None, None, home), PathBuf::from("/home/tester/.config/liditor/config.toml"));
+        assert_eq!(config_path_for(Some(data), None, home), PathBuf::from("/opt/liditor/data/config.toml"));
+        assert_eq!(
+            config_path_for(Some(data), Some(PathBuf::from("/tmp/c.toml")), home),
+            PathBuf::from("/tmp/c.toml")
+        );
+        assert_eq!(state_file_for(None, None, home), PathBuf::from("/home/tester/.local/state/liditor/session.json"));
+        assert_eq!(state_file_for(Some(data), None, home), PathBuf::from("/opt/liditor/data/state/session.json"));
+        assert_eq!(
+            state_file_for(Some(data), Some(PathBuf::from("/tmp/s.json")), home),
+            PathBuf::from("/tmp/s.json")
+        );
+        let root = std::env::temp_dir().join(format!("liditor-portable-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let exe = root.join("liditor.exe");
+        assert_eq!(data_dir_beside(&exe), None);
+        std::fs::create_dir_all(root.join("data")).unwrap();
+        assert_eq!(data_dir_beside(&exe), Some(root.join("data")));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

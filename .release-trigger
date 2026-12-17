@@ -1,3 +1,3 @@
-liditor 0.4.0 portable release
+liditor 0.4.1 portable release
 
-First 0.4 milestone: modern/classic interface styles, 10 themes with follow-system colour mode and custom TOML / VS Code-imported themes, minimal start page, renderer-aware frosted glass with Rune CPU-first smoothness, Markdown four views (Mermaid/LaTeX), Git hunk staging and branch switching, full LSP client with JSON/TOML/clangd defaults, save-time trim/final-newline, bilingual command palette, file-tree sorting and sizes, tab double-click close, and layout/feel regression suites.
+Portable archives now ship a data/ folder beside the executable: config.toml, themes/ and state/ (session, Hot Exit backups, local history, diag.log) stay inside it and the user profile is never touched; delete or rename data/ to fall back to %USERPROFILE%. Also includes the 0.4.0 feature set (modern/classic styles, 10 themes, follow-system colour mode, custom themes, start page, renderer-aware glass, Markdown four views, Git hunk staging and branches, full LSP, save-time trim/final newline, bilingual palette, file-tree sorting/sizes, tab double-click close).

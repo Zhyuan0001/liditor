@@ -14,7 +14,7 @@ permissions:
 env:
   RUNE_REV: f118ed6f0aa1920ee2f3f773f9ad4f600658bff9
   RUNE_REPO: https://github.com/anomalyco/rune.git
-  VERSION: "0.4.0"
+  VERSION: "0.4.1"
   CARGO_TERM_COLOR: always
 
 jobs:
@@ -107,9 +107,16 @@ jobs:
           name: Liditor ${{ env.VERSION }} — portable
           prerelease: false
           body: |
-            Liditor 0.4.0 — a native lightweight code editor between Notepad4 and VS Code/Zed,
+            Liditor 0.4.1 — a native lightweight code editor between Notepad4 and VS Code/Zed,
             without plugins: Rust + Rune, one binary, no Electron, no WebView, no telemetry,
             Chinese UI by default (English live-switchable).
+
+            New in 0.4.1:
+            - Portable data folder: the portable archives now ship a `data/` folder beside the
+              executable. While it exists (or `LIDITOR_DATA` is set) config.toml, themes/ and
+              state/ (session, Hot Exit backups, local history, diag.log) are read and written
+              only there — nothing in %USERPROFILE% and no 0.2.x legacy fallback. Delete or
+              rename `data/` to return to the user-profile layout.
 
             Highlights since 0.3.0-alpha:
             - Interface: rounded modern style (frosted surfaces, ambient gradients, soft shadows)
@@ -150,7 +157,7 @@ jobs:
               preview cards, colour-mode chips, tab-width stepper, keybinding recorder and
               persisted config.
 
-            Testing: 106 unit tests across the workspace, 109 fast smoke cases, layout-stability
+            Testing: 107 unit tests across the workspace, 109 fast smoke cases, layout-stability
             checks (`tests/layout.py`) and frame-log feel budgets (`tests/feel.py`). Rune patches
             0001-0005 are applied from `patches/rune/` in CI.
 

@@ -23,6 +23,15 @@ New-Item -ItemType Directory -Force $root | Out-Null
 
 Copy-Item $bin "$root/liditor.exe"
 Copy-Item LICENSE "$root/LICENSE.txt"
+New-Item -ItemType Directory -Force "$root/data" | Out-Null
+@"
+Portable data for Liditor.
+
+Keep this folder next to liditor.exe. While it exists, config.toml, themes\ and
+state\ (session, Hot Exit backups, local history, diag.log) are read and written
+here and nothing goes to %USERPROFILE%. Delete or rename this folder to fall back
+to %USERPROFILE%\.config\liditor and %USERPROFILE%\.local\state\liditor.
+"@ | Set-Content -Encoding utf8 "$root/data/README.txt"
 
 # One short read-me instead of a markdown file, a licence and a separate note: everything a
 # person needs after unzipping, and nothing they have to guess at.
@@ -43,7 +52,9 @@ Visual C++ redistributable is needed.
 
 Keys:  Ctrl+P command palette   Ctrl+E markdown preview   Ctrl+F find
        Ctrl+S save              F12 go to definition      F1 command palette
-Config: %USERPROFILE%\.config\liditor\config.toml (theme, language, keys, LSP)
+Portable data: settings, themes and session live in the data\ folder beside liditor.exe
+           (data\config.toml, data\themes\, data\state\). Nothing is written to your
+           user profile while data\ exists; delete it to use %USERPROFILE% instead.
 
 Docs and source: https://github.com/Zhyuan0001/liditor
 Licence: MIT, see LICENSE.txt

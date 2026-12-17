@@ -95,7 +95,13 @@ impl App {
     /// Restore the previous session for the same workspace root.
     pub(crate) fn restore_session(&mut self) {
         let primary = self.session_path();
-        let file = load_session_file(&primary).or_else(|| load_session_file(&liditor_core::config::legacy_state_file()));
+        let file = load_session_file(&primary).or_else(|| {
+            if liditor_core::config::legacy_fallback_allowed() {
+                load_session_file(&liditor_core::config::legacy_state_file())
+            } else {
+                None
+            }
+        });
         let Some(v) = file else { return };
         self.recent_workspaces = v.recent.iter().map(PathBuf::from).collect();
         if v.root.is_empty() || Path::new(&v.root) != self.root.as_path() {

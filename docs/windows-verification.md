@@ -132,11 +132,15 @@ decides the fix for the next release.
 
 Use the portable zip from the v0.4.0 GitHub Release; nothing here needs a build.
 
-1. **Launch + diag** — run `liditor.exe --diag` in a terminal (or from the folder), use the
-   editor for ~30 seconds, close it. Check `%USERPROFILE%\.local\state\liditor\diag.log`:
-   it should start with `=== Liditor 0.4.0 diag session`, log `init scan=... total=...` and a
-   `renderer cpu=...` line, and have no crash. On a machine without a hardware GPU (WARP-only)
-   `renderer cpu=true` must stay true; on a hardware GPU `renderer cpu=false` should appear.
+1. **Launch + portable data + diag** — the zip carries a `data\` folder next to `liditor.exe`.
+   Run `liditor.exe --diag` from that folder, use the editor for ~30 seconds, change one setting
+   and close it. Everything must land inside `data\` (`data\config.toml`,
+   `data\state\session.json`, `data\state\diag.log`); `%USERPROFILE%\.config\liditor` and
+   `%USERPROFILE%\.local\state\liditor` must stay absent/unchanged. `diag.log` should start
+   with `=== Liditor 0.4.1 diag session`, log `init scan=... total=...` and a `renderer cpu=...`
+   line, and have no crash. On a machine without a hardware GPU (WARP-only) `renderer cpu=true`
+   must stay true; on a hardware GPU `renderer cpu=false` should appear. Rename `data\` away and
+   relaunch: settings now go under `%USERPROFILE%`; rename it back to stay portable.
 2. **Glass never takes over on WARP** — with a fresh config (default `glass_effects=true` on
    Windows is false, so first enable it in Settings → 编辑器/外观) open `Ctrl+F` and type: the
    editor must not freeze; on CPU rendering the glass row shows `开 (已自动降级)` with the CPU
