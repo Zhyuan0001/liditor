@@ -614,21 +614,33 @@ fn source_control(s: &App, t: &tok::Theme) -> El {
     let staged: Vec<(usize, &crate::git::GitFile)> = s.git.files.iter().enumerate().filter(|(_, f)| f.staged()).collect();
     let unstaged: Vec<(usize, &crate::git::GitFile)> = s.git.files.iter().enumerate().filter(|(_, f)| f.unstaged()).collect();
 
-    let commit_input = text_input(&s.git_commit, type_::MONO_CAPTION)
-        .key("git-commit-input")
-        .single_line()
-        .grow(1.0)
-        .h(24.0)
-        .color(t.text)
-        .placeholder(s.t("git.commit_placeholder"), t.text_secondary)
-        .on_edit(|s: &mut App| &mut s.git_commit)
-        .on_input_key(|s: &mut App, ev: &KeyEvent, _tx: &mut Tx| match ev.key {
-            Key::Enter => {
-                s.git_commit_now();
-                true
-            }
-            _ => false,
-        });
+    // While the floating commit prompt owns `git_commit`, keep the sidebar from mounting a
+    // second text field over the same buffer (two live inputs would fight over focus).
+    let commit_input = if s.git_prompt {
+        el()
+            .key("scm-commit-idle")
+            .w_full()
+            .h(24.0)
+            .items_center()
+            .padding(4.0)
+            .child(text(s.t("sidebar.scm_commit_placeholder")).font(type_::SECTION).color(t.text_secondary))
+    } else {
+        text_input(&s.git_commit, type_::MONO_CAPTION)
+            .key("scm-commit-input")
+            .single_line()
+            .grow(1.0)
+            .h(24.0)
+            .color(t.text)
+            .placeholder(s.t("git.commit_placeholder"), t.text_secondary)
+            .on_edit(|s: &mut App| &mut s.git_commit)
+            .on_input_key(|s: &mut App, ev: &KeyEvent, _tx: &mut Tx| match ev.key {
+                Key::Enter => {
+                    s.git_commit_now();
+                    true
+                }
+                _ => false,
+            })
+    };
     let commit_box = col()
         .w_full()
         .gap(4.0)

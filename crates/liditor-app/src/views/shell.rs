@@ -391,7 +391,7 @@ pub(crate) fn status_bar(s: &App, t: &tok::Theme, line: usize, column: usize, se
         }
     }
     if !s.note.is_empty() {
-        left = left.child(text(&s.note).font(type_::SECTION).color(p.info).truncate().shrink().min_w(0.0));
+        left = left.child(text(&s.note).font(type_::SECTION).color(p.info));
     }
     let Some(d) = s.docs.get(s.active) else {
         let mut bar = row().w_full().h(STATUS_H).items_center().justify_between().padding(6.0).gap(4.0);
@@ -439,16 +439,16 @@ pub(crate) fn status_bar(s: &App, t: &tok::Theme, line: usize, column: usize, se
         format!("{} {line}, {} {column}", s.t("status.ln"), s.t("status.col"))
     };
     let pos_text = if selected > 0 { format!("{pos_core}  ({selected})") } else { pos_core };
-    right = right.child(el().w(if s.is_zh() { 118.0 } else { 118.0 }).h(18.0).px(4.0).items_center().justify_end().child(text(&pos_text).font(type_::SECTION).color(t.text).truncate()));
+    right = right.child(el().w(if s.is_zh() { 92.0 } else { 92.0 }).h(18.0).px(4.0).items_center().justify_end().child(text(&pos_text).font(type_::SECTION).color(t.text).truncate()));
     right = right
-        .child(status_slot("status-indent", &format!("{}: {}", s.t("status.spaces"), s.config.tab_width.max(1)), t.text_secondary, t, 72.0, |s: &mut App| {
+        .child(status_slot("status-indent", &format!("{}: {}", s.t("status.spaces"), s.config.tab_width.max(1)), t.text_secondary, t, 60.0, |s: &mut App| {
             s.settings_open = true;
             s.settings_cat = crate::app::SettingsCat::Editor;
         }))
-        .child(status_slot("encoding", d.encoding.label(), t.text_secondary, t, 68.0, |s: &mut App| {
+        .child(status_slot("encoding", d.encoding.label(), t.text_secondary, t, 62.0, |s: &mut App| {
             s.encoding_prompt = Some(crate::app::EncodingPrompt { reopen: true });
         }))
-        .child(status_slot("eol", d.eol.label(), t.text_secondary, t, 50.0, |s: &mut App| {
+        .child(status_slot("eol", d.eol.label(), t.text_secondary, t, 36.0, |s: &mut App| {
             if let Some(d) = s.docs.get_mut(s.active) {
                 d.eol = d.eol.next();
                 d.dirty = true;
@@ -457,7 +457,7 @@ pub(crate) fn status_bar(s: &App, t: &tok::Theme, line: usize, column: usize, se
                 s.note = note;
             }
         }))
-        .child(status_slot("bom", if d.bom { "BOM" } else { s.t("status.no_bom") }, t.text_secondary, t, 66.0, |s: &mut App| {
+        .child(status_slot("bom", if d.bom { "BOM" } else { s.t("status.no_bom") }, t.text_secondary, t, 50.0, |s: &mut App| {
             if let Some(d) = s.docs.get_mut(s.active) {
                 d.bom = !d.bom;
                 d.dirty = true;
@@ -477,7 +477,7 @@ pub(crate) fn status_bar(s: &App, t: &tok::Theme, line: usize, column: usize, se
     }
     // Fixed slot for the language label so a change of document never shifts the other chips.
     let lang = d.lang.unwrap_or_else(|| s.t("status.plain")).to_string();
-    right = right.child(el().key("status-lang").w(88.0).h(18.0).px(4.0).items_center().justify_end().child(text(&lang).font(type_::SECTION).color(t.text).truncate()));
+    right = right.child(el().key("status-lang").w(72.0).h(18.0).px(4.0).items_center().justify_end().child(text(&lang).font(type_::SECTION).color(t.text).truncate()));
 
     let mut bar = row().w_full().h(STATUS_H).items_center().justify_between().padding(6.0).gap(4.0);
     bar = if sf.modern {

@@ -14,7 +14,7 @@ permissions:
 env:
   RUNE_REV: f118ed6f0aa1920ee2f3f773f9ad4f600658bff9
   RUNE_REPO: https://github.com/anomalyco/rune.git
-  VERSION: "0.4.2"
+  VERSION: "0.4.3"
   CARGO_TERM_COLOR: always
 
 jobs:
@@ -107,35 +107,37 @@ jobs:
           name: Liditor ${{ env.VERSION }} — portable
           prerelease: false
           body: |
-            Liditor 0.4.2 — a native lightweight code editor between Notepad4 and VS Code/Zed,
+            Liditor 0.4.3 — a native lightweight code editor between Notepad4 and VS Code/Zed,
             without plugins: Rust + Rune, one binary, no Electron, no WebView, no telemetry,
             Chinese UI by default (English live-switchable).
 
-            New in 0.4.2 (interface overhaul after Windows feedback):
-            - VS Code / Winc-style shell: tabs now start at the top of the editor column instead
-              of running across the sidebar; the sidebar spans the full window height and has a
-              draggable resize handle (width persisted); the top bar carries a sidebar toggle
-              icon, the brand and menus, and a single quiet settings gear on the right.
-            - Explorer rebuilt: flat rows with one 22pt height and consistent 12pt indentation,
-              SVG chevron / folder / colour-coded file-type icons, an icon toolbar (new file,
-              new folder, rename, delete, collapse all, filter toggle), the filter box hidden
-              until asked for, and explicit "Open Folder / Open File / New File" actions in an
-              empty workspace. Single-click previews a file in an italic tab; double-click pins it.
-            - Tabs & split panes: preview tabs are italic and get replaced by the next preview;
-              split right or split down with draggable dividers, a per-pane header (click to
-              swap focus, x to close) and split buttons in the tab bar plus View menu/commands.
-            - Settings is a centered frosted-glass modal dialog (modern style with glass) instead
-              of a side drawer; the scrim or Esc closes it, all controls stay searchable.
-            - Code minimap on the right of the editor with a live viewport indicator (Rune patch
-              0006): toggle in Settings, hidden for >512 KB documents or narrow panes.
-            - VS Code-style status bar: error/warning counts (click opens Problems), branch,
-              Ln/Col + selection, spaces indent, encoding, EOL, BOM, read-only and language;
-              Vim mode label and cursor count appear when relevant.
-            - Fixed the blank band under the editor at non-100% UI density/zoom (window size was
-              divided twice); menus, tabs and buttons switch without spring lag.
-            - Also since 0.4.1: `format_on_save` via external formatters (rustfmt, ruff/black,
-              gofmt, prettier, clang-format), trailing-space trim keeps Markdown hard breaks,
-              Ctrl+wheel zoom in the editor pane (0.7-2.0, persisted).
+            New in 0.4.3 (follow-up to the 0.4.2 Windows feedback):
+            - Fixed unfolding: a fold starting below the first line replaced from the previous
+              line's newline, swallowing its header and losing the gutter arrow; folds now keep
+              their arrow and unfold on the second click.
+            - Closing the last tab is allowed and shows the Liditor empty surface (large logo,
+              version, New File / Open File / Open Folder / Quick Open / Command Palette and
+              recent workspaces).
+            - Tabs are flush VS Code-style (no floating capsule or left gap); Markdown view
+              buttons moved into the tab bar and only shown for Markdown files; a C/C++/Rust
+              buffer never switches to a Markdown layout.
+            - Sidebar toggle moved off the logo: far-left 36pt activity rail (Explorer /
+              Outline / Source Control) plus a collapse button in the sidebar header.
+            - Settings is now a real two-pane preferences dialog: search box and vertical
+              category navigation on the left, section cards on the right; Ctrl+, focuses the
+              search. New VSync toggle (`vsync`: follow display 60/120 Hz, or uncapped).
+            - Status bar: fixed-width slots stop the language/encoding chips from jumping; the
+              breadcrumb row moved to a clickable path chip in the status bar, opening a
+              popover with clickable path segments/symbols, Copy Path, Copy Relative Path,
+              Reveal in Explorer and Quick Open.
+            - Find References, Peek, Code Actions, palette, project search, history, branches
+              and all prompts are floating frosted-glass cards over a soft scrim (the editor
+              stays visible behind them) instead of replacing the page; click the scrim or Esc.
+            - 16px colour-coded file badges for 35+ languages/types (C, H, C++, Py, Rs, Js,
+              Ts, Md, {}, Tm, CM, ...); Rune tooltips on every icon button (hover ~0.5s).
+            - Glass effects default on for every platform (gated per frame on the active
+              renderer: CPU rendering still falls back automatically), stronger blur, brighter
+              ambient aurora and a top sheen on glass panels; menu items use accent hover.
 
             Highlights since 0.3.0-alpha:
             - Interface: rounded modern style (frosted surfaces, ambient gradients, soft shadows)
@@ -176,9 +178,10 @@ jobs:
               preview cards, colour-mode chips, tab-width stepper, keybinding recorder and
               persisted config.
 
-            Testing: 107 unit tests across the workspace, 109 fast smoke cases plus 8 live pyright
-            LSP cases, layout-stability checks (`tests/layout.py`, 6/6) and frame-log feel budgets
-            (`tests/feel.py`). Rune patches 0001-0006 are applied from `patches/rune/` in CI.
+            Testing: 108 unit tests across the workspace, 122 headless smoke cases (fast subset
+            plus live pyright/LSP cases), layout-stability checks (`tests/layout.py`, 6/6) and
+            frame-log feel budgets (`tests/feel.py`). Rune patches 0001-0006 are applied from
+            `patches/rune/` in CI.
 
             Known limits: typing in one very large buffer (>300 KB) is slow because Rune lays
             out the whole text on each edit; Git staging is hunk-level (no line staging yet);
