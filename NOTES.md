@@ -396,3 +396,10 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
   - 侧栏 SCM 提交框与浮动提交弹窗共用 `s.git_commit` 且 key 重名（`git-commit-input`），两个 text_input 同时挂载导致输入丢失/焦点丢失：侧栏 key 改 `scm-commit-input`，`git_prompt` 打开时侧栏输入框改为只读占位（不挂载第二个编辑框）；本地复跑通过。
 - 本地验证：单测 95+K (core 55 / lsp 15 / editor 15 / ui 11 / app 12 = 108) 全过；`layout.py` 6/6；三条受影响冒烟全部 PASS。
 - v0.4.3 发布准备：`Cargo.toml`/`Cargo.lock` 0.4.3、release 工作流 `VERSION 0.4.3` 与 New in 0.4.3 说明（折叠修复、空状态页、贴边标签、活动栏、两栏设置+vsync、状态栏路径弹层、浮动玻璃弹层、文件徽章、tooltip、玻璃默认开启等，测试数 108 单测/122 冒烟）、`.release-trigger`、README（当前状态/功能/配置示例 `vsync`/已知限制）、`docs/windows-verification.md` §11 0.4.3 八分钟清单。
+
+### v0.4.3 发布与核验（2026-12-17 晚）
+
+- `1de7a8a`（`chore: release v0.4.3 portable builds`）推送两分支：`ci` 两分支绿（main 50061347679 11m19s / v0.3-refactor 50061345838 7m40s），`release-portable` 两分支成功（main 50061347803 7m59s / v0.3-refactor 50061346011 9m39s）→ GitHub Release **v0.4.3**（`Liditor 0.4.3 — portable`）已发布。
+- 资产：`liditor-0.4.3-windows-x64-portable.zip`（17.6MB）、`liditor-0.4.3-linux-x86_64-portable.tar.gz`（22.4MB）、`SHA256SUMS.txt`；Linux 包下载后 SHA256 校验通过，归档含 `data/README.txt`、`README.txt`、`LICENSE.txt`、`setup-env.sh`。
+- 本轮内容：折叠展开根因修复、关闭最后标签空状态页、贴边标签栏、C 文件不再进 Markdown 模式、活动栏+侧栏头收起、两栏设置+vsync、状态栏定宽与可点击路径弹层、浮动玻璃弹层（引用/Peek/面板/搜索/提示）、35+ 彩色语言徽章、图标按钮 tooltip、玻璃默认开启与加强；CI 修复（浮动列表打开时 blur 编辑器焦点、侧栏提交框条件渲染）。
+- 待办：等用户在 Windows 按 `docs/windows-verification.md` §11 复验 v0.4.3 并继续反馈（Vim 子集待后续细化）；`feel.py` 基线在 0.4.3 release 上重测；课程交付物同步。
