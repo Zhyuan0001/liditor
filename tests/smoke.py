@@ -1549,6 +1549,68 @@ CASES = [
         "config_written": ['vsync = "false"'],
         "has": ['"key": "set-vsync"'],
     },
+    {
+        "name": "Git and LSP settings show repository status and configurable servers",
+        "git": True,
+        "zh": True,
+        "events": [key(",", 0.2, cmd=True), click("set-cat-git", 0.75)],
+        "at": 1.9,
+        "has": [
+            '"key": "set-git-refresh"', '"key": "git-open-config"', '"key": "git-program-input"',
+            '"key": "set-git-blame"', '"key": "set-git-marks"', '"key": "set-lsp"',
+            '"key": "lsp-lang-python"', '"key": "lsp-lang-c"', '"key": "lsp-lang-toml"',
+            '"key": "lsp-key-input"', '"key": "lsp-cmd-input"', '"key": "lsp-add"', '"key": "lsp-retry"',
+            '"key": "lsp-open-config"', "clangd", "pyright-langserver", "分支 main", "环境变量覆盖",
+        ],
+    },
+    {
+        "name": "Git settings refresh and persist git_program and marks toggle",
+        "git": True,
+        "zh": True,
+        "events": [
+            key(",", 0.2, cmd=True), click("set-cat-git", 0.75), click("set-git-refresh", 1.05),
+            click("git-program-input", 1.3), typed("git", 1.45), click("set-git-marks", 1.8),
+        ],
+        "at": 2.5,
+        "config_written": ['git_program = "git"', 'git_gutter_marks = "false"'],
+        "has": ['"key": "set-git-refresh"', '"key": "git-program-input"', "已刷新 Git 状态"],
+    },
+    {
+        "name": "LSP custom server form adds an entry and writes config",
+        "events": [
+            key(",", 0.2, cmd=True), click("settings-search", 0.55), typed("lsp", 0.75),
+            {"t": 0.95, "type": "wheel", "key": "settings-scroll", "dy": -700},
+            click("lsp-key-input", 1.35), typed("rust", 1.5),
+            click("lsp-cmd-input", 1.7), typed("my-lsp --stdio", 1.85),
+            click("lsp-add", 2.6),
+        ],
+        "at": 3.3,
+        "config_written": ['[lsp]', 'rust = "my-lsp --stdio"'],
+        "has": ['"key": "lsp-entry-0"', '"key": "lsp-remove-0"', "my-lsp --stdio"],
+    },
+    {
+        "name": "LSP language switch disables a built-in server and persists off",
+        "events": [
+            key(",", 0.2, cmd=True), click("settings-search", 0.55), typed("lsp", 0.75),
+            {"t": 0.95, "type": "wheel", "key": "settings-scroll", "dy": -230},
+            click("lsp-lang-go", 1.35),
+        ],
+        "at": 2.1,
+        "config_written": ['go = "off"'],
+        "has": ['"key": "lsp-lang-go"', "已禁用"],
+    },
+    {
+        "name": "LSP custom entry can be removed from settings",
+        "cfg": '[lsp]\npython = "pyright-langserver --stdio"\n',
+        "events": [
+            key(",", 0.2, cmd=True), click("settings-search", 0.55), typed("lsp", 0.75),
+            {"t": 0.95, "type": "wheel", "key": "settings-scroll", "dy": -650},
+            click("lsp-remove-0", 1.35),
+        ],
+        "at": 2.1,
+        "config_lacks": ['python = "pyright-langserver'],
+        "has": ['"key": "lsp-key-input"', "还没有自定义条目"],
+    },
 ]
 
 

@@ -6,7 +6,7 @@ Markdown 实时预览、完整能力的 LSP 客户端（诊断/悬停/补全/签
 内置 Git 工作流（暂存/提交/差异/blame）以及常用 Vim 子集。界面完全由 [Rune](https://github.com/anomalyco/rune) 绘制，没有 Electron、
 没有 WebView、没有 Web 打包产物，单二进制、本地优先、零遥测。
 
-**当前状态：0.4.4** —— 在 0.3.0-alpha 基础上加入圆角现代/方正简洁两套界面风格
+**当前状态：0.4.5** —— 在 0.3.0-alpha 基础上加入圆角现代/方正简洁两套界面风格
 （磨砂玻璃、氛围渐变、柔影）、Markdown 四种视图模式；0.4.2 按 Windows 实测反馈重构为
 VS Code/Winc 式页面外壳（编辑区内标签栏、全高可调宽侧栏、扁平化文件树与彩色语言徽章、
 斜体预览/双击固定标签、左右与上下分栏、右侧代码小地图与精简状态栏）；0.4.3 继续整改：
@@ -14,6 +14,7 @@ VS Code/Winc 式页面外壳（编辑区内标签栏、全高可调宽侧栏、�
 状态栏可点击路径弹层（复制/显示/快速打开/符号跳转）、浮动玻璃弹层（查找引用/Peek/面板/搜索等）、
 悬停提示、`vsync` 垂直同步选项，并修复非首行代码折叠后无法展开与 C 文件误用 Markdown 视图的问题；
 0.4.4 同时把品牌 logo 换成由 `assets/icon.svg` 渲染的 256px 高清 RGBA（空白页/顶栏/设置头部不再模糊）；并让玻璃真正可见：Windows 11 透明窗口 + 系统 Desktop Acrylic 背景（`window_backdrop`，重启生效，`LIDITOR_WINDOW_BACKDROP=off` 可关闭；不支持的环境自动回退到界面内玻璃）、大幅降低所有面板不透明度、增强 30–37σ 背景模糊、第四层极光氛围、更亮的高光描边与顶部高光渐变；
+0.4.5 按反馈重写设置页为 VS Code/Winc 风格行式偏好设置（紧凑胶囊开关、分段控件、单选卡片与细分隔线），并把「Git 与 LSP」分类做成真正可配置的页面：Git 页提供仓库状态（分支/已暂存/未暂存）与刷新、`git_blame`/`git_gutter_marks` 开关、`git_program` 可执行文件路径输入（留空自动探测或指定 `git.exe`，即时写回 config.toml 并生效）与配置说明；LSP 页提供总开关、`LIDITOR_LSP` 覆盖提示、14 种内置语言服务器列表（命令、安装/运行/缺失/禁用状态、逐语言开关写 `off`）、自定义 `[lsp]` 条目列表的编辑/删除与新增表单（校验并保留其它表与注释）、重新探测、“打开 config.toml”和优先级/`compile_commands.json` 配置说明。
 远程仓库为 [Zhyuan0001/liditor](https://github.com/Zhyuan0001/liditor)，便携包见 Releases。
 
 ## 定位与边界
@@ -39,7 +40,7 @@ scripts/            打包（portable/deb）与无 GPU 环境脚本
 docs/               公开文档（Windows 手工验证清单、架构与平台复盘 ARCHITECTURE.md）
 ```
 
-## 功能（0.4.4）
+## 功能（0.4.5）
 
 - **文件与工作区** — 打开文件/文件夹、懒加载文件树（`.gitignore` 感知，跳过隐藏与 `target`/`node_modules`；可按名称/修改时间排序并可选显示文件大小）、
   命令面板“保存全部”（保存所有有路径的脏缓冲，跳过未命名缓冲）、标签页双击关闭、
@@ -101,8 +102,8 @@ docs/               公开文档（Windows 手工验证清单、架构与平台�
   不做远程 fetch/pull/push/clone、凭据管理、合并/变基/冲突解决 UI、cherry-pick/revert/stash 栈、图形化分支图、submodule/worktree/LFS。
 - **设置中心** — 两栏式居中模态窗口（`settings`，左栏：搜索框 + 全部/外观/编辑器/Markdown/Git 与 LSP/键位 垂直导航 + 配置提示；右栏：当前分类标题/关闭按钮 + 卡片滚动区；点击遮罩或 `Esc` 关闭；现代风格开启磨砂时为半透明毛玻璃卡片），外观分类含“垂直同步（跟随显示器刷新率）”开关（`vsync`）与“窗口亚克力背景（Windows 11）”开关（`window_backdrop`，重启生效）；磨砂开启且系统亚克力生效时显示“窗口亚克力背景：已生效”；
   主题缩略预览卡（迷你编辑器背景/语法色条/强调色 + 深浅标记）、自定义主题区（新建模板 / 导入 VS Code 主题）、界面风格双卡（附说明）、语言、字体、缩放、平滑；换行/Vim/自动保存/修剪/参考线/空白/制表符宽度数字步进器（1–8）；“全部”页底部另有“模块”总览卡片，集中开关 Git blame、Gutter 变更条、LSP 自动启动、文件图标、磨砂玻璃；
-  Markdown 四模式卡片；Git blame、gutter 变更条、LSP 自动启动开关与运行中服务器数量；键位编辑器与快捷键帮助入口。
-  所有改动即时写回 `config.toml`（保留注释与其他键）。键位编辑器支持录制下一组合键写入 `[keys]`、冲突标记与单条重置。
+  Markdown 四模式卡片；键位编辑器与快捷键帮助入口。**Git 与 LSP 分类**为真正可配置页：Git 显示分支/已暂存/未暂存状态与刷新、`git_blame`/`git_gutter_marks` 开关、`git_program` 输入框、打开 config.toml 与配置说明；LSP 显示 `lsp_enabled` 总开关、`LIDITOR_LSP` 环境变量覆盖提示、14 种内置语言（扩展名、默认/自定义命令、运行中/就绪/未安装/已禁用状态及逐语言开关）、自定义 `[lsp]` 条目（编辑/删除/新增表单与校验）、重新探测、打开 config.toml 与优先级/`compile_commands.json` 说明。
+  所有改动即时写回 `config.toml`（保留注释与其他表，如 `[lsp]` 的增删改）。键位编辑器支持录制下一组合键写入 `[keys]`、冲突标记与单条重置。
 - **Markdown 四种视图** — 设置、命令面板、顶栏预览按钮或编辑区右上角图标组（`md-view-source/live/split/preview`）切换：`预览`（只读渲染）、`源代码`、`预览编辑`（单栏上下：上方源编辑、下方实时渲染）、
   `左右双栏`（编辑与预览并排，可拖分隔条）；`Ctrl+E` 在源代码与上次预览布局间切换。Rune 原生渲染 GFM 标题/粗斜体/删除线/
   行内与围栏代码/引用/任务列表/表格/链接、Mermaid 图表与 LaTeX 公式（行内 `$…$` 与块级 `$$…$$`）。
@@ -176,6 +177,9 @@ tree_sort = "name"       # name | modified（修改时间倒序）
 tree_details = false     # 文件树显示文件大小
 indent_guides = true
 show_whitespace = false
+git_blame = true         # 状态栏当前行内联 blame
+git_gutter_marks = true  # gutter 变更条
+git_program = ""         # 留空/auto=自动探测；也可填 C:\Program Files\Git\cmd\git.exe
 
 [keys]
 "Ctrl+Alt+S" = "save as"
@@ -187,6 +191,7 @@ rust = "rust-analyzer"
 lua = "off"
 ```
 
+- Git：设置 → Git 与 LSP → Git 可查看仓库状态并刷新、切换 `git_blame` / `git_gutter_marks`、填写 `git_program`（留空或 `auto` 自动探测 PATH 与 Git for Windows，填写路径后立即用该 git 可执行文件并刷新状态）。用户名/邮箱与换行符仍由 `~/.gitconfig` 或仓库 `.git/config` 管理（`git config --global user.name "…"`）。
 - `[lsp]` 键可以是语言名或扩展名（`py` 亦可）；写 `off` 停用；不写则按内置候选
   （Python：pyright/basedpyright/pylsp；C/C++：clangd；Rust：rust-analyzer；JS/TS：typescript-language-server；
   Go：gopls；Lua：lua-language-server；Shell：bash-language-server；Ruby：solargraph；MATLAB；JSON/YAML/TOML）。
@@ -205,10 +210,11 @@ lua = "off"
 - 会话、Hot Exit 备份、本地历史位于 `~/.local/state/liditor/`（便携模式下位于 `data/state/`；`LIDITOR_STATE` 指定会话文件路径）。
 - 环境变量：`LIDITOR_ROOT` 打开文件夹；`LIDITOR_DATA` 指定便携数据目录（优先级高于 exe 旁 `data/`）；`EDITOR_ROOT` 等旧变量名仍兼容。
 
-## 已知限制（0.4.4）
+## 已知限制（0.4.5）
 
 - 折叠后的原行号映射、gutter 折叠箭头与点击、`Alt+Click`/`Shift+Alt+拖动` 列选择、gutter Git 变更条、X11 自绘标题栏、无分隔线 gutter 由 `patches/rune/` 的 0001/0002/0003/0004/0005/0006 补丁提供（`scripts/apply-rune-patches.sh` 会应用；未打补丁时退化为旧行为）。
 - Git：按文件/全部/按 hunk 暂存或取消暂存、提交/amend、差异视图、放弃更改确认、gutter 变更条与本地分支切换；未实现按行勾选暂存、图形化提交图、提交历史分页/搜索；提交/amend/blame 依赖本机 `git` 与已配置的作者身份。
+- Git 设置：`git_program` 仅指定 git 可执行文件（不会安装 Git）；设置页修改 `git_program` 后立即刷新仓库状态，`git_blame` 与 `git_gutter_marks` 即时生效并持久化。
 - Markdown 的“预览编辑”为单栏上下实时预览（非 Typora 式逐块所见即所得编辑）；嵌入 HTML 暂不渲染。
 - 多于两栏的分屏、文件树键盘导航与右键菜单、代码片段、小地图点击/拖动跳转与 Sticky Scroll、跨文件替换 diff 预览，Vim 模式仍为基础子集（细节待打磨），以及 Git 提交图/历史分页与 LSP/Vim 的进一步细化在后续阶段。
 - Linux 无硬件 GPU 时使用软件 Vulkan（lavapipe，`scripts/setup-env.sh` 帮助准备环境）——可以运行但渲染慢，会自动降级关闭磨砂（实测软件 Vulkan 下普通编辑可用，大文件仍慢）；Windows 无独显时 wgpu/DX12 可走 WARP 软件回退。若追求纯 CPU 原生渲染的极致轻量，可参考 Winc（GPL-3.0-or-later，不同路线）。

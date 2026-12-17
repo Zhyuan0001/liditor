@@ -253,6 +253,10 @@ pub(crate) struct App {
     pub settings_search: TextEdit,
     pub font_primary_input: TextEdit,
     pub font_fallback_input: TextEdit,
+    pub git_program_input: TextEdit,
+    pub lsp_key_input: TextEdit,
+    pub lsp_cmd_input: TextEdit,
+    pub lsp_form_error: String,
     pub local_fonts: Vec<String>,
     /// Receives the local font families discovered on a background thread in `setup`; empty
     /// until the first poll after they arrive.
@@ -534,6 +538,30 @@ impl App {
         liditor_core::config::save_value(key, value);
     }
 
+    /// Update one `[lsp]` entry in memory and in `config.toml`; `None` removes the entry.
+    pub(crate) fn set_lsp_override(&mut self, key: &str, command: Option<&str>) {
+        let key = key.trim().trim_start_matches('.');
+        if key.is_empty() {
+            return;
+        }
+        let cmd = command.map(str::trim).filter(|c| !c.is_empty());
+        liditor_core::config::save_lsp_entry(key, cmd);
+        self.config.lsp.retain(|e| !e.key.trim_start_matches('.').eq_ignore_ascii_case(key));
+        if let Some(cmd) = cmd {
+            let mut parts = cmd.split_whitespace();
+            if let Some(prog) = parts.next() {
+                self.config.lsp.push(liditor_core::config::LspEntry {
+                    key: key.to_string(),
+                    program: prog.to_string(),
+                    args: parts.map(str::to_string).collect(),
+                });
+            }
+        }
+        if self.config.lsp_enabled {
+            self.lsp_tried.clear();
+        }
+    }
+
     /// Record (or clear, with `None`) a keybinding override and persist it under `[keys]`.
     pub(crate) fn persist_key_override(&mut self, action: &str, combo: Option<&str>) {
         self.config.keys.retain(|(_, a)| a != action);
@@ -760,7 +788,7 @@ impl App {
         tx.set_font_families(crate::files::SANS_FONTS, &stack);
     }
 
-    fn set_input_text(input: &mut rune::TextEdit, text: &str) {
+    pub(crate) fn set_input_text(input: &mut rune::TextEdit, text: &str) {
         input.set_selection(0, input.text.len());
         input.insert(text);
     }
@@ -952,6 +980,7 @@ pub(crate) fn init() -> App {
     let files = scan_files(&root);
     let scan_ms = t0.elapsed().as_secs_f64() * 1000.0;
     let config = Config::load();
+    crate::git::set_git_program(config.git_program.as_deref());
     let custom_themes = liditor_core::theme_file::load_custom_themes();
     let custom_theme = config.custom_theme.clone().filter(|id| custom_themes.iter().any(|t| &t.id == id));
     let prep_ms = t0.elapsed().as_secs_f64() * 1000.0;
@@ -993,6 +1022,22 @@ pub(crate) fn init() -> App {
             e.set_single_line(true);
             e
         },
+        git_program_input: {
+            let mut e = TextEdit::new(config.git_program.clone().unwrap_or_default());
+            e.set_single_line(true);
+            e
+        },
+        lsp_key_input: {
+            let mut e = TextEdit::new(String::new());
+            e.set_single_line(true);
+            e
+        },
+        lsp_cmd_input: {
+            let mut e = TextEdit::new(String::new());
+            e.set_single_line(true);
+            e
+        },
+        lsp_form_error: String::new(),
         local_fonts: Vec::new(),
         local_fonts_rx: None,
         help_open: false,
@@ -1551,6 +1596,8 @@ impl App {
     /// Re-read `config.toml` after the user edited and saved it, applying every live setting.
     pub(crate) fn reload_config_from_disk(&mut self) {
         let cfg = Config::load();
+        crate::git::set_git_program(cfg.git_program.as_deref());
+        Self::set_input_text(&mut self.git_program_input, cfg.git_program.as_deref().unwrap_or(""));
         if cfg.font != self.mono {
             self.pending_font = Some(cfg.font);
         }
@@ -1585,6 +1632,7 @@ impl App {
             self.preview_dirty = true;
         }
         self.blame_key = None;
+        self.force_git_refresh();
         if self.config.lsp_enabled {
             self.lsp_tried.clear();
         }

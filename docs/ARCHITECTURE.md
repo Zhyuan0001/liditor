@@ -58,7 +58,7 @@ Windows 上都只需秒级；所有与渲染相关的验证走无头冒烟（`te
 | `overlays/palette.rs` | 命令面板 / 快速打开 / 行跳转 / 符号搜索 / 帮助模式 |
 | `overlays/search.rs` | 项目搜索与跨文件替换面板 |
 | `overlays/modals.rs` | 居中模态与列表：转到行、Ex 命令、另存为、文件系统提示、编码选择、LSP 位置/Peek/代码操作、diff、历史、问题面板、帮助、Git 放弃/提交确认、键位编辑器 |
-| `overlays/settings.rs` | 居中设置模态（`settings_panel(s,t,view_w,view_h)`）：现代+磨砂时半透明 + `backdrop_blur` + 连续圆角 + 柔影；分类胶囊、分块搜索过滤、外观/编辑器/Markdown/Git 与 LSP/键位各卡片 |
+| `overlays/settings.rs` | 两栏居中设置模态（`settings_panel(s,t,view_w,view_h)`）：左栏品牌+搜索+分类导航，右栏按分类渲染 VS Code/Winc 风格行式偏好（`row_toggle` 胶囊开关、`row_with`、`block`、`segmented`、`choice`、带细分隔线的 `section`）；动态分区/行使用稳定 `.key(...)`；外观/主题/玻璃性能/字体/编辑器/Markdown/Git 与 LSP/键位分页，其中 Git 页可看仓库状态/刷新/切换 blame 与 marks/填写 `git_program`，LSP 页可开关内置语言服务器、增删改自定义 `[lsp]` 条目并打开 config.toml |
 
 浮层拆分的依据是“功能内聚 + 调用关系”：`modals.rs` 内的 `centered_panel` 只服务同一文件的提示框，
 `palette.rs` 的 `palette_row`/`no_match_row` 只服务命令面板；跨模块仅通过 `mod.rs` 暴露的入口函数交互。
@@ -72,7 +72,7 @@ Windows 上都只需秒级；所有与渲染相关的验证走无头冒烟（`te
   false，避免带淡入层的 `backdrop_blur` 触发 `NeedsGpu::BackdropBlur` 把窗口交给 lavapipe/WARP；
   硬件 GPU 接管后自动恢复。`LIDITOR_GLASS=on/off` 可强制覆盖（`on` 时即使 CPU 渲染也绘制磨砂，供截图/检查）。
 - 可调体感均写入 `config.toml`：`theme` `accent` `file_icons` `font_smoothing` `ui_density`
-  `style` `glass_effects` `font` `font_primary` `font_fallback` `zoom` 等。
+  `style` `glass_effects` `font` `font_primary` `font_fallback` `zoom` `git_blame` `git_gutter_marks` `git_program` `lsp_enabled` 以及 `[lsp]` 表（`liditor_core::config::set_lsp_entry` 负责 upsert/remove 并保留其它表与注释）。
 - 字体：`mono_stack(preset, primary, fallback)` 组合主字体/回退字体的逗号列表；本机字体通过
   `fc-list`（Unix）或注册表（Windows）发现；`pending_font` 保证启动首帧后应用自定义字体栈。
 - 自定义主题：`liditor-core::theme_file` 读取 config 同级 `themes/*.toml`（`name`/`dark`/`[colors]`/`[syntax]`），

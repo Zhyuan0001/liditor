@@ -159,10 +159,13 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme, view_w: f32, view_h: f32) 
     };
 
     // A section: header (title + optional description) followed by hairline-separated rows.
+    let sec_counter = std::cell::Cell::new(0usize);
     let section = |title: String, desc: String, rows: Vec<El>| -> Option<El> {
         if rows.is_empty() {
             return None;
         }
+        let si = sec_counter.get();
+        sec_counter.set(si + 1);
         let mut head = col().w_full().gap(2.0).pl(12.0).pr(12.0).pt(12.0).pb(5.0)
             .child(text(&title).font(type_::BODY).color(t.text));
         if !desc.is_empty() {
@@ -171,15 +174,15 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme, view_w: f32, view_h: f32) 
         let mut list = col().w_full().gap(0.0);
         let n = rows.len();
         for (i, r) in rows.into_iter().enumerate() {
-            list = list.child(r);
+            list = list.child(col().key(format!("settings-row-{si}-{i}")).w_full().child(r));
             if i + 1 < n {
                 list = list.child(
-                    row().w_full().h(1.0).pl(12.0).pr(12.0)
+                    row().key(format!("settings-sep-{si}-{i}")).w_full().h(1.0).pl(12.0).pr(12.0)
                         .child(el().w_full().h(1.0).fill(p.text.alpha(0.055))),
                 );
             }
         }
-        Some(col().w_full().gap(0.0).child(head).child(list))
+        Some(col().key(format!("settings-sec-{si}")).w_full().gap(0.0).child(head).child(list))
     };
 
     // Selectable option card (style / Markdown layout) with a radio dot; never a full-width bar.
@@ -1040,19 +1043,124 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme, view_w: f32, view_h: f32) 
 
     // ------------------------------------------------------------ git & lsp
 
-    if hit(
+    let show_git = hit(
         SettingsCat::Git,
         &[
-            "settings.git_lsp", "git", "blame", "gutter", "变更条", "lsp", "语言服务器", "服务器", "settings.git_blame",
-            "settings.git_marks", "settings.lsp_enabled",
+            "settings.git_section", "git", "blame", "gutter", "变更条", "仓库", "分支", "git_blame",
+            "git_gutter_marks", "git_program", "git.exe", "源代码管理", "source control",
         ],
-    ) {
-        let running = format!("{}: {}", s.t("settings.lsp_running"), s.lsp.len());
-        let rows = vec![
+    );
+    let show_lsp = hit(
+        SettingsCat::Git,
+        &[
+            "settings.lsp", "lsp", "语言服务器", "语言服务", "服务器", "language server", "clangd",
+            "pyright", "rust-analyzer", "typescript", "gopls", "pylsp", "solargraph", "taplo", "python",
+            "rust", "ruby", "lua", "matlab", "shell", "compile_commands", "off", "自定义", "内置",
+            "lsp_enabled", "[lsp]",
+        ],
+    );
+
+    let action_btn = |key: String, label: String, f: Box<dyn Fn(&mut App)>| -> El {
+        let mut b = el()
+            .key(key)
+            .role("button")
+            .label(&label)
+            .h(24.0)
+            .px(8.0)
+            .center()
+            .radius(if sf.modern { sf.radius_xs } else { 4.0 })
+            .fill(if sf.modern { p.text.alpha(0.06) } else { t.control_off })
+            .hover_fill(if sf.modern { p.text.alpha(0.12) } else { t.hover })
+            .motion(rune::Spring::NONE)
+            .child(text(&label).font(type_::SECTION).color(t.text))
+            .on_press(move |s: &mut App| f(s));
+        if sf.modern {
+            b = b.continuous_corners();
+        }
+        b
+    };
+    let open_config_btn = |key: &'static str, label: String| -> El {
+        let mut b = el()
+            .key(key)
+            .role("button")
+            .label(&label)
+            .h(24.0)
+            .px(8.0)
+            .center()
+            .radius(if sf.modern { sf.radius_xs } else { 4.0 })
+            .fill(if sf.modern { p.text.alpha(0.06) } else { t.control_off })
+            .hover_fill(if sf.modern { p.text.alpha(0.12) } else { t.hover })
+            .motion(rune::Spring::NONE)
+            .child(text(&label).font(type_::SECTION).color(t.text))
+            .on_press_tx(|s: &mut App, tx: &mut Tx| {
+                s.settings_open = false;
+                s.run_command("open config file", tx);
+            });
+        if sf.modern {
+            b = b.continuous_corners();
+        }
+        b
+    };
+
+    if show_git {
+        let open_label = s.t("settings.lsp_open_config").to_string();
+        let status_desc = if s.git.is_repo {
+            let branch = s.git.branch.clone().unwrap_or_else(|| "HEAD".to_string());
+            let staged = s.git.files.iter().filter(|f| f.staged()).count();
+            let unstaged = s.git.files.iter().filter(|f| f.unstaged()).count();
+            format!(
+                "{} {} · {} {} · {} {}",
+                s.t("settings.git_branch"),
+                branch,
+                s.t("settings.git_staged"),
+                staged,
+                s.t("settings.git_unstaged"),
+                unstaged
+            )
+        } else {
+            s.t("settings.git_not_repo").to_string()
+        };
+        let status_ctl = row()
+            .items_center()
+            .gap(6.0)
+            .child(action_btn(
+                "set-git-refresh".to_string(),
+                s.t("settings.git_refresh").to_string(),
+                Box::new(|s: &mut App| {
+                    s.force_git_refresh();
+                    s.note = s.t("settings.git_refreshed").to_string();
+                }),
+            ))
+            .child(open_config_btn("git-open-config", open_label.clone()));
+        let program_input = text_input(&s.git_program_input, type_::MONO_CAPTION)
+            .key("git-program-input")
+            .single_line()
+            .w_full()
+            .h(28.0)
+            .px(8.0)
+            .radius(if sf.modern { sf.radius_xs } else { 4.0 })
+            .fill(if sf.modern { p.bg.alpha(if p.dark { 0.45 } else { 0.60 }) } else { t.bg })
+            .border(1.0, p.text.alpha(if sf.modern { 0.12 } else { 0.18 }))
+            .focus_border(p.accent)
+            .color(t.text)
+            .placeholder(s.t("settings.git_program_ph"), t.text_secondary)
+            .on_edit(|s: &mut App| &mut s.git_program_input)
+            .on_input_change(|s: &mut App, _tx: &mut Tx| {
+                let v = s.git_program_input.text.trim().to_string();
+                s.config.git_program = (!v.is_empty()
+                    && !v.eq_ignore_ascii_case("auto")
+                    && !v.eq_ignore_ascii_case("default"))
+                .then(|| v.clone());
+                s.persist("git_program", &v);
+                crate::git::set_git_program(s.config.git_program.as_deref());
+                s.force_git_refresh();
+            });
+        let git_rows = vec![
+            row_with(s.t("settings.git_status").to_string(), status_desc, status_ctl),
             row_toggle(
                 "set-git-blame",
                 s.t("settings.git_blame").to_string(),
-                String::new(),
+                s.t("settings.git_blame_desc").to_string(),
                 on_off(s.config.git_blame),
                 s.config.git_blame,
                 &|s: &mut App| {
@@ -1064,7 +1172,7 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme, view_w: f32, view_h: f32) 
             row_toggle(
                 "set-git-marks",
                 s.t("settings.git_marks").to_string(),
-                String::new(),
+                s.t("settings.git_marks_desc").to_string(),
                 on_off(s.config.git_gutter_marks),
                 s.config.git_gutter_marks,
                 &|s: &mut App| {
@@ -1072,22 +1180,350 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme, view_w: f32, view_h: f32) 
                     s.persist("git_gutter_marks", if s.config.git_gutter_marks { "true" } else { "false" });
                 },
             ),
-            row_toggle(
-                "set-lsp",
-                s.t("settings.lsp_enabled").to_string(),
-                running,
-                on_off(s.config.lsp_enabled),
-                s.config.lsp_enabled,
-                &|s: &mut App| {
-                    s.config.lsp_enabled = !s.config.lsp_enabled;
-                    s.persist("lsp_enabled", if s.config.lsp_enabled { "true" } else { "false" });
-                    if s.config.lsp_enabled {
-                        s.lsp_tried.clear();
-                    }
-                },
+            block(s.t("settings.git_program").to_string(), s.t("settings.git_program_desc").to_string(), program_input),
+            block(
+                s.t("settings.git_howto_title").to_string(),
+                String::new(),
+                text(s.t("settings.git_howto")).font(type_::SECTION).color(t.text_secondary.alpha(0.9)),
             ),
         ];
-        if let Some(sec) = section(s.t("settings.git_lsp").to_string(), s.t("settings.git_desc").to_string(), rows) {
+        if let Some(sec) = section(s.t("settings.git_section").to_string(), s.t("settings.git_desc").to_string(), git_rows) {
+            sections.push(sec);
+        }
+    }
+
+    if show_lsp {
+        let running = format!("{}: {}", s.t("settings.lsp_running"), s.lsp.len());
+        let lang_label = |name: &str| -> String {
+            match name {
+                "shellscript" => {
+                    if s.is_zh() { "Shell 脚本".to_string() } else { "Shell Script".to_string() }
+                }
+                "c" => "C".into(),
+                "cpp" => "C++".into(),
+                "python" => "Python".into(),
+                "rust" => "Rust".into(),
+                "javascript" => "JavaScript".into(),
+                "typescript" => "TypeScript".into(),
+                "go" => "Go".into(),
+                "lua" => "Lua".into(),
+                "ruby" => "Ruby".into(),
+                "matlab" => "MATLAB".into(),
+                "json" => "JSON".into(),
+                "yaml" => "YAML".into(),
+                "toml" => "TOML".into(),
+                other => other.to_string(),
+            }
+        };
+        let join_cmd = |prog: &str, args: &[String]| -> String {
+            if args.is_empty() { prog.to_string() } else { format!("{prog} {}", args.join(" ")) }
+        };
+        let mut lsp_rows: Vec<El> = Vec::new();
+        lsp_rows.push(row_toggle(
+            "set-lsp",
+            s.t("settings.lsp_enabled").to_string(),
+            format!("{} · {}", s.t("settings.lsp_enabled_desc"), running),
+            on_off(s.config.lsp_enabled),
+            s.config.lsp_enabled,
+            &|s: &mut App| {
+                s.config.lsp_enabled = !s.config.lsp_enabled;
+                s.persist("lsp_enabled", if s.config.lsp_enabled { "true" } else { "false" });
+                if s.config.lsp_enabled {
+                    s.lsp_tried.clear();
+                }
+            },
+        ));
+        if liditor_core::config::env_any(&["LIDITOR_LSP", "EDITOR_LSP"]).is_some() {
+            lsp_rows.push(block(
+                s.t("settings.lsp_env_title").to_string(),
+                s.t("settings.lsp_env_notice").to_string(),
+                el().size(0.0, 0.0),
+            ));
+        }
+
+        // Built-in language servers and their live status.
+        let mut lang_list = col().w_full().gap(0.0);
+        for l in liditor_lsp::lang::LANGS.iter() {
+            let name = l.name;
+            let exts = l.exts;
+            let ext0 = exts.first().copied().unwrap_or("");
+            let entry = s.config.lsp_entry(name, ext0, exts);
+            let disabled = matches!(entry, Some(None));
+            let (cmd_text, is_custom) = match &entry {
+                Some(Some((prog, args))) => (join_cmd(prog, args), true),
+                Some(None) => (String::new(), false),
+                None => {
+                    let cmds: Vec<String> = l
+                        .servers
+                        .iter()
+                        .map(|(p, a)| {
+                            let args: Vec<String> = a.iter().map(|s| s.to_string()).collect();
+                            join_cmd(p, &args)
+                        })
+                        .collect();
+                    (cmds.join(" / "), false)
+                }
+            };
+            let installed = match &entry {
+                Some(Some((prog, _))) => liditor_lsp::lang::resolve(prog).is_some(),
+                Some(None) => false,
+                None => l.servers.iter().any(|(p, _)| liditor_lsp::lang::resolve(p).is_some()),
+            };
+            let running_name = s
+                .lsp
+                .iter()
+                .find(|c| c.lang == name || (matches!(name, "c" | "cpp") && matches!(c.lang.as_str(), "c" | "cpp")))
+                .map(|c| c.name.clone());
+            let state_text = if disabled {
+                s.t("settings.lsp_state_off").to_string()
+            } else if let Some(server) = &running_name {
+                format!("{}: {server}", s.t("settings.lsp_running_one"))
+            } else if installed {
+                s.t("settings.lsp_state_idle").to_string()
+            } else {
+                s.t("settings.lsp_state_missing").to_string()
+            };
+            let desc = if disabled {
+                state_text
+            } else {
+                format!(
+                    "{}: {} · {}",
+                    if is_custom { s.t("settings.lsp_custom_prefix") } else { s.t("settings.lsp_default") },
+                    cmd_text,
+                    state_text
+                )
+            };
+            let title = format!(
+                "{}  {}",
+                lang_label(name),
+                exts.iter().map(|e| format!(".{e}")).collect::<Vec<_>>().join(" ")
+            );
+            let lang_on = !disabled;
+            let state = on_off(lang_on);
+            let label = format!("{title}: {state}");
+            let row_el = row()
+                .key(format!("lsp-lang-{name}"))
+                .role("button")
+                .label(label)
+                .w_full()
+                .min_h(36.0)
+                .items_center()
+                .gap(14.0)
+                .pl(12.0)
+                .pr(12.0)
+                .pt(4.0)
+                .pb(4.0)
+                .radius(if sf.modern { sf.radius_xs } else { 4.0 })
+                .fill(p.text.alpha(0.0))
+                .hover_fill(p.text.alpha(0.045))
+                .motion(rune::Spring::NONE)
+                .child(row_label(title, desc))
+                .child(switch(lang_on))
+                .on_press(move |s: &mut App| {
+                    let cur = s.config.lsp_entry(name, ext0, exts);
+                    let existing_key = s
+                        .config
+                        .lsp
+                        .iter()
+                        .find(|e| {
+                            let k = e.key.trim_start_matches('.');
+                            k.eq_ignore_ascii_case(name) || exts.iter().any(|x| k.eq_ignore_ascii_case(x))
+                        })
+                        .map(|e| e.key.clone());
+                    let key = existing_key.unwrap_or_else(|| name.to_string());
+                    match cur {
+                        Some(None) => s.set_lsp_override(&key, None),
+                        _ => s.set_lsp_override(&key, Some("off")),
+                    }
+                    s.note = s.t("settings.lsp_saved").to_string();
+                });
+            lang_list = lang_list.child(row_el);
+        }
+        lsp_rows.push(block(
+            s.t("settings.lsp_builtin").to_string(),
+            s.t("settings.lsp_builtin_desc").to_string(),
+            lang_list,
+        ));
+
+        // Custom `[lsp]` entries: list, edit/delete, add form.
+        let entries = s.config.lsp.clone();
+        let mut entry_list = col().w_full().gap(2.0);
+        if entries.is_empty() {
+            entry_list = entry_list.child(
+                text(s.t("settings.lsp_empty")).key("lsp-empty")
+                    .font(type_::SECTION)
+                    .color(t.text_secondary.alpha(0.8)),
+            );
+        } else {
+            for (i, e) in entries.iter().enumerate() {
+                let cmd = if e.args.is_empty() {
+                    e.program.clone()
+                } else {
+                    format!("{} {}", e.program, e.args.join(" "))
+                };
+                let status = if e.program.eq_ignore_ascii_case("off") {
+                    s.t("settings.lsp_state_off").to_string()
+                } else if liditor_lsp::lang::resolve(&e.program).is_some() {
+                    s.t("settings.lsp_state_idle").to_string()
+                } else {
+                    s.t("settings.lsp_state_missing").to_string()
+                };
+                let desc = format!("{cmd} · {status}");
+                let key_edit = e.key.clone();
+                let cmd_edit = e.program.clone();
+                let args_edit = e.args.join(" ");
+                let key_del = e.key.clone();
+                let edit_label = s.t("settings.lsp_edit").to_string();
+                let del_label = s.t("settings.lsp_remove").to_string();
+                let edit_btn = action_btn(
+                    format!("lsp-edit-{i}"),
+                    edit_label,
+                    Box::new(move |s: &mut App| {
+                        App::set_input_text(&mut s.lsp_key_input, &key_edit);
+                        let full = if args_edit.is_empty() {
+                            cmd_edit.clone()
+                        } else {
+                            format!("{cmd_edit} {args_edit}")
+                        };
+                        App::set_input_text(&mut s.lsp_cmd_input, &full);
+                        s.lsp_form_error.clear();
+                    }),
+                );
+                let del_btn = action_btn(
+                    format!("lsp-remove-{i}"),
+                    del_label,
+                    Box::new(move |s: &mut App| {
+                        s.set_lsp_override(&key_del, None);
+                        s.note = s.t("settings.lsp_saved").to_string();
+                    }),
+                );
+                let row_el = row()
+                    .key(format!("lsp-entry-{i}"))
+                    .w_full()
+                    .min_h(34.0)
+                    .items_center()
+                    .gap(6.0)
+                    .pl(12.0)
+                    .pr(12.0)
+                    .pt(3.0)
+                    .pb(3.0)
+                    .child(
+                        col()
+                            .grow(1.0)
+                            .shrink()
+                            .min_w(0.0)
+                            .gap(1.0)
+                            .child(text(&e.key).font(type_::MONO_CAPTION).color(t.text))
+                            .child(text(desc).font(type_::SECTION).color(t.text_secondary.alpha(0.9))),
+                    )
+                    .child(edit_btn)
+                    .child(del_btn);
+                entry_list = entry_list.child(row_el);
+            }
+        }
+        let entry_list = entry_list.key("lsp-entries");
+        let key_input = text_input(&s.lsp_key_input, type_::MONO_CAPTION)
+            .key("lsp-key-input")
+            .single_line()
+            .w(170.0)
+            .h(28.0)
+            .px(8.0)
+            .radius(if sf.modern { sf.radius_xs } else { 4.0 })
+            .fill(if sf.modern { p.bg.alpha(if p.dark { 0.45 } else { 0.60 }) } else { t.bg })
+            .border(1.0, p.text.alpha(if sf.modern { 0.12 } else { 0.18 }))
+            .focus_border(p.accent)
+            .color(t.text)
+            .placeholder(s.t("settings.lsp_key_ph"), t.text_secondary)
+            .on_edit(|s: &mut App| &mut s.lsp_key_input)
+            .on_input_change(|s: &mut App, _tx: &mut Tx| s.lsp_form_error.clear());
+        let cmd_input = text_input(&s.lsp_cmd_input, type_::MONO_CAPTION)
+            .key("lsp-cmd-input")
+            .single_line()
+            .grow(1.0)
+            .shrink()
+            .min_w(0.0)
+            .h(28.0)
+            .px(8.0)
+            .radius(if sf.modern { sf.radius_xs } else { 4.0 })
+            .fill(if sf.modern { p.bg.alpha(if p.dark { 0.45 } else { 0.60 }) } else { t.bg })
+            .border(1.0, p.text.alpha(if sf.modern { 0.12 } else { 0.18 }))
+            .focus_border(p.accent)
+            .color(t.text)
+            .placeholder(s.t("settings.lsp_cmd_ph"), t.text_secondary)
+            .on_edit(|s: &mut App| &mut s.lsp_cmd_input)
+            .on_input_change(|s: &mut App, _tx: &mut Tx| s.lsp_form_error.clear());
+        let mut add_btn = el()
+            .key("lsp-add")
+            .role("button")
+            .label(s.t("settings.lsp_add"))
+            .h(28.0)
+            .px(10.0)
+            .center()
+            .radius(if sf.modern { sf.radius_xs } else { 4.0 })
+            .fill(p.accent)
+            .hover_fill(p.accent.alpha(0.88))
+            .motion(rune::Spring::NONE)
+            .child(text(s.t("settings.lsp_add")).font(type_::SECTION).color(p.bg))
+            .on_press(|s: &mut App| {
+                let key = s.lsp_key_input.text.trim().trim_start_matches('.').to_string();
+                let cmd = s.lsp_cmd_input.text.trim().to_string();
+                if key.is_empty() || !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+                    s.lsp_form_error = s.t("settings.lsp_err_key").to_string();
+                    return;
+                }
+                if cmd.is_empty() {
+                    s.lsp_form_error = s.t("settings.lsp_err_cmd").to_string();
+                    return;
+                }
+                s.set_lsp_override(&key, Some(&cmd));
+                App::set_input_text(&mut s.lsp_key_input, "");
+                App::set_input_text(&mut s.lsp_cmd_input, "");
+                s.lsp_form_error.clear();
+                s.note = s.t("settings.lsp_saved").to_string();
+            });
+        if sf.modern {
+            add_btn = add_btn.continuous_corners();
+        }
+        let form = row()
+            .key("lsp-form")
+            .w_full()
+            .items_center()
+            .gap(6.0)
+            .child(key_input)
+            .child(cmd_input)
+            .child(add_btn);
+        let mut custom_body = col().w_full().gap(6.0).child(entry_list).child(form);
+        if !s.lsp_form_error.is_empty() {
+            custom_body = custom_body
+                .child(text(s.lsp_form_error.clone()).key("lsp-form-error").font(type_::SECTION).color(p.error));
+        }
+        let custom_body = custom_body.child(
+            row()
+                .key("lsp-actions")
+                .w_full()
+                .items_center()
+                .gap(6.0)
+                .child(action_btn(
+                    "lsp-retry".to_string(),
+                    s.t("settings.lsp_retry").to_string(),
+                    Box::new(|s: &mut App| {
+                        s.lsp_tried.clear();
+                        s.note = s.t("settings.lsp_retried").to_string();
+                    }),
+                ))
+                .child(open_config_btn("lsp-open-config", s.t("settings.lsp_open_config").to_string())),
+        );
+        lsp_rows.push(block(
+            s.t("settings.lsp_custom").to_string(),
+            s.t("settings.lsp_custom_desc").to_string(),
+            custom_body,
+        ));
+        lsp_rows.push(block(
+            s.t("settings.lsp_howto_title").to_string(),
+            String::new(),
+            text(s.t("settings.lsp_howto")).font(type_::SECTION).color(t.text_secondary.alpha(0.9)),
+        ));
+        if let Some(sec) = section(s.t("settings.lsp").to_string(), s.t("settings.lsp_desc").to_string(), lsp_rows) {
             sections.push(sec);
         }
     }
@@ -1183,7 +1619,7 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme, view_w: f32, view_h: f32) 
 
     if searching && sections.is_empty() {
         sections.push(
-            col().w_full().padding(16.0).child(
+            col().key("settings-no-match").w_full().padding(16.0).child(
                 text(s.t("settings.no_match")).font(type_::LABEL).color(t.text_secondary),
             ),
         );
@@ -1202,6 +1638,9 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme, view_w: f32, view_h: f32) 
         .h(30.0)
         .px(9.0)
         .radius(if sf.modern { sf.radius_xs } else { 4.0 })
+        .fill(if sf.modern { p.bg.alpha(if p.dark { 0.45 } else { 0.60 }) } else { t.bg })
+        .border(1.0, p.text.alpha(if sf.modern { 0.12 } else { 0.18 }))
+        .focus_border(p.accent)
         .color(t.text)
         .placeholder(s.t("settings.search_placeholder"), t.text_secondary)
         .on_edit(|s: &mut App| &mut s.settings_search);
