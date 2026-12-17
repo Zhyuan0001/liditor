@@ -1,19 +1,19 @@
 //! Top bar, tabs, status bar and the dropdown menus.
 
-use liditor_core::text::text_stats;
 use liditor_ui::commands::primary_key;
 use rune::tok::{self, type_};
 use rune::{El, col, el, oklcha, row, text};
 
 use crate::app::App;
-use crate::editor_ops::active_line_count;
 use crate::menu::{self, Menu, Row};
 use crate::views::{STATUS_H, TAB_H, TOP_H};
 
 /// Brand width and the per-menu button widths (Chinese labels are all two characters; English
 /// menu labels differ in length), so six menus plus the right-side chips still fit a 600 pt window.
-const BRAND_W: f32 = 96.0;
+const BRAND_W: f32 = 86.0;
 const MENU_GAP: f32 = 3.0;
+const SIDEBAR_BTN_W: f32 = 26.0;
+const TOP_PAD_L: f32 = 6.0;
 
 fn menu_width(menu: Menu, lang: liditor_core::config::Language) -> f32 {
     if lang.is_zh() {
@@ -31,7 +31,7 @@ fn menu_width(menu: Menu, lang: liditor_core::config::Language) -> f32 {
 
 /// Left edge of menu `menu`'s button, matching the row layout built in [`top_bar`].
 fn menu_x(menu: Menu, lang: liditor_core::config::Language, leading: f32) -> f32 {
-    let mut x = 12.0 + leading + BRAND_W + MENU_GAP;
+    let mut x = TOP_PAD_L + leading + SIDEBAR_BTN_W + 2.0 + BRAND_W + MENU_GAP;
     for m in Menu::ALL {
         if m == menu {
             break;
@@ -41,17 +41,43 @@ fn menu_x(menu: Menu, lang: liditor_core::config::Language, leading: f32) -> f32
     x
 }
 
+fn ghost_icon_button(
+    key: &str,
+    label: &str,
+    glyph: &'static rune::Icon,
+    active: bool,
+    p: &liditor_ui::theme::Palette,
+    t: &tok::Theme,
+    sf: &liditor_ui::theme::Surface,
+) -> El {
+    let mut e = el()
+        .key(key)
+        .role("button")
+        .label(label)
+        .size(26.0, 26.0)
+        .radius(if sf.modern { sf.radius_xs } else { 4.0 })
+        .center()
+        .fill(if active { p.text.alpha(0.10) } else { p.text.alpha(0.0) })
+        .hover_fill(p.text.alpha(0.12))
+        .motion(rune::Spring::NONE)
+        .child(rune::icon(glyph, 15.0).color(if active { p.accent } else { t.text_secondary }));
+    if sf.modern {
+        e = e.continuous_corners();
+    }
+    e
+}
+
 fn menu_button(s: &App, menu: Menu, t: &tok::Theme) -> El {
     let label = s.t(menu.label_key());
     let open = s.menu == Some(menu);
     let sf = s.surface_style();
-    el()
+    let mut e = el()
         .key(format!("menu-{}", menu.id()))
         .role("button")
         .label(label)
         .w(menu_width(menu, s.lang))
         .h(26.0)
-        .radius(if sf.modern { sf.radius_sm } else { 5.0 })
+        .radius(if sf.modern { sf.radius_xs } else { 5.0 })
         .center()
         .fill(if open {
             if sf.modern { t.text.alpha(0.10) } else { t.control_off }
@@ -61,6 +87,7 @@ fn menu_button(s: &App, menu: Menu, t: &tok::Theme) -> El {
             t.card
         })
         .hover_fill(t.control_off)
+        .motion(rune::Spring::NONE)
         .child(text(label).font(type_::LABEL).color(if open { t.text } else { t.text_secondary }))
         .on_press(move |s: &mut App| {
             s.menu = if s.menu == Some(menu) { None } else { Some(menu) };
@@ -71,100 +98,84 @@ fn menu_button(s: &App, menu: Menu, t: &tok::Theme) -> El {
             if s.menu.is_some() {
                 s.menu = Some(menu);
             }
-        })
+        });
+    if sf.modern {
+        e = e.continuous_corners();
+    }
+    e
 }
 
 pub(crate) fn top_bar(s: &App, t: &tok::Theme, insets: rune::ChromeInsets) -> El {
     let p = s.palette_colors();
     let sf = s.surface_style();
-    let mut menu_row = row().items_center().gap(3.0);
+    let mut menu_row = row().items_center().gap(MENU_GAP);
     let brand = row()
         .w(BRAND_W)
         .items_center()
-        .gap(7.0)
-        .padding(4.0)
-        .child(el().key("brand-logo").role("image").label("Liditor").size(22.0, 22.0).pixels(&crate::brand::logo()))
+        .gap(6.0)
+        .padding(2.0)
+        .child(el().key("brand-logo").role("image").label("Liditor").size(20.0, 20.0).pixels(&crate::brand::logo()))
         .child(text("Liditor").font(type_::TITLE).color(p.accent));
     menu_row = menu_row.child(brand);
     for m in Menu::ALL {
         menu_row = menu_row.child(menu_button(s, m, t));
     }
+    let sidebar_btn = ghost_icon_button("sidebar-toggle", s.t("top.sidebar"), &liditor_ui::icons::SIDEBAR, s.sidebar_open, &p, t, &sf)
+        .on_press(|s: &mut App| s.sidebar_open = !s.sidebar_open);
+    let settings_btn = ghost_icon_button("settings-toggle", s.t("top.settings"), &liditor_ui::icons::SETTINGS, s.settings_open, &p, t, &sf)
+        .on_press(|s: &mut App| {
+            s.settings_open = !s.settings_open;
+            s.menu = None;
+            s.help_open = false;
+        });
+    let left = row().items_center().gap(2.0).child(sidebar_btn).child(menu_row);
 
-    let preview_on = s.md_mode.previews();
-    let preview_w = if s.lang.is_zh() { 64.0 } else { 92.0 };
-    let settings_w = if s.lang.is_zh() { 52.0 } else { 86.0 };
-    let chip_radius = if sf.modern { sf.radius_sm } else { 6.0 };
-
-    let glass = s.glass_on();
     let mut bar = row()
         .w_full()
         .h(TOP_H)
         .items_center()
         .justify_between()
-        .pl(12.0 + insets.leading)
+        .pl(TOP_PAD_L + insets.leading)
         .pr(8.0 + insets.trailing)
         .window_drag();
-    bar = if sf.modern && glass {
-        bar.fill(p.bg.alpha(0.60)).backdrop_blur(sf.blur).border_sides([0.0, 0.0, 1.0, 0.0], p.text.alpha(0.07))
+    bar = if sf.modern && s.glass_on() {
+        bar.fill(p.bg.alpha(0.62)).backdrop_blur(sf.blur).border_sides([0.0, 0.0, 1.0, 0.0], p.text.alpha(0.07))
     } else if sf.modern {
         bar.fill(p.surface).border_sides([0.0, 0.0, 1.0, 0.0], p.text.alpha(0.08))
     } else {
         bar.fill(t.card)
     };
-    bar
-        .child(menu_row)
-        .child(
-            row()
-                .items_center()
-                .gap(6.0)
-                .child(
-                    el()
-                        .key("toggle-preview")
-                        .role("button")
-                        .label(s.t("top.preview"))
-                        .w(preview_w)
-                        .h(24.0)
-                        .radius(chip_radius)
-                        .fill(if preview_on { p.accent } else { p.text.alpha(0.08) })
-                        .center()
-                        .child(
-                            row()
-                                .items_center()
-                                .gap(5.0)
-                                .child(text(s.t("top.preview")).font(type_::SECTION).color(if preview_on { p.bg } else { t.text_secondary }))
-                                .child(el().size(6.0, 6.0).radius(3.0).fill(if preview_on { p.bg } else { p.bg.alpha(0.0) })),
-                        )
-                        .on_press(|s: &mut App| s.toggle_md_preview()),
-                )
-                .child(
-                    el()
-                        .key("settings-toggle")
-                        .role("button")
-                        .label(s.t("top.settings"))
-                        .w(settings_w)
-                        .h(24.0)
-                        .radius(chip_radius)
-                        .fill(if s.settings_open { p.accent } else { p.text.alpha(0.08) })
-                        .center()
-                        .child(text(s.t("top.settings")).font(type_::SECTION).color(if s.settings_open { p.bg } else { t.text_secondary }))
-                        .on_press(|s: &mut App| {
-                            s.settings_open = !s.settings_open;
-                            s.menu = None;
-                            s.help_open = false;
-                        }),
-                ),
-        )
+    bar.child(left).child(settings_btn)
+}
+
+/// Right-side actions of the tab strip (split right / split down).
+fn tab_bar_action(key: &str, label: &str, glyph: &'static rune::Icon, active: bool, p: &liditor_ui::theme::Palette, t: &tok::Theme, f: fn(&mut App)) -> El {
+    el()
+        .key(key)
+        .role("button")
+        .label(label)
+        .size(24.0, 24.0)
+        .radius(5.0)
+        .center()
+        .fill(if active { p.text.alpha(0.10) } else { p.text.alpha(0.0) })
+        .hover_fill(p.text.alpha(0.12))
+        .motion(rune::Spring::NONE)
+        .child(rune::icon(glyph, 14.0).color(if active { p.accent } else { t.text_secondary }))
+        .on_press(f)
 }
 
 fn tab(s: &App, i: usize, t: &tok::Theme) -> El {
     let d = &s.docs[i];
     let on = i == s.active;
     let p = s.palette_colors();
-    let dot = if d.dirty {
-        el().key(format!("dot-{i}")).size(6.0, 6.0).radius(3.0).fill(p.accent)
-    } else {
-        el().size(6.0, 6.0).radius(3.0).fill(p.accent.alpha(0.0))
-    };
+    let span = s.config.tab_width.max(1);
+    let _ = span;
+    let sf = s.surface_style();
+    let dot = el()
+        .size(6.0, 6.0)
+        .radius(3.0)
+        .motion(rune::Spring::NONE)
+        .fill(if d.dirty { p.accent } else { p.accent.alpha(0.0) });
     let close = el()
         .key(format!("close-{i}"))
         .role("button")
@@ -172,56 +183,47 @@ fn tab(s: &App, i: usize, t: &tok::Theme) -> El {
         .size(16.0, 16.0)
         .radius(4.0)
         .center()
-        .child(text("×").font(type_::LABEL).color(t.text_secondary))
+        .fill(p.text.alpha(0.0))
+        .hover_fill(p.text.alpha(0.12))
+        .motion(rune::Spring::NONE)
+        .child(rune::icon(&rune_kit::glyphs::CLOSE, 11.0).color(t.text_secondary))
         .on_press(move |s: &mut App| s.close(i));
-    let preview_mark = if d.preview { "◌ " } else { "" };
-    let pin_mark = if d.pinned { "◆ " } else { "" };
-    let title = format!("{preview_mark}{pin_mark}{}", d.name);
-    let sf = s.surface_style();
-    let mut tab_col = col()
+    let tab_fill = if on { p.bg } else { p.text.alpha(0.0) };
+    let mut row_el = row()
+        .h(TAB_H - 4.0)
+        .items_center()
+        .gap(6.0)
+        .pl(9.0)
+        .pr(5.0)
+        .radius(if sf.modern { sf.radius_xs } else { 0.0 })
+        .fill(tab_fill)
+        .hover_fill(if on { p.bg } else { p.text.alpha(0.06) })
+        .border_sides([2.0, 0.0, 0.0, 0.0], if on { p.accent } else { p.accent.alpha(0.0) })
+        .motion(rune::Spring::NONE)
+        .child(dot);
+    if sf.modern {
+        row_el = row_el.continuous_corners();
+    }
+    if let Some(b) = s.config.file_icons.then(|| crate::views::sidebar::file_badge(&d.name, &p, &sf)) {
+        row_el = row_el.child(b);
+    }
+    // Preview tabs are italic (and replaced by the next single click); pinned/edited tabs upright.
+    let title_font = if d.preview { type_::LABEL.italic() } else { type_::LABEL };
+    row_el = row_el.child(text(&d.name).font(title_font).color(if on { t.text } else { t.text_secondary }));
+    row_el = row_el.child(close);
+
+    col()
         .key(format!("tab-{i}"))
         .role("tab")
         .label(&d.name)
-        .h(TAB_H);
-    if !sf.modern {
-        tab_col = tab_col.child(el().w_full().h(if on { 2.0 } else { 0.0 }).fill(p.accent));
-    }
-    let glass = s.glass_on();
-    let tab_fill = if sf.modern {
-        if on {
-            if glass { p.surface.alpha(0.88) } else { p.surface }
-        } else {
-            p.text.alpha(0.0)
-        }
-    } else if on {
-        t.bg
-    } else {
-        p.tab_bar
-    };
-    let mut inner = row()
-        .h(TAB_H - 2.0)
-        .items_center()
-        .gap(6.0)
-        .padding(8.0)
-        .radius(if sf.modern { sf.radius_sm } else { 0.0 })
-        .fill(tab_fill);
-    if sf.modern && on {
-        inner = inner.border(1.0, p.accent.alpha(0.45));
-    }
-    let badge = s.config.file_icons.then(|| crate::views::sidebar::file_badge(&d.name, &p, &sf));
-    let mut inner = inner.child(dot);
-    if let Some(b) = badge {
-        inner = inner.child(b);
-    }
-    tab_col
-        .child(
-            inner
-                .child(text(&title).font(if on { type_::BODY } else { type_::LABEL }).color(if on { t.text } else { t.text_secondary }))
-                .child(close),
-        )
+        .h(TAB_H)
+        .pt(3.0)
+        .child(row_el)
         .on_press(move |s: &mut App| {
             s.activate(i);
-            s.pin_active();
+            if !s.docs[i].preview {
+                s.pin_active();
+            }
         })
         .on_double_press(move |s: &mut App| s.close(i))
         .on_drag(move |s: &mut App, d: &mut rune::Drag, _tx: &mut rune::Tx| match d.phase {
@@ -266,88 +268,42 @@ fn tab(s: &App, i: usize, t: &tok::Theme) -> El {
         })
 }
 
+/// The editor column's tab strip: open tabs on the left, split / new-tab actions on the right.
 pub(crate) fn tab_bar(s: &App, t: &tok::Theme) -> El {
     let p = s.palette_colors();
     let sf = s.surface_style();
-    let mut bar = row().w_full().h(TAB_H).items_center().gap(2.0).padding(6.0);
-    bar = if sf.modern && s.glass_on() {
-        bar.fill(p.bg.alpha(0.35)).backdrop_blur(sf.blur * 0.7).border_sides([0.0, 0.0, 1.0, 0.0], p.text.alpha(0.05))
-    } else if sf.modern {
-        bar.fill(p.surface).border_sides([0.0, 0.0, 1.0, 0.0], p.text.alpha(0.06))
-    } else {
-        bar.fill(p.tab_bar)
-    };
-    let mut tabs = bar;
+    let mut tabs = row().items_center().gap(1.0).grow(1.0).shrink().min_w(0.0);
     for i in 0..s.docs.len() {
         tabs = tabs.child(tab(s, i, t));
     }
-    tabs.child(
-        el()
-            .key("new-tab")
-            .role("button")
-            .label(s.t("tabs.new"))
-            .size(24.0, 24.0)
-            .radius(5.0)
-            .center()
-            .child(text("+").font(type_::LABEL).color(t.text_secondary))
-            .on_press(|s: &mut App| {
-                s.new_doc();
-            }),
-    )
-}
-
-/// The status bar text: Vim state, position, selection, language, counts, save state, look.
-pub(crate) fn status_text(s: &App, line: usize, column: usize, selected: usize) -> String {
-    let Some(d) = s.docs.get(s.active) else { return String::new() };
-    let mut out = String::new();
-    if s.vim {
-        out.push_str(s.vim_label());
-        out.push_str("  ");
-    }
-    if s.git.is_repo {
-        if let Some(branch) = &s.git.branch {
-            out.push_str(&format!("⎇ {branch}  "));
-        }
-    }
-    let sep = if s.is_zh() { "，" } else { ", " };
-    out.push_str(&format!("{} {line}{sep}{} {column}", s.t("status.ln"), s.t("status.col")));
-    if selected > 0 {
-        out.push_str(&format!("  ({selected})"));
-    }
-    let wrap_part = if s.wrap { format!("  {}", s.t("status.wrap")) } else { String::new() };
-    let stats_part = if d.edit.text.len() <= 300 * 1024 {
-        let (chars, words) = text_stats(&d.edit.text);
-        format!("    {chars} {} · {words} {}", s.t("status.chars"), s.t("status.words"))
+    let active_axis = Some(s.split_axis);
+    let split_right = tab_bar_action("split-right-btn", s.t("split editor right"), &liditor_ui::icons::SPLIT_RIGHT, s.split.is_some() && active_axis == Some(crate::app::SplitAxis::Right), &p, t, |s: &mut App| s.open_split(crate::app::SplitAxis::Right));
+    let split_down = tab_bar_action("split-down-btn", s.t("split editor down"), &liditor_ui::icons::SPLIT_DOWN, s.split.is_some() && active_axis == Some(crate::app::SplitAxis::Down), &p, t, |s: &mut App| s.open_split(crate::app::SplitAxis::Down));
+    let new_tab = el()
+        .key("new-tab")
+        .role("button")
+        .label(s.t("tabs.new"))
+        .size(24.0, 24.0)
+        .radius(5.0)
+        .center()
+        .fill(p.text.alpha(0.0))
+        .hover_fill(p.text.alpha(0.10))
+        .motion(rune::Spring::NONE)
+        .child(rune::icon(&rune_kit::glyphs::PLUS, 13.0).color(t.text_secondary))
+        .on_press(|s: &mut App| {
+            s.new_doc();
+        });
+    let mut bar = row().key("tab-bar").w_full().h(TAB_H).items_center().gap(2.0).padding(6.0);
+    bar = if sf.modern {
+        bar.fill(p.tab_bar).border_sides([0.0, 0.0, 1.0, 0.0], p.text.alpha(0.06))
     } else {
-        String::new()
+        bar.fill(p.tab_bar)
     };
-    out.push_str(&format!(
-        "    {}    {} {}    {}{}{}    {}",
-        d.lang.unwrap_or(s.t("status.plain")),
-        active_line_count(s),
-        s.t("status.lines"),
-        if d.dirty { s.t("status.modified") } else { s.t("status.saved") },
-        wrap_part,
-        stats_part,
-        s.theme_display_name(),
-    ));
-    let cursors = s.cursor_count();
-    if cursors > 1 {
-        out.push_str(&format!("  {cursors} {}", s.t("status.cursors")));
-    }
-    let problems = s.problems_note();
-    if !problems.is_empty() {
-        out.push_str("    ");
-        out.push_str(&problems);
-    }
-    if let Some(blame) = &s.blame {
-        out.push_str("    ");
-        out.push_str(&blame.chars().take(46).collect::<String>());
-    }
-    out
+    bar.child(tabs)
+        .child(row().items_center().gap(1.0).child(new_tab).child(split_right).child(split_down))
 }
 
-fn status_chip(key: &str, label: &str, t: &tok::Theme, f: fn(&mut App)) -> El {
+fn status_chip_colored(key: &str, label: &str, color: rune::Color, t: &tok::Theme, f: fn(&mut App)) -> El {
     el()
         .key(key)
         .role("button")
@@ -356,9 +312,10 @@ fn status_chip(key: &str, label: &str, t: &tok::Theme, f: fn(&mut App)) -> El {
         .padding(4.0)
         .radius(4.0)
         .center()
-        .fill(t.control_off)
-        .hover_fill(t.card)
-        .child(text(label).font(type_::SECTION).color(t.text_secondary))
+        .fill(t.control_off.alpha(0.0))
+        .hover_fill(t.control_off)
+        .motion(rune::Spring::NONE)
+        .child(text(label).font(type_::SECTION).color(color))
         .on_press(move |s: &mut App| f(s))
 }
 
@@ -368,11 +325,42 @@ pub(crate) fn status_bar(s: &App, t: &tok::Theme, line: usize, column: usize, se
         return row().w_full().h(STATUS_H).fill(t.card);
     };
     let p = s.palette_colors();
-    let left = row()
-        .items_center()
-        .gap(6.0)
-        .child(text(status_text(s, line, column, selected)).font(type_::SECTION).color(t.text_secondary))
-        .child(status_chip("eol", d.eol.label(), t, |s: &mut App| {
+    let (errors, warnings) = s.problems_counts();
+    let problems_label = format!("{} {} {} {}", errors, s.t("status.errors"), warnings, s.t("status.warnings"));
+    let problems_color = if errors > 0 { p.error } else if warnings > 0 { p.warning } else { t.text_secondary.alpha(0.75) };
+    let mut left = row().items_center().gap(4.0)
+        .child(status_chip_colored("status-problems", &problems_label, problems_color, t, |s: &mut App| s.problems_open = !s.problems_open));
+    if s.git.is_repo {
+        if let Some(branch) = &s.git.branch {
+            left = left.child(status_chip_colored("status-branch", &format!("⎇ {branch}"), t.text_secondary, t, |s: &mut App| { s.sidebar_tab = crate::views::sidebar::SidebarTab::SourceControl; s.sidebar_open = true; }));
+        }
+    }
+    if !s.note.is_empty() {
+        left = left.child(text(&s.note).font(type_::SECTION).color(p.info));
+    }
+
+    let mut right = row().items_center().gap(2.0);
+    if d.conflict {
+        right = right
+            .child(status_chip_colored("reload-disk", s.t("status.reload_disk"), p.warning, t, |s: &mut App| s.reload_force()))
+            .child(status_chip_colored("overwrite-disk", s.t("status.overwrite_disk"), p.warning, t, |s: &mut App| s.overwrite_conflict()));
+    }
+    let pos_core = if s.is_zh() {
+        format!("{} {line}，{} {column}", s.t("status.ln"), s.t("status.col"))
+    } else {
+        format!("{} {line}, {} {column}", s.t("status.ln"), s.t("status.col"))
+    };
+    let pos_text = if selected > 0 { format!("{pos_core}  ({selected})") } else { pos_core };
+    right = right.child(text(pos_text).font(type_::SECTION).color(t.text).padding(4.0));
+    right = right
+        .child(status_chip_colored("status-indent", &format!("{}: {}", s.t("status.spaces"), s.config.tab_width.max(1)), t.text_secondary, t, |s: &mut App| {
+            s.settings_open = true;
+            s.settings_cat = crate::app::SettingsCat::Editor;
+        }))
+        .child(status_chip_colored("encoding", d.encoding.label(), t.text_secondary, t, |s: &mut App| {
+            s.encoding_prompt = Some(crate::app::EncodingPrompt { reopen: true });
+        }))
+        .child(status_chip_colored("eol", d.eol.label(), t.text_secondary, t, |s: &mut App| {
             if let Some(d) = s.docs.get_mut(s.active) {
                 d.eol = d.eol.next();
                 d.dirty = true;
@@ -381,7 +369,7 @@ pub(crate) fn status_bar(s: &App, t: &tok::Theme, line: usize, column: usize, se
                 s.note = note;
             }
         }))
-        .child(status_chip("bom", if d.bom { "BOM" } else { s.t("status.no_bom") }, t, |s: &mut App| {
+        .child(status_chip_colored("bom", if d.bom { "BOM" } else { s.t("status.no_bom") }, t.text_secondary, t, |s: &mut App| {
             if let Some(d) = s.docs.get_mut(s.active) {
                 d.bom = !d.bom;
                 d.dirty = true;
@@ -389,38 +377,20 @@ pub(crate) fn status_bar(s: &App, t: &tok::Theme, line: usize, column: usize, se
                 let note = if s.is_zh() { format!("BOM：{}", if on { "开" } else { "关" }) } else { format!("BOM: {}", if on { "on" } else { "off" }) };
                 s.note = note;
             }
-        }))
-        .child(status_chip("encoding", d.encoding.label(), t, |s: &mut App| {
-            s.encoding_prompt = Some(crate::app::EncodingPrompt { reopen: true });
-        }))
-        .child(if d.read_only {
-            status_chip("readonly", s.t("status.read_only"), t, |s: &mut App| {
-                s.note = s.t("msg.read_only_non_utf8").to_string();
-            })
-        } else {
-            el().size(0.0, 0.0)
-        });
-
-    let mut right = row().items_center().gap(8.0);
-    if d.conflict {
-        right = right
-            .child(status_chip("reload-disk", s.t("status.reload_disk"), t, |s: &mut App| s.reload_force()))
-            .child(status_chip("overwrite-disk", s.t("status.overwrite_disk"), t, |s: &mut App| s.overwrite_conflict()));
+        }));
+    if d.read_only {
+        right = right.child(status_chip_colored("readonly", s.t("status.read_only"), p.warning, t, |s: &mut App| {
+            s.note = s.t("msg.read_only_non_utf8").to_string();
+        }));
     }
-    right = right.child(
-        text(if s.note.is_empty() { String::new() } else { s.note.clone() })
-            .font(type_::SECTION)
-            .color(if s.note.is_empty() { t.text_secondary } else { p.info }),
-    );
+    let lang = d.lang.unwrap_or_else(|| s.t("status.plain")).to_string();
+    right = right.child(text(lang).font(type_::SECTION).color(t.text).padding(4.0));
 
-    let _ = oklcha(0.0, 0.0, 0.0, 0.0);
-    let mut bar = row().w_full().h(STATUS_H).items_center().justify_between().padding(8.0);
-    bar = if sf.modern && s.glass_on() {
-        bar.fill(p.bg.alpha(0.60)).backdrop_blur(sf.blur).border_sides([1.0, 0.0, 0.0, 0.0], p.text.alpha(0.06))
-    } else if sf.modern {
+    let mut bar = row().w_full().h(STATUS_H).items_center().justify_between().padding(6.0).gap(4.0);
+    bar = if sf.modern {
         bar.fill(p.surface).border_sides([1.0, 0.0, 0.0, 0.0], p.text.alpha(0.06))
     } else {
-        bar.fill(t.card)
+        bar.fill(t.card).border_sides([1.0, 0.0, 0.0, 0.0], t.card_border)
     };
     bar.child(left).child(right)
 }
@@ -461,7 +431,8 @@ fn menu_panel(s: &App, t: &tok::Theme) -> El {
         .radius(if sf.modern { sf.radius } else { 8.0 })
         .fill(if sf.modern && s.glass_on() { p.surface.alpha(0.86) } else if sf.modern { p.surface } else { t.card })
         .border(1.0, if sf.modern { p.text.alpha(0.10) } else { t.card_border })
-        .shadow(12.0, 28.0, liditor_ui::theme::shadow(&p));
+        .shadow(12.0, 28.0, liditor_ui::theme::shadow(&p))
+        .instant_changes();
     if sf.modern {
         panel = panel.continuous_corners();
         if s.glass_on() {
@@ -488,8 +459,9 @@ fn menu_panel(s: &App, t: &tok::Theme) -> El {
                         .gap(12.0)
                         .padding(8.0)
                         .radius(4.0)
-                        .fill(t.card)
+                        .fill(t.card.alpha(0.0))
                         .hover_fill(t.control_off)
+                        .motion(rune::Spring::NONE)
                         .child(text(shown).font(type_::SECTION).color(t.text).grow(1.0))
                         .child(text(hint).font(type_::SECTION).color(t.text_secondary))
                         .on_press(move |s: &mut App| {

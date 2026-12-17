@@ -43,7 +43,7 @@ CASES = [
         "size": "600x420",
         "events": [key("e", 0.2, cmd=True), key("e", 0.5, cmd=True), key("e", 0.8, cmd=True)],
         "at": 1.05,
-        "anchors": ["menu-file", "toggle-preview", "settings-toggle", "tab-0", "new-tab"],
+        "anchors": ["menu-file", "sidebar-toggle", "settings-toggle", "tab-0", "new-tab"],
         "present": [],
     },
     {
@@ -51,7 +51,7 @@ CASES = [
         "size": "600x420",
         "events": [click("editor", 0.08), typed("x", 0.2), typed("y", 0.3)],
         "at": 0.55,
-        "anchors": ["toggle-preview", "settings-toggle", "tab-0", "close-0", "new-tab"],
+        "anchors": ["sidebar-toggle", "settings-toggle", "tab-0", "close-0", "new-tab"],
         "present": ["xy"],
     },
     {
@@ -59,7 +59,7 @@ CASES = [
         "size": "600x420",
         "events": [key("f", 0.2, cmd=True), typed("Rune", 0.35)],
         "at": 0.6,
-        "anchors": ["menu-file", "toggle-preview", "settings-toggle", "tab-0", "new-tab", "find-panel"],
+        "anchors": ["menu-file", "sidebar-toggle", "settings-toggle", "tab-0", "new-tab", "find-panel"],
         "present": ["find-panel"],
     },
     {
@@ -67,7 +67,7 @@ CASES = [
         "size": "600x420",
         "events": [click("settings-toggle", 0.2)],
         "at": 0.6,
-        "anchors": ["menu-file", "toggle-preview", "settings-toggle", "new-tab", "settings", "set-cat-all", "settings-close"],
+        "anchors": ["menu-file", "sidebar-toggle", "settings-toggle", "new-tab", "settings", "set-cat-all", "settings-close"],
         "present": ["settings"],
     },
     {
@@ -75,7 +75,7 @@ CASES = [
         "size": "900x600",
         "events": [click("settings-toggle", 0.2)],
         "at": 0.6,
-        "anchors": ["menu-file", "toggle-preview", "settings-toggle", "new-tab", "set-cat-all", "settings-close"],
+        "anchors": ["menu-file", "sidebar-toggle", "settings-toggle", "new-tab", "set-cat-all", "settings-close", "minimap"],
         "same_bottom": [["editor/scroll-scroll-area", "editor"], ["editor/scroll-scroll-area", "sidebar"]],
         "present": ["settings"],
     },
@@ -84,7 +84,7 @@ CASES = [
         "size": "1320x880",
         "events": [click("settings-toggle", 0.2)],
         "at": 0.6,
-        "anchors": ["menu-file", "toggle-preview", "settings-toggle", "new-tab", "set-cat-all", "settings-close"],
+        "anchors": ["menu-file", "sidebar-toggle", "settings-toggle", "new-tab", "set-cat-all", "settings-close", "minimap"],
         "same_bottom": [["editor/scroll-scroll-area", "editor"], ["editor/scroll-scroll-area", "sidebar"]],
         "present": ["settings"],
     },

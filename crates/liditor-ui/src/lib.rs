@@ -5,6 +5,7 @@
 
 pub mod commands;
 pub mod i18n;
+pub mod icons;
 pub mod theme;
 pub mod widgets;
 

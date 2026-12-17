@@ -2,7 +2,7 @@
 //! helpers, folding and the sidebar outline.
 
 use liditor_core::fold::{compute_folds, FoldKind, FoldRange};
-use liditor_core::text::{line_count, line_of_byte};
+use liditor_core::text::line_of_byte;
 use liditor_editor::{folding, ops};
 
 use crate::app::{App, OutlineItem};
@@ -495,9 +495,4 @@ fn markdown_outline(text: &str) -> Vec<OutlineItem> {
         out.push(OutlineItem { name, line: i as u32, depth: hashes.saturating_sub(1), kind: 0 });
     }
     out
-}
-
-/// Total lines in the active buffer (used by the status bar).
-pub(crate) fn active_line_count(s: &App) -> usize {
-    s.docs.get(s.active).map(|d| line_count(&d.edit.text)).unwrap_or(1)
 }

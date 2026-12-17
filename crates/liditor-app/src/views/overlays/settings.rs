@@ -8,9 +8,8 @@ use rune::tok::{self, type_};
 use rune::{El, ScrollSpec, Tx, col, el, row, text, text_input};
 
 use crate::app::App;
-use crate::views::SETTINGS_W;
 
-pub(crate) fn settings_panel(s: &App, t: &tok::Theme) -> El {
+pub(crate) fn settings_panel(s: &App, t: &tok::Theme, view_w: f32, view_h: f32) -> El {
     use liditor_core::config::{MarkdownMode, StyleChoice};
     use crate::app::SettingsCat;
 
@@ -598,6 +597,7 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme) -> El {
             "settings.trim_on_save", "trim", "修剪", "settings.insert_final_newline", "newline", "末尾",
             "settings.format_on_save", "format", "格式化", "格式",
             "settings.tree_sort", "sort", "排序", "settings.tree_details", "details", "详情", "文件树", "大小", "size",
+            "settings.show_minimap", "minimap", "小地图", "地图",
             "settings.indent_guides", "guides", "参考线", "settings.show_whitespace",
             "whitespace", "空白", "vim", "wrap", "换行", "settings.tab_width", "tab", "制表符", "editor",
         ],
@@ -626,6 +626,7 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme) -> El {
             })
         );
         let details_label = format!("{}: {}", s.t("settings.tree_details"), s.t(if s.config.tree_details { "settings.on" } else { "settings.off" }));
+        let minimap_label = format!("{}: {}", s.t("settings.show_minimap"), s.t(if s.config.show_minimap { "settings.on" } else { "settings.off" }));
         let guides_label = format!("{}: {}", s.t("settings.indent_guides"), s.t(if s.config.indent_guides { "settings.on" } else { "settings.off" }));
         let ws_label = format!("{}: {}", s.t("settings.show_whitespace"), s.t(if s.config.show_whitespace { "settings.on" } else { "settings.off" }));
         let step_btn = |key: &'static str, label: &'static str, delta: isize| -> El {
@@ -730,6 +731,10 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme) -> El {
                     s.config.show_whitespace = !s.config.show_whitespace;
                     s.persist("show_whitespace", if s.config.show_whitespace { "true" } else { "false" });
                 })),
+            toggle("set-minimap", minimap_label, s.config.show_minimap, &p, &sf, &|s: &mut App| {
+                s.config.show_minimap = !s.config.show_minimap;
+                s.persist("show_minimap", if s.config.show_minimap { "true" } else { "false" });
+            }),
         ];
         body = body.child(card(s.t("settings.editor"), s.t("settings.editor_desc"), parts));
     }
@@ -918,16 +923,28 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme) -> El {
         .placeholder(s.t("settings.search_placeholder"), t.text_secondary)
         .on_edit(|s: &mut App| &mut s.settings_search);
 
-    let mut panel = col().key("settings").w(SETTINGS_W).h_full().gap(7.0).padding(12.0);
+    let modal_w = (view_w - 40.0).clamp(420.0, 760.0).min((view_w - 16.0).max(240.0));
+    let modal_h = (view_h - 48.0).clamp(340.0, 640.0).min((view_h - 16.0).max(220.0));
+    let modal_x = ((view_w - modal_w) * 0.5).max(0.0);
+    let modal_y = ((view_h - modal_h) * 0.5).max(0.0);
+    let mut panel = col().key("settings").absolute(modal_x, modal_y).w(modal_w).h(modal_h).gap(8.0).padding(14.0);
     panel = if sf.modern && s.glass_on() {
         panel
-            .fill(p.surface.alpha(0.72))
-            .backdrop_blur(sf.blur)
-            .border_sides([0.0, 0.0, 0.0, 1.0], p.text.alpha(0.08))
+            .fill(p.surface.alpha(0.86))
+            .backdrop_blur(sf.blur * 1.15)
+            .border(1.0, p.text.alpha(0.12))
+            .shadow(24.0, 48.0, liditor_ui::theme::shadow(&p))
+            .radius(sf.radius + 2.0)
+            .continuous_corners()
     } else if sf.modern {
-        panel.fill(p.surface).border_sides([0.0, 0.0, 0.0, 1.0], p.text.alpha(0.08))
+        panel
+            .fill(p.surface)
+            .border(1.0, p.text.alpha(0.10))
+            .shadow(20.0, 40.0, liditor_ui::theme::shadow(&p))
+            .radius(sf.radius + 2.0)
+            .continuous_corners()
     } else {
-        panel.fill(t.card)
+        panel.fill(t.card).border(1.0, t.card_border).radius(8.0)
     };
     panel
         .child(
@@ -946,7 +963,9 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme) -> El {
                         .radius(if sf.modern { 12.0 } else { 5.0 })
                         .center()
                         .fill(if sf.modern { p.text.alpha(0.07) } else { t.control_off })
-                        .child(text("×").font(type_::LABEL).color(t.text_secondary))
+                        .hover_fill(if sf.modern { p.text.alpha(0.14) } else { t.card })
+                        .motion(rune::Spring::NONE)
+                        .child(rune::icon(&rune_kit::glyphs::CLOSE, 13.0).color(t.text_secondary))
                         .on_press(|s: &mut App| s.settings_open = false),
                 ),
         )

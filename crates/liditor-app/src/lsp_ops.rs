@@ -844,30 +844,12 @@ impl App {
         true
     }
 
-    pub(crate) fn problems_note(&self) -> String {
-        let Some(doc) = self.docs.get(self.active) else { return String::new() };
-        let Some(path) = doc.path.as_ref() else { return String::new() };
-        let Some(client) = self.lsp_for(path) else { return String::new() };
-        let uri = protocol::path_to_uri(path);
-        let (errors, warnings) = client.counts(&uri);
-        let mut label = match (errors, warnings) {
-            (0, 0) => return String::new(),
-            (e, 0) => format!("{e}E"),
-            (0, w) => format!("{w}W"),
-            (e, w) => format!("{e}E {w}W"),
-        };
-        let caret = doc.edit.focus.min(doc.edit.text.len());
-        let line = doc.edit.text[..caret].bytes().filter(|b| *b == b'\n').count() as u32;
-        let diag = client
-            .diagnostics
-            .get(&uri)
-            .and_then(|ds| ds.iter().find(|d| d.line == line).or_else(|| ds.iter().max_by_key(|d| (d.severity == 1, d.line))));
-        if let Some(d) = diag {
-            let msg: String = d.message.chars().take(46).collect();
-            label.push_str("  ");
-            label.push_str(&msg);
-        }
-        label
+    /// `(errors, warnings)` for the active buffer, for the compact status-bar counter.
+    pub(crate) fn problems_counts(&self) -> (usize, usize) {
+        let Some(doc) = self.docs.get(self.active) else { return (0, 0) };
+        let Some(path) = doc.path.as_ref() else { return (0, 0) };
+        let Some(client) = self.lsp_for(path) else { return (0, 0) };
+        client.counts(&protocol::path_to_uri(path))
     }
 
     /// Diagnostics as editor underline marks.

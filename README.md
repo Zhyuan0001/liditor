@@ -58,6 +58,7 @@ docs/               公开文档（Windows 手工验证清单、架构与平台�
   Git 全部 CLI 调用在后台单线程执行（`git_worker`，UI 线程零阻塞，非仓库退避 10s）；所有子进程在 Windows 使用 `CREATE_NO_WINDOW`；
   Windows 字体栈默认 Segoe UI / Microsoft YaHei UI / Cascadia Mono / Consolas；URI 键归一化（盘符小写、`%3A`、`\?\`）；图标透明圆角。
 - **诊断日志** — `LIDITOR_DIAG=1` 或 `--diag` 将启动信息、渲染后端切换与慢 poll 阶段耗时写入状态目录 `diag.log`（`LIDITOR_DIAG_FILE` 可指定路径），供 `Windows 真机 30 秒黑匣子` 用；真实帧/交互耗时请用 Rune 自带工具（`RUNE_COMMIT_BUDGET_MS=8`、`RUNE_PERF=1`、`RUNE_FRAME_LOG`）。
+- **界面布局（VSCode/Winc 风格）** — 顶部标题/菜单栏（品牌 + 文件/编辑/选择/视图/转到/帮助，左侧栏切换图标，右上角设置齿轮）；左侧为可折叠、可拖动边缘调宽的侧栏（资源管理器/大纲/源代码管理，宽度写入 `sidebar_width`）；标签栏位于编辑区列顶部（不再横贯侧栏上方），带新建标签、向右拆分、向下拆分按钮；设置改为居中玻璃模态对话框（`Ctrl+,`），不再占用右侧栏；状态栏精简为问题计数、分支、行列、缩进、编码、换行符、BOM 与语言（`LIDITOR` 风格对齐 VS Code）；文件夹打开/收起、文件图标改为 16px SVG 图标，文件树统一 22px 行高与层级缩进、支持名称/修改时间排序与文件大小；资源管理器单击文件以斜体预览标签打开（再次单击替换），双击固定为普通标签；编辑区右侧提供代码小地图（`show_minimap`，滚动时视口指示器实时跟随）；菜单与弹窗在开启磨砂时使用毛玻璃（`backdrop_blur` + 连续圆角 + 柔影）。
 - **界面风格** — `style = "modern"`（圆角现代：圆角卡片、磨砂玻璃面板、氛围渐变背景、柔影、连续曲率）与
   `style = "classic"`（方正简洁：直角、扁平、高对比、紧凑）；顶栏左上角为折角书页图标 + 菜单（文件/编辑/选择/视图/转到/帮助），
   右侧为预览/设置胶囊按钮；可在设置或命令面板（“切换界面风格”）即时切换并保存。现代风格包含：磨砂玻璃面板
@@ -158,6 +159,8 @@ auto_save = "off"        # off | afterDelay | onFocusChange
 auto_save_delay_ms = 1000
 trim_on_save = false
 insert_final_newline = false
+show_minimap = true      # 编辑器右侧代码小地图
+sidebar_width = 248      # 左侧栏宽度（可拖动边缘调整）
 format_on_save = false   # 保存前调用外部格式化器（缺失则跳过）
 tree_sort = "name"       # name | modified（修改时间倒序）
 tree_details = false     # 文件树显示文件大小
@@ -194,7 +197,7 @@ lua = "off"
 
 ## 已知限制（0.4.1）
 
-- 折叠后的原行号映射、gutter 折叠箭头与点击、`Alt+Click`/`Shift+Alt+拖动` 列选择、gutter Git 变更条、X11 自绘标题栏、无分隔线 gutter 由 `patches/rune/` 的 0001/0002/0003/0004/0005 补丁提供（`scripts/apply-rune-patches.sh` 会应用；未打补丁时退化为旧行为）。
+- 折叠后的原行号映射、gutter 折叠箭头与点击、`Alt+Click`/`Shift+Alt+拖动` 列选择、gutter Git 变更条、X11 自绘标题栏、无分隔线 gutter 由 `patches/rune/` 的 0001/0002/0003/0004/0005/0006 补丁提供（`scripts/apply-rune-patches.sh` 会应用；未打补丁时退化为旧行为）。
 - Git：按文件/全部/按 hunk 暂存或取消暂存、提交/amend、差异视图、放弃更改确认、gutter 变更条与本地分支切换；未实现按行勾选暂存、图形化提交图、提交历史分页/搜索；提交/amend/blame 依赖本机 `git` 与已配置的作者身份。
 - Markdown 的“预览编辑”为单栏上下实时预览（非 Typora 式逐块所见即所得编辑）；嵌入 HTML 暂不渲染。
 - 多于两栏的分屏、文件树键盘导航与右键菜单、代码片段、Minimap/Sticky Scroll、跨文件替换 diff 预览，以及 Git 提交图/历史分页与 LSP/Vim 的进一步细化在后续阶段。

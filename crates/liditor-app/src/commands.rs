@@ -268,6 +268,7 @@ impl App {
             "filter files" => {
                 self.sidebar_open = true;
                 self.sidebar_tab = crate::views::sidebar::SidebarTab::Explorer;
+                self.tree_filter_open = true;
                 self.pending_focus = Some("tree-filter".to_string());
             }
             "cycle antialiasing" => self.cycle_aa(),
@@ -281,6 +282,9 @@ impl App {
                 self.note = self.t(if self.vim { "msg.vim_on" } else { "msg.vim_off" }).to_string();
             }
             "toggle split" => self.toggle_split(),
+            "split editor right" => self.open_split(crate::app::SplitAxis::Right),
+            "split editor down" => self.open_split(crate::app::SplitAxis::Down),
+            "close split" => self.close_split(),
             "toggle preview" => self.toggle_md_preview(),
             "markdown source" => self.set_md_mode(liditor_core::config::MarkdownMode::Source),
             "markdown preview" => self.set_md_mode(liditor_core::config::MarkdownMode::Preview),

@@ -262,8 +262,8 @@ CASES = [
         "name": "theme cycles night through day into mirage",
         "events": [key("t", 0.2, cmd=True), key("t", 0.4, cmd=True)],
         "at": 0.9,
-        "has": ["幻境", "# Alpha"],
-        "lacks": ["极夜"],
+        "has": ["# Alpha"],
+        "log_has": [("session.json", '"theme":"mirage"')],
     },
     {
         "name": "typing then saving writes the file",
@@ -964,8 +964,8 @@ CASES = [
         "config_written": ['theme = "day"', "# defaults (zh, night)"],
         "relaunch": True,
         "relaunch_at": 1.2,
-        "has": ["白昼"],
-        "lacks": ["极夜"],
+        "log_has": [("session.json", '"theme":"day"')],
+        "has": ["# Alpha"],
     },
     {
         # Recording a chord in the keymap editor writes a [keys] override.
@@ -1005,7 +1005,7 @@ CASES = [
             key("Enter", 1.65),
         ],
         "at": 2.1,
-        "has": ["◆ alpha.md", "已固定标签页"],
+        "has": ["已固定标签页", '"key": "tab-0"', "alpha.md"],
     },
     {
         "name": "gutter fold arrow collapses the block",
@@ -1242,14 +1242,13 @@ CASES = [
     },
     {
         "name": "custom theme selection survives relaunch",
-        "events": [],
-        "at": 1.0,
+        "events": [click("settings-toggle", 0.25)],
+        "at": 0.9,
         "cfg": 'custom_theme = "aurora"\n',
         "theme_files": {
             "aurora.toml": 'name = "极光 Aurora"\ndark = true\n\n[colors]\nbg = "#123456"\ntext = "#F0F0F0"\naccent = "#FF00AA"\n'
         },
-        "has": ["极光 Aurora"],
-        "lacks": ["极夜"],
+        "has": ["极光 Aurora", '"key": "settings"'],
     },
     {
         "name": "new theme button creates and opens a template",
@@ -1259,10 +1258,10 @@ CASES = [
         "value_has": ["[colors]", "[syntax]", 'name = "我的主题"'],
     },
     {
-        "name": "status bar shows character and word counts",
+        "name": "status bar shows position, indent, encoding and language",
         "events": [],
         "at": 0.8,
-        "has": ["58 字符", "9 词"],
+        "has": ["行 1，列 1", "空格: 4", "UTF-8", "LF", "无 BOM", "markdown", "0 错误 0 警告"],
     },
     {
         "name": "settings modules overview toggles modules and persists",
@@ -1322,8 +1321,8 @@ CASES = [
         "at": 1.0,
         "theme": "light",
         "cfg": 'color_mode = "auto"\n',
-        "has": ["白昼"],
-        "lacks": ["极夜"],
+        "has": ["# Alpha"],
+        "log_has": [("session.json", '"theme":"day"')],
     },
     {
         "name": "auto color mode follows dark system appearance",
@@ -1331,8 +1330,8 @@ CASES = [
         "at": 1.0,
         "theme": "dark",
         "cfg": 'color_mode = "auto"\n',
-        "has": ["极夜"],
-        "lacks": ["白昼"],
+        "has": ["# Alpha"],
+        "log_has": [("session.json", '"theme":"night"')],
     },
     {
         "name": "color mode chips switch to light and persist",
@@ -1386,6 +1385,13 @@ CASES = [
         "count": [['"role": "tab"', 2]],
     },
     {
+        "name": "sidebar toggle icon hides and shows the explorer",
+        "events": [click("sidebar-toggle", 0.3)],
+        "at": 0.9,
+        "lacks": ['"key": "tree-scroll"', '"key": "sidebar"'],
+        "has": ['"key": "tab-bar"', '"key": "sidebar-toggle"', '"key": "tab-0"'],
+    },
+    {
         "name": "command palette shows bilingual command subtitles",
         "events": [key("p", 0.2, cmd=True, shift=True), typed("关闭标签", 0.45)],
         "at": 0.9,
@@ -1430,6 +1436,29 @@ CASES = [
         "events": [*open_by_palette("trail"), key("s", 0.95, cmd=True)],
         "at": 1.3,
         "log_has": [("trail.rs", "fn a() {\n}\n")],
+    },
+    {
+        "name": "double-click opens an explorer file as a pinned tab",
+        "events": [double_click("tree-file-beta.rs", 0.35), key(",", 1.0, cmd=True)],
+        "at": 1.7,
+        "zh": True,
+        "matches": [r'"key": "tab-1",\s*"name": "beta\.rs"'],
+        "has": ['"key": "settings"'],
+    },
+    {
+        "name": "single-click explorer previews replace each other",
+        "events": [click("tree-file-beta.rs", 0.3), click("tree-file-notes.txt", 0.65)],
+        "at": 1.2,
+        "zh": True,
+        "matches": [r'"key": "tab-1",\s*"name": "notes\.txt"'],
+        "count": [['"role": "tab"', 4]],
+    },
+    {
+        "name": "split down opens a bottom pane",
+        "events": [*open_by_palette("be"), click("split-down-btn", 0.8)],
+        "at": 1.4,
+        "has": ['"key": "pane-header"', '"key": "split-close"', '"key": "split-divider"'],
+        "count": [["multiline-text-input", 2]],
     },
     {
         "name": "Ctrl+wheel zooms the editor and persists",

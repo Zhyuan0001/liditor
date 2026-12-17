@@ -341,3 +341,14 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 - **根因**：`Cx::window_size()` 返回的是「窗口尺寸 ÷ 上一次提交的 zoom」（首帧才是未缩放值），`views::view` 又除以 `scale`，导致视图把可用高度/宽度多缩了一次：`pane_h` 按 `1/scale` 变小，CodeEditor 内部滚动视口比编辑列矮一大截（在 1320×880、密度 1.16 下滚动态 533.98 vs 编辑区 644.62 视图点；Windows 密度 1.32 + 125% DPI 下就是截图里约 190px 的编辑区底部空白），`view_w` 也被低估（查找条/分栏宽度偏差）。首帧无缩放所以 600×420 冒烟从未暴露。
 - **修复**：`App` 新增 `view_scale: Cell<f32>`（初始 1.0）记录上一帧应用的 `zoom*density`；`views::view` 开头用 `cx.window_size() * prev` 恢复真实窗口点尺寸，再用真实宽度算 `density_scale` 与新 `scale`、写回 `view_scale` 并 `cx.zoom(scale)`；`pane_h = view_h - chrome`（去掉多余的 `-6.0`），编辑视口恰好铺到状态栏。
 - **回归**：`tests/layout.py` 的 900×600 与 1320×880 用例新增 `same_bottom`：`editor/scroll-scroll-area` 底边必须等于 `editor` 与 `sidebar` 底边（取动画结束后的最终矩形，不把设置抽屉滑入时的宽度动画算作位移）；旧代码在 1320×880 下滚动视口底边比编辑区短 110.6pt，会被直接判失败。修复后 trace 中 scroll-scroll-area 高度 = 644.62 = editor 高度，`layout.py` 6/6 PASS。
+
+### 第三十二批（UI 重构）：VSCode/Winc 式页面结构 + 玻璃设置弹窗 + 小地图（Rune 补丁 0006）
+
+- **页面结构**：标签栏从「全窗口横贯」移入编辑区列顶部（侧栏右侧），侧栏从顶栏下方贯通到状态栏；顶栏左侧新增侧栏切换图标，右侧仅保留一个低对比度设置齿轮（移除旧「预览 / 设置」大胶囊按钮；预览仍可用 `Ctrl+E`、视图菜单、Markdown 视图图标组）。侧栏宽度可拖动（`sidebar-resize` 手柄，`sidebar_width` 持久化，170–460pt），`Ctrl+B`/图标可折叠。
+- **侧栏与文件树重做**：平铺可见行（统一 22px 行高、每级 12pt 缩进、无嵌套 col 缝隙），SVG 图标：折叠箭头 + 文件夹（收起/展开）+ 文件类型（FILE_CODE/FILE_TEXT/FILE_IMAGE 按语言配色，替换字母方块）；头部为工作区名/计数 + 6 个图标按钮（新建文件/新建文件夹/重命名/删除/全部折叠/过滤切换，均有可访问名称）；过滤输入框默认隐藏、由按钮/「过滤文件」命令打开；空工作区直接给出「打开文件夹 / 打开文件 / 新建文件」按钮；单击文件预览（斜体标签、再次单击替换），双击固定为普通标签。
+- **标签与分栏**：预览标签为斜体，去掉了 ◌/◆ 前缀；标签条右侧新增「向右拆分 `split-right-btn` / 向下拆分 `split-down-btn`」与新建标签图标；`SplitAxis::{Right,Down}` + `split_frac` 支持左右/上下分栏，第二分栏带文件头（点击切换焦点/× 关闭）、可拖拽分隔条 `split-divider`；命令与视图菜单新增「向右拆分编辑器 / 向下拆分编辑器 / 关闭分屏」。
+- **设置弹窗**：移除右侧 344px 抽屉，改为居中模态对话框（`settings` 绝对定位、自适应 420–760×340–640、背景 `settings-scrim` 点击关闭）；现代+磨砂时使用半透明 + `backdrop_blur` + 连续圆角 + 柔影；保留全部既有键位。
+- **状态栏精简（VSCode 风格）**：左侧问题计数（`N 错误 M 警告`，点击切换问题面板）+ 分支 + 提示；右侧行列（含选区数）、空格缩进（点击进设置编辑器页）、编码、EOL、BOM、只读、语言；移除主题名/字符词数/长错误消息与 LSP 杂项（错误改由计数+问题面板承载）。
+- **顶栏菜单/弹窗**：菜单按钮 hover/打开、菜单项、标签、按钮统一 `.motion(Spring::NONE)`，菜单面板 `instant_changes()`，切换更迅速；菜单/模态/设置/查找的毛玻璃保持一致。
+- **代码小地图**：Rune 补丁 `0006-code-editor-scroll-offset-callback.patch`（CodeEditor 新增 `on_vertical_scroll(offset,max,viewport)`，内部滚动 `on_scroll_offset` 上报，不触发 view 重建）+ `editor::minimap`（右侧 74pt，自适应采样横条、当前行强调色、Live 绑定视口指示器同帧跟随滚动；`show_minimap` 默认开，>512KB 文档或编辑区 <520pt 隐藏；设置编辑器分类可关）。
+- **测试**：新增冒烟 `double-click opens an explorer file as a pinned tab`、`single-click explorer previews replace each other`、`split down opens a bottom pane`、`sidebar toggle icon hides and shows the explorer`；更新受影响断言（状态栏文案/主题名改用 `session.json` 校验、标签固定去掉 ◆、过滤命令自动展开过滤框）；`layout.py` 锚点更新为 `sidebar-toggle` 并新增 `minimap` 锚点，6/6 PASS；回归子集（菜单、查找、快速打开、Markdown 图标组、移动/重开/双击关闭标签、右键菜单、分屏左右/上下、设置各分类、主题/颜色模式、文件树过滤/排序/大小、保存格式化/换行、Ctrl+滚轮）全部 PASS；单测 107 全过；liditor-app 编译零警告。
