@@ -364,3 +364,10 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 - CI 确认：`54a4279` 的 main（50035807032）与 v0.3-refactor（50035807339）双绿，Linux 作业含无 pyright 回归 + pyright LSP 用例，Windows 单元测试通过（Rune 补丁 0006 在 Windows 构建无问题）。
 - 版本递增到 `0.4.2`：`Cargo.toml` 工作区版本、`Cargo.lock` 五个 liditor crate、`.github/workflows/release-portable.yml` 的 `VERSION` 与发布说明（New in 0.4.2：页面外壳、文件树、标签/分栏、玻璃设置弹窗、小地图、状态栏、空白带修复、保存格式化/Markdown 行尾/Ctrl+滚轮缩放；补丁 0001–0006）、`.release-trigger`。
 - 文档同步：README（当前状态 0.4.2、功能、标签与分栏、小地图、状态栏、设置中心改成模态、已知限制）、`docs/ARCHITECTURE.md`（视图模块地图）、`docs/windows-verification.md`（§10 0.4.2 十分钟清单、diag 版本）；私有文档 `docs/测试文档.md` §37、`docs/升级计划-Liditor-v0.3-v1.0.md` §22。
+
+### v0.4.2 发布与核验（2026-12-17 下午）
+
+- 推送 `bc83b8f`（`chore: release v0.4.2 portable builds`，两分支）：`ci` 两分支绿（main 50037997904 / v0.3-refactor 50037998770）；`release-portable` 两分支成功（main 50037997965 8m25s / v0.3-refactor 50037998789 11m8s）→ GitHub Release **v0.4.2**（`Liditor 0.4.2 — portable`，非预发布）已发布：`liditor-0.4.2-linux-x86_64-portable.tar.gz`（22.3MB）、`liditor-0.4.2-windows-x64-portable.zip`（17.5MB）、`SHA256SUMS.txt`。
+- Linux 包本地核验：SHA256 与 `SHA256SUMS.txt` 一致（`51c8c568…`）；归档含 `liditor`、`README.txt`、`LICENSE.txt`、`setup-env.sh`、`data/README.txt`；解包后以 `LIDITOR_DATA=$PWD/data LIDITOR_DIAG=1` 启动，`diag.log` 首行 `=== Liditor 0.4.2 diag session`、`startup … style=Modern glass_effects=true glass_degraded=true`、`renderer cpu=true`，配置/会话仅写入包内 `data/state/`。
+- 本地冒烟：在软件 Vulkan 虚拟机上完整 `smoke.py --fast` 单条耗时大（20 余条已跑均为 PASS，0 FAIL，含 8 条 pyright SKIP），未跑完即停止；完整 109 条 fast 回归由 CI 承担（`bc83b8f` 与 `54a4279` 均绿）。
+- 待办：等用户在 Windows 上按 `docs/windows-verification.md` §10 复验 v0.4.2（新 UI、空白带、玻璃设置弹窗、小地图、分栏、预览/固定标签、状态栏）并继续收集细节反馈。
