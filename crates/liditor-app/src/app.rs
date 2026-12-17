@@ -1825,6 +1825,14 @@ pub(crate) fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     mark!("preview");
     s.ensure_lsp();
     changed |= s.pump_lsp(t);
+    // Mouse-driven result lists float over the still-mounted editor; take focus off its text
+    // field so arrows/Enter/Escape reach the window key handler instead of editing the buffer.
+    if (s.locations.is_some() || s.code_actions.is_some() || s.branches.is_some() || s.history.is_some() || s.peek.is_some())
+        && tx.focus_within("editor")
+    {
+        tx.blur();
+        changed = true;
+    }
     mark!("lsp");
     changed |= s.poll_git(t);
     mark!("git");

@@ -202,6 +202,46 @@ the default window (1320×880) and 125% display scaling are the interesting case
     inside the editor zooms 70%–200% and persists (`zoom`); the portable `data/` folder is
     unchanged (nothing written to `%USERPROFILE%`).
 
+## 11. 0.4.3 quick pass — feedback follow-up (about 8 minutes)
+
+Use `liditor-0.4.3-windows-x64-portable.zip` on the same C project from the 0.4.2 check.
+
+1. **Unfold** — click a fold arrow in the gutter of a block *below the first line* (e.g. an
+   array initializer mid-file): the block collapses with ` …` at the end of its header line,
+   the header keeps its gutter arrow (now pointing right), and clicking that arrow expands it
+   again. Line numbers stay aligned with the original file.
+2. **Close the last tab** — with one tab open press `Ctrl+W` (or ×): the tab closes and the
+   Liditor logo + version + `所有标签页已关闭` hint + New File / Open File / Open Folder / Quick
+   Open / Command Palette appear; `Ctrl+N` or 新建文件 opens a fresh editor.
+3. **Tooltips** — rest the mouse ~0.5 s on the explorer toolbar icons, activity-rail icons,
+   sidebar collapse, gear, new-tab, split buttons, tab ×, Markdown view buttons and the find
+   bar ↑/↓/×: a Rune tooltip appears with the action name and shortcut where one exists.
+4. **Tabs and Markdown guard** — tabs sit flush against the left edge of the editor column with
+   no rounded capsule/gap; the active tab shows a 2pt accent strip on top. With
+   `markdown_mode = "preview"`, open a `.c` file: it shows in the normal code editor without
+   Markdown view icons; a `.md` file still gets the four view buttons in the tab bar.
+5. **Sidebar switch** — the top-left corner now holds only the Liditor logo + menus. Collapse the
+   sidebar with the button at the right end of the explorer tab header (or `Ctrl+B`): only the
+   far-left activity rail remains; click its Explorer/Outline/Git icons to reopen.
+6. **Settings** — `Ctrl+,` opens a two-pane dialog: search focused on the left, category list
+   (全部/外观/编辑器/Markdown/Git 与 LSP/键位) under it, section cards on the right. Search
+   `vsync`: 外观 shows `垂直同步（跟随显示器刷新率）` (toggle `vsync` in config.toml; on = follow
+   display 60/120 Hz, off = uncapped; applies after restart). Esc/scrim closes.
+7. **Status bar** — click the path chip on the left (`项目 › 目录 › 文件 › 符号`): the popover
+   opens with clickable path segments and symbols, 复制完整路径, 复制相对路径, 在资源管理器中
+   显示 and 快速打开; Esc/scrim closes it. Switch between a `.c` and a `.md` tab: the language
+   chip at the far right changes (`C` / `markdown`) without shifting 行/列, 空格, UTF-8, LF, 无 BOM.
+8. **References / popups** — `Shift+F12` (LSP or lightweight fallback): the results card floats
+   over the still-visible editor on a light scrim, not as a full-page replacement; ↑/↓/Enter,
+   click, hover and Esc work; clicking the scrim closes. The same holds for palette, project
+   search, quick input prompts, branches, history and keymap.
+9. **File icons** — the explorer shows distinct colour-coded badges: C (blue), H (cyan), C++
+   (magenta), RS (orange), Py (green), TS/JS, MD, {}, Tm, CM …; images keep the picture icon.
+10. **Glass** — with a hardware GPU (diag `renderer cpu=false`) and modern style, glass is now
+    on by default: settings, menus, path popover and floating cards show translucent frosted
+    surfaces over the aurora background; menu items highlight with the accent colour on hover.
+    On WARP/CPU rendering glass still turns off automatically (`已自动降级`).
+
 ## Recording results
 
 Copy this table into the issue or the release notes and fill it in:

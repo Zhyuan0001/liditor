@@ -387,3 +387,12 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 - **悬停提示**：为图标按钮全面加 Rune `El::help(...)`（侧栏 6 工具按钮、活动栏、收起侧栏、设置齿轮 `设置 (Ctrl+,)`、新建/拆分标签、标签关闭、Markdown 视图、分栏关闭、查找上/下/关闭、路径按钮等），悬停约 0.5s 由 Rune 自绘 tooltip。
 - **查找/导航交互**：浮动列表行加 hover 反馈；`dismiss_overlay()` 统一关闭瞬时弹层；Esc 关闭路径弹层/设置/分支；设置打开聚焦搜索。
 - 测试：单测 108（core 55 + lsp 15 + editor 15 + ui 11 + app 12；新增 folding 回归 1）；`layout.py` 6/6；新增冒烟 8 条 + 更新 3 条（侧栏 2 条、坐标 2 条、设置命名 1 条）；定向回归 35+ 条全部 PASS；截图复核（main/settings/path/empty/glass-settings/locations）。
+
+### 修补（第三十四批后）：CI 两处冒烟失败 + v0.4.3 发布准备
+
+- CI `95b8240` 失败 2 条（Linux fast 回归）：`LSP references list jumps to the chosen site`、`source control stages a file and commits it`；根因与修复：
+  - 浮动列表（locations/code_actions/branches/history/peek）悬在仍挂载的编辑器上时，焦点仍在编辑框 `input`，Down/Enter 被编辑框吃掉（Enter 往缓冲写入换行）。`poll` 中当上述列表打开且 `tx.focus_within("editor")` 时调用 `tx.blur()`，让按键回到窗口 `on_key`；本地复跑通过（并用 lightweight references 回归验证）。
+  - 状态栏定宽槽在 600pt 窄窗把左侧提示挤没：槽宽收窄为 行列 92 / 缩进 60 / 编码 62 / EOL 36 / BOM 50 / 语言 72，左侧 `note` 不再截断，路径芯片 `grow(1)+min_w(0)+truncate` 让位。
+  - 侧栏 SCM 提交框与浮动提交弹窗共用 `s.git_commit` 且 key 重名（`git-commit-input`），两个 text_input 同时挂载导致输入丢失/焦点丢失：侧栏 key 改 `scm-commit-input`，`git_prompt` 打开时侧栏输入框改为只读占位（不挂载第二个编辑框）；本地复跑通过。
+- 本地验证：单测 95+K (core 55 / lsp 15 / editor 15 / ui 11 / app 12 = 108) 全过；`layout.py` 6/6；三条受影响冒烟全部 PASS。
+- v0.4.3 发布准备：`Cargo.toml`/`Cargo.lock` 0.4.3、release 工作流 `VERSION 0.4.3` 与 New in 0.4.3 说明（折叠修复、空状态页、贴边标签、活动栏、两栏设置+vsync、状态栏路径弹层、浮动玻璃弹层、文件徽章、tooltip、玻璃默认开启等，测试数 108 单测/122 冒烟）、`.release-trigger`、README（当前状态/功能/配置示例 `vsync`/已知限制）、`docs/windows-verification.md` §11 0.4.3 八分钟清单。
