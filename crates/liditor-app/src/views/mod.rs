@@ -19,9 +19,14 @@ pub(crate) const PROBLEMS_H: f32 = 200.0;
 
 /// The Rune view callback: chrome, the active body view, status bar and floating layers.
 pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
-    let window = cx.window_size();
+    // `Cx::window_size()` is the window divided by the previously committed zoom (1.0 on the
+    // first frame); recover the real window size so density and the next zoom don't compound.
+    let reported = cx.window_size();
+    let prev = s.view_scale.get().max(0.01);
+    let window = (reported.0 * prev, reported.1 * prev);
     let density = liditor_ui::theme::density_scale(s.config.ui_density, window.0);
     let scale = (s.zoom * density).clamp(0.5, 3.0);
+    s.view_scale.set(scale);
     cx.zoom(scale);
     s.sync_system_dark(cx.system_dark());
     s.sync_renderer(cx.renderer_kind());
@@ -79,7 +84,7 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
         let crumbs_h = if !welcome && s.docs.get(s.active).is_some_and(|d| d.path.is_some() || d.is_markdown()) { 24.0 } else { 0.0 };
         let tabs_h = if welcome { 0.0 } else { TAB_H };
         let chrome = TOP_H + tabs_h + STATUS_H + problems_h + crumbs_h;
-        let pane_h = (view_h - chrome - 6.0).max(180.0);
+        let pane_h = (view_h - chrome).max(180.0);
         let editor_w = view_w
             - if s.sidebar_open && !welcome { SIDEBAR_W } else { 0.0 }
             - if s.settings_open { SETTINGS_W } else { 0.0 };
