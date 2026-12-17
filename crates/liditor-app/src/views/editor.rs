@@ -107,6 +107,10 @@ pub(crate) fn editor_doc(s: &App, idx: usize, k: &Kit, t: &tok::Theme, height: f
     } else {
         Vec::new()
     };
+    let mm_lines = 1 + d.edit.text.bytes().filter(|b| *b == b'\n').count();
+    let mm_track_h = ((height - 8.0).min(mm_lines as f32 * 3.0)).max(1.0);
+    let mm_off = s.minimap_offset.clone();
+    let mm_frac = s.minimap_height_frac.clone();
     let mut e = CodeEditor::new(&d.edit)
         .label(&d.name)
         .language_opt(d.lang.map(str::to_string))
@@ -132,6 +136,17 @@ pub(crate) fn editor_doc(s: &App, idx: usize, k: &Kit, t: &tok::Theme, height: f
         })
         .change_marks(change_marks)
         .on_fold_toggle(move |s: &mut App, line: u32| s.toggle_fold_line(idx, line))
+        .on_vertical_scroll(move |off, max, viewport| {
+            let total = max + viewport;
+            if total > 0.5 {
+                let frac = (viewport / total).clamp(0.02, 1.0);
+                mm_frac.set(frac);
+                mm_off.set([0.0, ((off / total) * mm_track_h).clamp(0.0, mm_track_h * (1.0 - frac))]);
+            } else {
+                mm_frac.set(1.0);
+                mm_off.set([0.0, 0.0]);
+            }
+        })
         .on_key(keys::editor_key)
         .field_menu(
             move |s: &mut App, ctx: &rune::FieldMenuContext, _default_menu: rune::PopupMenu| {
@@ -451,6 +466,146 @@ pub(crate) fn preview_divider(t: &tok::Theme, view_w: f32) -> El {
             }
             _ => {}
         })
+}
+
+/// Dense, VSCode-style code minimap for the active buffer: one tiny bar per sampled line, the
+/// caret's line in the accent colour, and a viewport indicator driven by live bindings (it
+/// follows scrolling in the same frame without rebuilding the view).
+pub(crate) fn minimap(s: &App, t: &tok::Theme, height: f32) -> El {
+    let Some(d) = s.docs.get(s.active) else { return el() };
+    let p = s.palette_colors();
+    let sf = s.surface_style();
+    let text = &d.edit.text;
+    let lens: Vec<usize> = text.split('\n').map(|l| l.trim_end().chars().count().min(100)).collect();
+    let total_lines = lens.len().max(1);
+    let inner_h = (height - 8.0).max(1.0);
+    let track_h = (total_lines as f32 * 3.0).min(inner_h).max(1.0);
+    let max_bars = (track_h / 3.0).floor().max(1.0) as usize;
+    let step = (total_lines as f32 / max_bars as f32).max(1.0);
+    let caret = d.edit.focus.min(text.len());
+    let caret_line = text[..caret].bytes().filter(|b| *b == b'\n').count();
+    let base = p.muted.alpha(if p.dark { 0.5 } else { 0.42 });
+    let accent = p.accent.alpha(0.85);
+    let mut bars = col().w_full().gap(1.0);
+    for j in 0..max_bars {
+        let li = ((j as f32 * step) as usize).min(total_lines - 1);
+        let n = lens[li];
+        let w = if n == 0 { 0.0 } else { (n as f32 / 72.0).clamp(0.10, 1.0) * 52.0 + 6.0 };
+        bars = bars.child(
+            el()
+                .w(w)
+                .h(2.0)
+                .radius(1.0)
+                .motion(rune::Spring::NONE)
+                .fill(if li == caret_line { accent } else { base }),
+        );
+    }
+    let indicator = el()
+        .w(64.0)
+        .h(track_h)
+        .radius(3.0)
+        .fill(p.text.alpha(0.05))
+        .border(1.0, p.text.alpha(0.14))
+        .origin(0.5, 0.0)
+        .live_offset(&s.minimap_offset)
+        .live_h_frac(&s.minimap_height_frac)
+        .pin(Some(5.0), Some(4.0), None, None);
+    let bars_el = bars.pin(Some(9.0), Some(4.0), None, None);
+    let mut frame = el()
+        .key("minimap")
+        .w(74.0)
+        .h(height)
+        .shrink()
+        .border_sides([0.0, 0.0, 0.0, 1.0], p.text.alpha(0.06))
+        .child(bars_el)
+        .child(indicator);
+    frame = if sf.modern { frame.fill(p.bg.alpha(0.55)) } else { frame.fill(t.bg) };
+    frame
+}
+
+/// Height of the second split pane's compact header strip.
+pub(crate) const PANE_HEADER_H: f32 = 26.0;
+
+/// Compact header of the second split pane: file icon + name, activates that buffer on click and
+/// closes the split from its × button.
+pub(crate) fn pane_header(s: &App, idx: usize, t: &tok::Theme) -> El {
+    let Some(d) = s.docs.get(idx) else { return el() };
+    let p = s.palette_colors();
+    let sf = s.surface_style();
+    let mut r = row()
+        .key("pane-header")
+        .role("button")
+        .label(&d.name)
+        .w_full()
+        .h(PANE_HEADER_H)
+        .items_center()
+        .gap(5.0)
+        .pl(8.0)
+        .pr(3.0)
+        .fill(if sf.modern { p.surface } else { t.card })
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.text.alpha(0.07));
+    if s.config.file_icons {
+        r = r.child(crate::views::sidebar::file_badge(&d.name, &p, &sf));
+    }
+    r = r.child(text(&d.name).font(type_::SECTION).color(t.text_secondary).grow(1.0));
+    let close = el()
+        .key("split-close")
+        .role("button")
+        .label(s.t("close split"))
+        .size(20.0, 20.0)
+        .radius(4.0)
+        .center()
+        .fill(p.text.alpha(0.0))
+        .hover_fill(p.text.alpha(0.12))
+        .motion(rune::Spring::NONE)
+        .child(rune::icon(&liditor_ui::icons::CLOSE, 12.0).color(t.text_secondary))
+        .on_press(|s: &mut App| s.close_split());
+    r.child(close).on_press(move |s: &mut App| {
+        if idx < s.docs.len() && s.split == Some(idx) {
+            let old = s.active;
+            s.active = idx;
+            s.split = Some(old);
+            s.after_activate();
+        }
+    })
+}
+
+/// Drag handle between split panes; `avail` is the available width/height in view points.
+pub(crate) fn split_divider(s: &App, _t: &tok::Theme, axis: crate::app::SplitAxis, avail: f32) -> El {
+    use crate::app::SplitAxis;
+    let p = s.palette_colors();
+    match axis {
+        SplitAxis::Right => col()
+            .key("split-divider")
+            .w(4.0)
+            .h_full()
+            .fill(p.text.alpha(0.05))
+            .hover_fill(p.accent.alpha(0.45))
+            .motion(rune::Spring::NONE)
+            .on_drag(move |s: &mut App, d: &mut rune::Drag, _tx: &mut rune::Tx| {
+                let denom = s.view_scale.get().max(0.01) * avail.max(1.0);
+                match d.phase {
+                    rune::Phase::Down => d.data = s.split_frac,
+                    rune::Phase::Move => s.split_frac = (d.data + d.dx / denom).clamp(0.2, 0.8),
+                    rune::Phase::Up => {}
+                }
+            }),
+        SplitAxis::Down => row()
+            .key("split-divider")
+            .w_full()
+            .h(4.0)
+            .fill(p.text.alpha(0.05))
+            .hover_fill(p.accent.alpha(0.45))
+            .motion(rune::Spring::NONE)
+            .on_drag(move |s: &mut App, d: &mut rune::Drag, _tx: &mut rune::Tx| {
+                let denom = s.view_scale.get().max(0.01) * avail.max(1.0);
+                match d.phase {
+                    rune::Phase::Down => d.data = s.split_frac,
+                    rune::Phase::Move => s.split_frac = (d.data + d.dy / denom).clamp(0.2, 0.8),
+                    rune::Phase::Up => {}
+                }
+            }),
+    }
 }
 
 /// The rendered Markdown preview, one widget per heading section so scrolling and caching stay

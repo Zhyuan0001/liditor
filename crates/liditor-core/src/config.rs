@@ -336,6 +336,8 @@ pub struct Config {
     pub font_smoothing: Option<String>,
     /// Overall interface density (auto scales with window width).
     pub ui_density: UiDensity,
+    /// Explorer (primary side bar) width in view points, kept across launches.
+    pub sidebar_width: f32,
     /// Custom editor font families (comma separated), Latin/mono primary first.
     pub font_primary: Option<String>,
     /// Custom CJK / fallback editor font families (comma separated).
@@ -353,6 +355,8 @@ pub struct Config {
     pub insert_final_newline: bool,
     /// Run the external formatter for the buffer's language before writing it.
     pub format_on_save: bool,
+    /// Show the code minimap at the right of the editor pane.
+    pub show_minimap: bool,
     /// Explorer ordering (name or newest modified first) and optional file sizes.
     pub tree_sort: TreeSort,
     pub tree_details: bool,
@@ -385,6 +389,7 @@ impl Default for Config {
             file_icons: true,
             font_smoothing: None,
             ui_density: UiDensity::Auto,
+            sidebar_width: 248.0,
             font_primary: None,
             font_fallback: None,
             font: 0,
@@ -398,6 +403,7 @@ impl Default for Config {
             trim_on_save: false,
             insert_final_newline: false,
             format_on_save: false,
+            show_minimap: true,
             tree_sort: TreeSort::Name,
             tree_details: false,
             indent_guides: true,
@@ -552,6 +558,7 @@ impl Config {
                 }
                 ("", "file_icons") => c.file_icons = parse_bool(val, true),
                 ("", "ui_density") => c.ui_density = UiDensity::parse(val),
+                ("", "sidebar_width") => c.sidebar_width = val.parse::<f32>().unwrap_or(248.0).clamp(160.0, 480.0),
                 ("", "font_primary") => {
                     let v = val.trim();
                     c.font_primary = (!v.is_empty() && !v.eq_ignore_ascii_case("default")).then(|| v.to_string());
@@ -578,6 +585,7 @@ impl Config {
                 ("", "trim_on_save") => c.trim_on_save = parse_bool(val, false),
                 ("", "insert_final_newline") => c.insert_final_newline = parse_bool(val, false),
                 ("", "format_on_save") => c.format_on_save = parse_bool(val, false),
+                ("", "show_minimap") => c.show_minimap = parse_bool(val, true),
                 ("", "tree_sort") => c.tree_sort = TreeSort::parse(val),
                 ("", "tree_details") => c.tree_details = parse_bool(val, false),
                 ("", "indent_guides") => c.indent_guides = parse_bool(val, true),

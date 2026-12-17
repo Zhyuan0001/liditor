@@ -1,42 +1,38 @@
-//! The left sidebar: Explorer (file tree), Outline and a Source Control placeholder.
+//! The primary side bar: Explorer (file tree), Outline and Source Control.
 
 use std::path::{Path, PathBuf};
 
 use rune::tok::{self, type_};
 use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, el, row, text, text_input};
+use rune_kit::glyphs;
 
 use liditor_ui::theme;
 
 use crate::app::App;
-use crate::files::{FsKind, is_text_file, name_of};
+use crate::files::{FsKind, is_text_file, name_of, size_label, sort_tree_entries};
 
-/// Small colored file-type badge (letter/glyph in a tinted rounded square).
-pub(crate) fn file_badge(name: &str, p: &theme::Palette, sf: &theme::Surface) -> El {
+/// Crisp 16 px SVG file-type icon tinted by language family.
+pub(crate) fn file_badge(name: &str, p: &theme::Palette, _sf: &theme::Surface) -> El {
     let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
-    let (glyph, color): (&str, rune::Color) = match ext.as_str() {
-        "rs" => ("R", p.warning),
-        "md" | "markdown" => ("M", p.info),
-        "toml" => ("T", p.warning),
-        "json" | "jsonc" => ("{}", p.warning),
-        "py" | "pyi" => ("Py", p.success),
-        "c" | "h" => ("C", p.info),
-        "cpp" | "cc" | "cxx" | "hpp" | "hh" => ("C+", p.info),
-        "js" | "mjs" | "cjs" | "jsx" => ("JS", p.warning),
-        "ts" | "tsx" => ("TS", p.info),
-        "go" => ("Go", p.info),
-        "yaml" | "yml" => ("Y", p.control),
-        "sh" | "bash" | "zsh" => ("$", p.success),
-        "html" | "htm" => ("<>", p.error),
-        "css" | "scss" => ("#", p.accent),
-        "txt" | "log" | "lock" => ("≡", p.muted),
-        _ => ("•", p.muted),
+    let (glyph, color): (&'static rune::Icon, rune::Color) = match ext.as_str() {
+        "rs" => (&glyphs::FILE_CODE, p.warning),
+        "py" | "pyi" => (&glyphs::FILE_CODE, p.success),
+        "c" | "h" | "cpp" | "cc" | "cxx" | "hpp" | "hh" | "java" | "kt" | "cs" | "swift" | "m" | "mm" => {
+            (&glyphs::FILE_CODE, p.info)
+        }
+        "js" | "mjs" | "cjs" | "jsx" => (&glyphs::FILE_CODE, p.warning),
+        "ts" | "tsx" => (&glyphs::FILE_CODE, p.info),
+        "go" => (&glyphs::FILE_CODE, p.info),
+        "sh" | "bash" | "zsh" | "ps1" => (&glyphs::FILE_CODE, p.success),
+        "html" | "htm" => (&glyphs::FILE_TEXT, p.error),
+        "css" | "scss" | "less" => (&glyphs::FILE_TEXT, p.accent),
+        "md" | "markdown" => (&glyphs::FILE_TEXT, p.info),
+        "json" | "jsonc" | "toml" | "yaml" | "yml" | "lock" => (&glyphs::FILE_TEXT, p.warning),
+        "txt" | "log" | "csv" | "env" => (&glyphs::FILE_TEXT, p.muted),
+        "png" | "jpg" | "jpeg" | "gif" | "svg" | "webp" | "bmp" | "ico" => (&glyphs::FILE_IMAGE, p.control),
+        _ => (&glyphs::FILE, p.muted),
     };
-    el()
-        .size(16.0, 16.0)
-        .radius(if sf.modern { 4.5 } else { 2.0 })
-        .fill(color.alpha(0.18))
-        .center()
-        .child(text(glyph).font(type_::MONO_CAPTION).color(color))
+    el().size(16.0, 16.0).center().child(rune::icon(glyph, 15.0).color(color))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -67,26 +63,22 @@ impl SidebarTab {
 }
 
 fn tab_button(s: &App, tab: SidebarTab, t: &tok::Theme) -> El {
-    let active = s.sidebar_tab == tab;
+    let active = s.sidebar_tab == tab && s.sidebar_open;
     let p = s.palette_colors();
     let sf = s.surface_style();
     let label = s.t(tab.label_key());
-    el()
+    let mut e = el()
         .key(format!("side-tab-{}", tab.id()))
         .role("button")
         .label(label)
-        .h(24.0)
+        .h(22.0)
         .grow(1.0)
-        .radius(if sf.modern { sf.radius_xs } else { 5.0 })
+        .radius(if sf.modern { sf.radius_xs } else { 4.0 })
         .center()
-        .fill(if active {
-            p.accent
-        } else if sf.modern {
-            p.text.alpha(0.05)
-        } else {
-            t.bg
-        })
-        .child(text(label).font(type_::SECTION).color(if active { p.bg } else { t.text_secondary }))
+        .fill(if active { p.text.alpha(0.10) } else { p.text.alpha(0.0) })
+        .hover_fill(p.text.alpha(0.07))
+        .motion(rune::Spring::NONE)
+        .child(text(label).font(type_::SECTION).color(if active { p.accent } else { t.text_secondary }))
         .on_press(move |s: &mut App| {
             if s.sidebar_tab == tab && s.sidebar_open {
                 s.sidebar_tab = tab;
@@ -94,10 +86,14 @@ fn tab_button(s: &App, tab: SidebarTab, t: &tok::Theme) -> El {
                 s.sidebar_tab = tab;
                 s.sidebar_open = true;
             }
-        })
+        });
+    if sf.modern {
+        e = e.continuous_corners();
+    }
+    e
 }
 
-fn tree_button<F>(key: &str, label: &str, glyph: &str, t: &tok::Theme, f: F) -> El
+fn tree_button<F>(key: &str, label: &str, glyph: &'static rune::Icon, p: &theme::Palette, t: &tok::Theme, f: F) -> El
 where
     F: Fn(&mut App, &mut Tx) + 'static,
 {
@@ -105,17 +101,18 @@ where
         .key(key)
         .role("button")
         .label(label)
-        .size(22.0, 22.0)
+        .size(21.0, 21.0)
         .radius(4.0)
         .center()
-        .fill(t.control_off)
-        .hover_fill(t.card)
-        .child(text(glyph).font(type_::SECTION).color(t.text_secondary))
+        .fill(p.text.alpha(0.0))
+        .hover_fill(p.text.alpha(0.10))
+        .motion(rune::Spring::NONE)
+        .child(rune::icon(glyph, 14.0).color(t.text_secondary))
         .on_press_tx(f)
 }
 
-pub(crate) fn sidebar(s: &App, t: &tok::Theme) -> El {
-    let mut tabs = row().w_full().h(28.0).gap(2.0).padding(4.0);
+pub(crate) fn sidebar(s: &App, t: &tok::Theme, width: f32) -> El {
+    let mut tabs = row().w_full().h(28.0).items_center().gap(2.0).padding(6.0);
     for tab in SidebarTab::ALL {
         tabs = tabs.child(tab_button(s, tab, t));
     }
@@ -128,21 +125,23 @@ pub(crate) fn sidebar(s: &App, t: &tok::Theme) -> El {
 
     let sf = s.surface_style();
     let p = s.palette_colors();
-    let mut panel = col().key("sidebar").w(crate::views::SIDEBAR_W).h_full();
+    let mut panel = col().key("sidebar").w(width).h_full();
     panel = if sf.modern && s.glass_on() {
         panel
-            .fill(p.surface.alpha(0.62))
+            .fill(p.surface.alpha(0.55))
             .backdrop_blur(sf.blur)
             .border_sides([0.0, 0.0, 0.0, 1.0], p.text.alpha(0.07))
     } else if sf.modern {
         panel.fill(p.surface).border_sides([0.0, 0.0, 0.0, 1.0], p.text.alpha(0.07))
     } else {
-        panel.fill(t.card)
+        panel.fill(t.card).border_sides([0.0, 0.0, 0.0, 1.0], t.card_border)
     };
     panel.child(tabs).child(content)
 }
 
 fn explorer(s: &App, t: &tok::Theme) -> El {
+    let p = s.palette_colors();
+    let sf = s.surface_style();
     let sel = s.tree_sel.clone();
     let root = s.root.clone();
     let new_target = sel.clone().filter(|p| p.is_dir()).unwrap_or_else(|| {
@@ -152,53 +151,40 @@ fn explorer(s: &App, t: &tok::Theme) -> El {
     let target_dir = new_target;
     let rename_target = sel.clone().unwrap_or_else(|| s.root.clone());
     let delete_target = sel.clone().unwrap_or_else(|| s.root.clone());
-
-    let toolbar = row()
-        .w_full()
-        .h(28.0)
-        .gap(2.0)
-        .padding(4.0)
-        .child(tree_button("tree-new-file", s.t("sidebar.new_file"), "新", t, move |s: &mut App, tx: &mut Tx| {
-            s.open_fs_prompt(FsKind::NewFile, target_file.clone(), "untitled.md", tx);
-        }))
-        .child(tree_button("tree-new-dir", s.t("sidebar.new_folder"), "夹", t, move |s: &mut App, tx: &mut Tx| {
-            s.open_fs_prompt(FsKind::NewDir, target_dir.clone(), "new-folder", tx);
-        }))
-        .child(tree_button("tree-rename", s.t("sidebar.rename"), "改", t, move |s: &mut App, tx: &mut Tx| {
-            let name = name_of(&rename_target);
-            s.open_fs_prompt(FsKind::Rename, rename_target.clone(), &name, tx);
-        }))
-        .child(tree_button("tree-delete", s.t("sidebar.delete"), "删", t, move |s: &mut App, tx: &mut Tx| {
-            s.open_fs_prompt(FsKind::Delete, delete_target.clone(), "", tx);
-        }));
+    let folder_name = root.file_name().and_then(|n| n.to_str()).unwrap_or("workspace").to_string();
 
     let header = row()
         .w_full()
-        .h(28.0)
+        .h(30.0)
         .items_center()
-        .justify_between()
-        .padding(10.0)
-        .child(
-            row()
-                .items_center()
-                .gap(6.0)
-                .child(text(s.t("sidebar.files")).font(type_::SECTION).color(t.text_secondary))
-                .child(
-                    text(s.root.file_name().and_then(|n| n.to_str()).unwrap_or(""))
-                        .font(type_::SECTION)
-                        .color(t.text_secondary.alpha(0.75)),
-                ),
-        )
-        .child(text(format!("{}", s.files.len())).font(type_::SECTION).color(t.text_secondary.alpha(0.8)));
+        .gap(1.0)
+        .padding(8.0)
+        .child(text(folder_name).font(type_::SECTION).color(t.text).grow(1.0))
+        .child(text(format!("{}", s.files.len())).font(type_::SECTION).color(t.text_secondary.alpha(0.65)).padding(4.0))
+        .child(tree_button("tree-new-file", s.t("sidebar.new_file"), &liditor_ui::icons::NEW_FILE, &p, t, move |s: &mut App, tx: &mut Tx| {
+            s.open_fs_prompt(FsKind::NewFile, target_file.clone(), "untitled.md", tx);
+        }))
+        .child(tree_button("tree-new-dir", s.t("sidebar.new_folder"), &liditor_ui::icons::NEW_FOLDER, &p, t, move |s: &mut App, tx: &mut Tx| {
+            s.open_fs_prompt(FsKind::NewDir, target_dir.clone(), "new-folder", tx);
+        }))
+        .child(tree_button("tree-rename", s.t("sidebar.rename"), &liditor_ui::icons::RENAME, &p, t, move |s: &mut App, tx: &mut Tx| {
+            let name = name_of(&rename_target);
+            s.open_fs_prompt(FsKind::Rename, rename_target.clone(), &name, tx);
+        }))
+        .child(tree_button("tree-delete", s.t("sidebar.delete"), &liditor_ui::icons::TRASH, &p, t, move |s: &mut App, tx: &mut Tx| {
+            s.open_fs_prompt(FsKind::Delete, delete_target.clone(), "", tx);
+        }))
+        .child(tree_button("tree-collapse", s.t("sidebar.collapse_all"), &liditor_ui::icons::COLLAPSE, &p, t, |s: &mut App, _tx: &mut Tx| {
+            s.tree_expanded.retain(|p| p == &s.root);
+        }))
+        .child(tree_button("tree-filter-toggle", s.t("sidebar.filter_placeholder"), &glyphs::SEARCH, &p, t, |s: &mut App, _tx: &mut Tx| {
+            s.tree_filter_open = !s.tree_filter_open;
+            if s.tree_filter_open {
+                s.pending_focus = Some("tree-filter".to_string());
+            }
+        }));
 
-    let q = s.tree_filter.text.trim().to_lowercase();
-    let tree = if s.files.is_empty() {
-        col().w_full().padding(12.0).child(text(s.t("sidebar.no_files")).font(type_::SECTION).color(t.text_secondary))
-    } else if !q.is_empty() {
-        filtered_tree(s, &q, t)
-    } else {
-        tree_dir(s, &root, t, 0)
-    };
+    let show_filter = s.tree_filter_open || !s.tree_filter.text.is_empty();
     let filter = text_input(&s.tree_filter, type_::MONO_CAPTION)
         .key("tree-filter")
         .single_line()
@@ -207,22 +193,188 @@ fn explorer(s: &App, t: &tok::Theme) -> El {
         .color(t.text)
         .placeholder(s.t("tree.filter_placeholder"), t.text_secondary)
         .on_edit(|s: &mut App| &mut s.tree_filter);
+    let filter_row = if show_filter {
+        row().w_full().padding(6.0).child(filter)
+    } else {
+        el().w(0.0).h(0.0)
+    };
+
+    let q = s.tree_filter.text.trim().to_lowercase();
+    let tree = if s.files.is_empty() {
+        let empty_action = |key: &'static str, label: String, f: &'static dyn Fn(&mut App, &mut Tx)| -> El {
+            let label = label.clone();
+            el()
+                .key(key)
+                .role("button")
+                .label(&label)
+                .w_full()
+                .h(28.0)
+                .padding(8.0)
+                .radius(if sf.modern { sf.radius_xs } else { 4.0 })
+                .fill(p.text.alpha(0.07))
+                .hover_fill(p.text.alpha(0.12))
+                .motion(rune::Spring::NONE)
+                .child(text(&label).font(type_::SECTION).color(t.text))
+                .on_press_tx(move |s: &mut App, tx: &mut Tx| f(s, tx))
+        };
+        col()
+            .w_full()
+            .gap(6.0)
+            .padding(10.0)
+            .child(text(s.t("sidebar.no_files")).font(type_::SECTION).color(t.text_secondary))
+            .child(empty_action("sidebar-open-folder", s.t("sidebar.open_folder").to_string(), &|s, tx| crate::files::pick_folder(s, tx)))
+            .child(empty_action("sidebar-open-file", s.t("sidebar.open_file").to_string(), &|s, tx| crate::files::pick_file(s, tx)))
+            .child(empty_action("sidebar-new-file", s.t("sidebar.new_file").to_string(), &|s, tx| {
+                s.open_fs_prompt(FsKind::NewFile, s.root.clone(), "untitled.md", tx);
+            }))
+            .child(text(s.t("sidebar.empty_hint")).font(type_::SECTION).color(t.text_secondary.alpha(0.75)))
+    } else if !q.is_empty() {
+        filtered_tree(s, &q, t)
+    } else {
+        tree_dir(s, &root, t)
+    };
 
     col()
         .w_full()
         .grow(1.0)
         .child(header)
-        .child(row().w_full().padding(4.0).child(filter))
-        .child(toolbar)
-        .child(col().key("tree-scroll").w_full().grow(1.0).scroll(ScrollSpec { stick_bottom: false }).child(tree.grow(1.0)))
+        .child(filter_row)
+        .child(col().key("tree-scroll").w_full().grow(1.0).scroll(ScrollSpec { stick_bottom: false }).child(tree))
+}
+
+/// One visible explorer row in the flattened, uniformly spaced tree.
+struct TreeEntry {
+    path: PathBuf,
+    name: String,
+    depth: usize,
+    dir: bool,
+    expanded: bool,
+    open: bool,
+    selected: bool,
+}
+
+fn collect_entries(s: &App, dir: &Path, depth: usize, out: &mut Vec<TreeEntry>) {
+    if depth > 12 || out.len() >= 2000 {
+        return;
+    }
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let mut entries: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
+    sort_tree_entries(&mut entries, s.config.tree_sort);
+    let mut shown = 0usize;
+    for p in entries {
+        if shown >= 300 || out.len() >= 2000 {
+            break;
+        }
+        let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        if name.starts_with('.') || name == "target" || name == "node_modules" {
+            continue;
+        }
+        let dir_flag = p.is_dir();
+        if !dir_flag && !is_text_file(&p) {
+            continue;
+        }
+        let expanded = dir_flag && s.tree_expanded.contains(&p);
+        let open = !dir_flag && s.docs.iter().any(|d| d.path.as_deref() == Some(p.as_path()));
+        out.push(TreeEntry {
+            path: p.clone(),
+            name,
+            depth,
+            dir: dir_flag,
+            expanded,
+            open,
+            selected: s.tree_sel.as_deref() == Some(p.as_path()),
+        });
+        shown += 1;
+        if expanded {
+            collect_entries(s, &p, depth + 1, out);
+        }
+    }
+}
+
+fn tree_dir(s: &App, root: &Path, t: &tok::Theme) -> El {
+    let p = s.palette_colors();
+    let sf = s.surface_style();
+    let mut entries = Vec::new();
+    collect_entries(s, root, 0, &mut entries);
+    let mut list = col().w_full().gap(0.0);
+    for e in &entries {
+        list = list.child(tree_row(s, e, t, &p, &sf));
+    }
+    list
+}
+
+fn tree_row(s: &App, e: &TreeEntry, t: &tok::Theme, p: &theme::Palette, sf: &theme::Surface) -> El {
+    let pad_l = 8.0 + e.depth as f32 * 12.0;
+    let rel = e.path.strip_prefix(&s.root).unwrap_or(&e.path).to_string_lossy().replace('\\', "/");
+    let mut r = row()
+        .key(format!("tree-{}-{}", if e.dir { "dir" } else { "file" }, rel))
+        .role("treeitem")
+        .label(&e.name)
+        .w_full()
+        .h(22.0)
+        .items_center()
+        .gap(4.0)
+        .pl(pad_l)
+        .pr(8.0)
+        .fill(if e.selected || e.open { p.text.alpha(0.08) } else { p.text.alpha(0.0) })
+        .hover_fill(p.text.alpha(0.06))
+        .motion(rune::Spring::NONE);
+    if sf.modern {
+        r = r.continuous_corners();
+    }
+    if e.dir {
+        r = r.child(el().size(14.0, 14.0).center().child(
+            rune::icon(if e.expanded { &glyphs::CHEVRON_DOWN } else { &glyphs::CHEVRON_RIGHT }, 12.0)
+                .color(t.text_secondary.alpha(0.85)),
+        ));
+        r = r.child(el().size(16.0, 16.0).center().child(
+            rune::icon(if e.expanded { &glyphs::FOLDER_OPEN } else { &glyphs::FOLDER }, 15.0)
+                .color(if e.expanded { p.accent } else { t.text_secondary.alpha(0.9) }),
+        ));
+    } else {
+        r = r.child(el().size(14.0, 14.0));
+        r = r.child(if s.config.file_icons { file_badge(&e.name, p, sf) } else { el().size(16.0, 16.0) });
+    }
+    r = r.child(text(&e.name).font(type_::LABEL).color(if e.selected || e.open { t.text } else { t.text_secondary }).grow(1.0));
+    if s.config.tree_details && !e.dir {
+        if let Ok(m) = std::fs::metadata(&e.path) {
+            if m.is_file() {
+                r = r.child(text(size_label(m.len())).font(type_::SECTION).color(t.text_secondary.alpha(0.65)));
+            }
+        }
+    }
+    let path = e.path.clone();
+    if e.dir {
+        r.on_press(move |s: &mut App| {
+            s.tree_sel = Some(path.clone());
+            if s.tree_expanded.contains(&path) {
+                s.tree_expanded.remove(&path);
+            } else {
+                s.tree_expanded.insert(path.clone());
+            }
+        })
+    } else {
+        let path2 = e.path.clone();
+        r.on_press(move |s: &mut App| {
+            s.tree_sel = Some(path.clone());
+            s.open_preview(&path);
+        })
+        .on_double_press(move |s: &mut App| {
+            s.tree_sel = Some(path2.clone());
+            s.open(&path2);
+            s.pin_active();
+        })
+    }
 }
 
 /// Flat list of workspace files whose relative path contains `q` (case-insensitive).
 fn filtered_tree(s: &App, q: &str, t: &tok::Theme) -> El {
-    let mut list = col().w_full().gap(1.0);
+    let p = s.palette_colors();
+    let sf = s.surface_style();
+    let mut list = col().w_full().gap(0.0);
     let mut shown = 0usize;
-    for p in &s.files {
-        let rel = p.strip_prefix(&s.root).unwrap_or(p).to_string_lossy().to_string();
+    for path in &s.files {
+        let rel = path.strip_prefix(&s.root).unwrap_or(path).to_string_lossy().replace('\\', "/");
         if !rel.to_lowercase().contains(q) {
             continue;
         }
@@ -230,130 +382,44 @@ fn filtered_tree(s: &App, q: &str, t: &tok::Theme) -> El {
             break;
         }
         shown += 1;
-        let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        let open = s.docs.iter().any(|d| d.path.as_deref() == Some(p.as_path()));
-        let path = p.clone();
-        let pal = s.palette_colors();
-        let sf = s.surface_style();
-        let mark = if s.config.file_icons {
-            file_badge(&name, &pal, &sf)
-        } else {
-            text("·").font(type_::SECTION).color(t.text_secondary)
-        };
+        let name = name_of(path);
+        let open = s.docs.iter().any(|d| d.path.as_deref() == Some(path.as_path()));
+        let selected = s.tree_sel.as_deref() == Some(path.as_path());
+        let mut r = row()
+            .key(format!("tree-file-{rel}"))
+            .role("treeitem")
+            .label(&name)
+            .w_full()
+            .h(22.0)
+            .items_center()
+            .gap(4.0)
+            .pl(8.0)
+            .pr(8.0)
+            .fill(if selected || open { p.text.alpha(0.08) } else { p.text.alpha(0.0) })
+            .hover_fill(p.text.alpha(0.06))
+            .motion(rune::Spring::NONE);
+        if sf.modern {
+            r = r.continuous_corners();
+        }
+        r = r.child(el().size(14.0, 14.0));
+        r = r.child(if s.config.file_icons { file_badge(&name, &p, &sf) } else { el().size(16.0, 16.0) });
+        r = r.child(text(&rel).font(type_::LABEL).color(if selected || open { t.text } else { t.text_secondary }));
+        let p1 = path.clone();
+        let p2 = path.clone();
         list = list.child(
-            row()
-                .key(format!("tree-file-{}", p.to_string_lossy()))
-                .role("treeitem")
-                .label(&name)
-                .w_full()
-                .h(24.0)
-                .items_center()
-                .gap(4.0)
-                .padding(8.0)
-                .radius(4.0)
-                .fill(if open { t.control_off } else { t.card })
-                .child(mark)
-                .child(text(rel).font(type_::LABEL).color(if open { t.text } else { t.text_secondary }))
-                .on_press(move |s: &mut App| {
-                    s.tree_sel = Some(path.clone());
-                    s.open_preview(&path);
-                }),
+            r.on_press(move |s: &mut App| {
+                s.tree_sel = Some(p1.clone());
+                s.open_preview(&p1);
+            })
+            .on_double_press(move |s: &mut App| {
+                s.tree_sel = Some(p2.clone());
+                s.open(&p2);
+                s.pin_active();
+            }),
         );
     }
     if shown == 0 {
         list = list.child(col().w_full().padding(12.0).child(text(s.t("sidebar.no_files")).font(type_::SECTION).color(t.text_secondary)));
-    }
-    list
-}
-
-/// Lazy file tree: each directory is read only when it is expanded. Hidden entries, `target`,
-/// `node_modules` and `.git` are skipped; at most 300 entries per directory and depth 12.
-pub(crate) fn tree_dir(s: &App, dir: &Path, t: &tok::Theme, depth: usize) -> El {
-    let mut list = col().w_full().gap(1.0);
-    if depth > 12 {
-        return list;
-    }
-    let Ok(rd) = std::fs::read_dir(dir) else { return list };
-    let mut entries: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
-    crate::files::sort_tree_entries(&mut entries, s.config.tree_sort);
-    let mut shown = 0usize;
-    for p in entries {
-        if shown >= 300 {
-            break;
-        }
-        let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        if name.starts_with('.') || name == "target" || name == "node_modules" {
-            continue;
-        }
-        let selected = s.tree_sel.as_deref() == Some(p.as_path());
-        let indent = 4.0 + depth as f32 * 10.0;
-        if p.is_dir() {
-            let expanded = s.tree_expanded.contains(&p);
-            let mark = if expanded { "▾" } else { "▸" };
-            let path = p.clone();
-            let row_el = row()
-                .key(format!("tree-dir-{}", p.to_string_lossy()))
-                .role("treeitem")
-                .label(&name)
-                .w_full()
-                .h(24.0)
-                .items_center()
-                .gap(4.0)
-                .padding(indent)
-                .radius(4.0)
-                .fill(if selected { t.control_off } else { t.card })
-                .child(text(mark).font(type_::SECTION).color(t.text_secondary))
-                .child(text(&name).font(type_::LABEL).color(if selected { t.text } else { t.text_secondary }))
-                .on_press(move |s: &mut App| {
-                    s.tree_sel = Some(path.clone());
-                    if s.tree_expanded.contains(&path) {
-                        s.tree_expanded.remove(&path);
-                    } else {
-                        s.tree_expanded.insert(path.clone());
-                    }
-                });
-            list = list.child(row_el);
-            if expanded {
-                list = list.child(tree_dir(s, &p, t, depth + 1));
-            }
-            shown += 1;
-        } else if is_text_file(&p) {
-            let path = p.clone();
-            let open = s.docs.iter().any(|d| d.path.as_deref() == Some(path.as_path()));
-            let pal = s.palette_colors();
-            let sf = s.surface_style();
-            let mark = if s.config.file_icons {
-                file_badge(&name, &pal, &sf)
-            } else {
-                text("·").font(type_::SECTION).color(t.text_secondary)
-            };
-            let detail = if s.config.tree_details {
-                std::fs::metadata(&p).ok().filter(|m| m.is_file()).map(|m| crate::files::size_label(m.len()))
-            } else {
-                None
-            };
-            let mut row_el = row()
-                .key(format!("tree-file-{}", p.to_string_lossy()))
-                .role("treeitem")
-                .label(&name)
-                .w_full()
-                .h(24.0)
-                .items_center()
-                .gap(4.0)
-                .padding(indent)
-                .radius(4.0)
-                .fill(if selected || open { t.control_off } else { t.card })
-                .child(mark)
-                .child(text(&name).font(type_::LABEL).color(if open { t.text } else { t.text_secondary }).grow(1.0));
-            if let Some(detail) = detail {
-                row_el = row_el.child(text(detail).font(type_::SECTION).color(t.text_secondary.alpha(0.7)));
-            }
-            list = list.child(row_el.on_press(move |s: &mut App| {
-                s.tree_sel = Some(path.clone());
-                s.open_preview(&path);
-            }));
-            shown += 1;
-        }
     }
     list
 }

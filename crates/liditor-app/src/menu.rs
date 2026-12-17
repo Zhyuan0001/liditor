@@ -122,6 +122,8 @@ const VIEW_ROWS: &[Row] = &[
     a("wrap", "toggle word wrap"),
     a("vim", "toggle vim mode"),
     a("split", "toggle split"),
+    a("menu.view.split_right", "split editor right"),
+    a("menu.view.split_down", "split editor down"),
     a("sidebar", "toggle sidebar"),
     a("menu.view.outline_on", "outline panel"),
     a("menu.view.problems_off", "problems panel"),

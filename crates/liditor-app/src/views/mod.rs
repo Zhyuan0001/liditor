@@ -13,8 +13,6 @@ use crate::app::App;
 pub(crate) const TOP_H: f32 = 32.0;
 pub(crate) const TAB_H: f32 = 34.0;
 pub(crate) const STATUS_H: f32 = 24.0;
-pub(crate) const SIDEBAR_W: f32 = 226.0;
-pub(crate) const SETTINGS_W: f32 = 344.0;
 pub(crate) const PROBLEMS_H: f32 = 200.0;
 
 /// The Rune view callback: chrome, the active body view, status bar and floating layers.
@@ -40,7 +38,6 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     let welcome = s.welcome_blank();
 
     let top = shell::top_bar(s, &t, insets);
-    let tabs = if welcome { el().w(0.0).h(0.0) } else { shell::tab_bar(s, &t) };
     let status = shell::status_bar(s, &t, line, column, selected);
 
     let body = if s.help_open {
@@ -85,12 +82,13 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
         let tabs_h = if welcome { 0.0 } else { TAB_H };
         let chrome = TOP_H + tabs_h + STATUS_H + problems_h + crumbs_h;
         let pane_h = (view_h - chrome).max(180.0);
-        let editor_w = view_w
-            - if s.sidebar_open && !welcome { SIDEBAR_W } else { 0.0 }
-            - if s.settings_open { SETTINGS_W } else { 0.0 };
+        let sidebar_visible = s.sidebar_open && !welcome;
+        let sidebar_w = s.sidebar_w.clamp(160.0, 480.0);
+        let resize_w = if sidebar_visible { 5.0 } else { 0.0 };
+        let editor_origin_x = if sidebar_visible { sidebar_w + resize_w } else { 0.0 };
+        let editor_w = view_w - editor_origin_x;
         let find_w = (editor_w - 20.0).clamp(300.0, 460.0);
         let find_y = crumbs_h + 6.0;
-        let editor_origin_x = if s.sidebar_open && !welcome { SIDEBAR_W } else { 0.0 };
         let editor_origin_y = TOP_H + tabs_h;
         let area_h = (view_h - TOP_H - tabs_h - STATUS_H).max(120.0);
         let caret_anchor = cx.caret("editor").map(|r| {
@@ -127,25 +125,68 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
             }
             MarkdownMode::Source => {
                 if let Some(second) = s.split.filter(|i| *i < s.docs.len() && *i != s.active) {
-                    row()
-                        .w_full()
-                        .grow(1.0)
-                        .gap(1.0)
-                        .child(col().grow(1.0).shrink().h_full().child(editor::editor_doc(s, s.active, &k, &t, pane_h, None)))
-                        .child(col().grow(1.0).shrink().h_full().child(editor::editor_doc(s, second, &k, &t, pane_h, None)))
+                    use crate::app::SplitAxis;
+                    let frac = s.split_frac.clamp(0.2, 0.8);
+                    match s.split_axis {
+                        SplitAxis::Right => {
+                            let avail_w = (editor_w - 4.0).max(80.0);
+                            let second_h = (pane_h - editor::PANE_HEADER_H).max(80.0);
+                            row()
+                                .w_full()
+                                .grow(1.0)
+                                .child(col().grow(frac).shrink().min_w(0.0).child(editor::editor_doc(s, s.active, &k, &t, pane_h, None)))
+                                .child(editor::split_divider(s, &t, SplitAxis::Right, avail_w))
+                                .child(
+                                    col()
+                                        .grow(1.0 - frac)
+                                        .shrink()
+                                        .min_w(0.0)
+                                        .child(editor::pane_header(s, second, &t))
+                                        .child(editor::editor_doc(s, second, &k, &t, second_h, None)),
+                                )
+                        }
+                        SplitAxis::Down => {
+                            let usable = (pane_h - 4.0 - editor::PANE_HEADER_H).max(140.0);
+                            let top_h = (usable * frac).max(60.0);
+                            let bot_h = (usable - top_h).max(60.0);
+                            col()
+                                .w_full()
+                                .grow(1.0)
+                                .child(col().w_full().h(top_h).shrink().child(editor::editor_doc(s, s.active, &k, &t, top_h, None)))
+                                .child(editor::split_divider(s, &t, SplitAxis::Down, usable))
+                                .child(
+                                    col()
+                                        .w_full()
+                                        .h(bot_h + editor::PANE_HEADER_H)
+                                        .shrink()
+                                        .child(editor::pane_header(s, second, &t))
+                                        .child(editor::editor_doc(s, second, &k, &t, bot_h, None)),
+                                )
+                        }
+                    }
                 } else if s.welcome_blank() {
                     row().w_full().grow(1.0).child(editor::welcome(s, &t, pane_h))
                 } else {
-                    row().w_full().grow(1.0).child(editor::editor_doc(s, s.active, &k, &t, pane_h, None))
+                    let ed = editor::editor_doc(s, s.active, &k, &t, pane_h, None);
+                    let small_enough = s.docs.get(s.active).is_some_and(|d| d.edit.text.len() <= 512 * 1024);
+                    if s.config.show_minimap && editor_w > 520.0 && small_enough {
+                        row()
+                            .w_full()
+                            .grow(1.0)
+                            .child(col().grow(1.0).shrink().min_w(0.0).child(ed))
+                            .child(editor::minimap(s, &t, pane_h))
+                    } else {
+                        row().w_full().grow(1.0).child(ed)
+                    }
                 }
             }
         };
 
         let editor_col = col()
+            .w_full()
             .grow(1.0)
             .shrink()
             .min_w(0.0)
-            .h_full()
             .fill(if sf.modern && s.glass_on() { p.bg.alpha(0.68) } else if sf.modern { p.bg } else { t.bg })
             .on_wheel(|s: &mut App, ev: rune::WheelEvent, _tx: &mut rune::Tx| {
                 if !ev.mods.primary() {
@@ -172,13 +213,35 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
             });
 
         let mut body_row = row().w_full().grow(1.0).h_full();
-        if s.sidebar_open && !welcome {
-            body_row = body_row.child(sidebar::sidebar(s, &t));
+        if sidebar_visible {
+            body_row = body_row.child(sidebar::sidebar(s, &t, sidebar_w));
+            body_row = body_row.child(
+                el()
+                    .key("sidebar-resize")
+                    .w(resize_w)
+                    .h_full()
+                    .fill(p.text.alpha(0.0))
+                    .hover_fill(p.accent.alpha(0.35))
+                    .motion(rune::Spring::NONE)
+                    .on_drag(|s: &mut App, d: &mut rune::Drag, _tx: &mut rune::Tx| {
+                        let sc = s.view_scale.get().max(0.01);
+                        match d.phase {
+                            rune::Phase::Down => d.data = s.sidebar_w,
+                            rune::Phase::Move => s.sidebar_w = (d.data + d.dx / sc).clamp(170.0, 460.0),
+                            rune::Phase::Up => s.persist("sidebar_width", &format!("{:.0}", s.sidebar_w)),
+                        }
+                    }),
+            );
         }
-        body_row = body_row.child(editor_col);
-        if s.settings_open {
-            body_row = body_row.child(overlays::settings_panel(s, &t));
-        }
+        // Tabs belong to the editor column (VSCode/Winc layout), not across the sidebar.
+        let main_col = col()
+            .grow(1.0)
+            .shrink()
+            .min_w(0.0)
+            .h_full()
+            .child(if welcome { el().w(0.0).h(0.0) } else { shell::tab_bar(s, &t) })
+            .child(editor_col);
+        body_row = body_row.child(main_col);
         body_row
     };
 
@@ -212,13 +275,22 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     }
     let mut layers = Vec::new();
     field_menu_overlay(s, &k, scale, &mut layers);
-    let mut root = root
-        .child(top)
-        .child(tabs)
-        .child(body)
-        .child(status)
-        .child(shell::menu_scrim(s))
-        .child(shell::menu_overlay(s, &t, insets));
+    let mut root = root.child(top).child(body).child(status);
+    if s.settings_open {
+        // Settings is a centered modal dialog over a scrim (glassy in modern style), not a drawer.
+        root = root
+            .child(
+                el()
+                    .key("settings-scrim")
+                    .absolute(0.0, 0.0)
+                    .w_full()
+                    .h_full()
+                    .fill(liditor_ui::theme::scrim(&p))
+                    .on_press(|s: &mut App| s.settings_open = false),
+            )
+            .child(overlays::settings_panel(s, &t, view_w, view_h));
+    }
+    root = root.child(shell::menu_scrim(s)).child(shell::menu_overlay(s, &t, insets));
     for layer in layers {
         root = root.child(layer);
     }

@@ -1,0 +1,84 @@
+--- a/crates/rune-kit/src/code_editor/mod.rs
++++ b/crates/rune-kit/src/code_editor/mod.rs
+@@ -125,6 +125,7 @@
+     pub(super) folds: Vec<FoldMarker>,
+     pub(super) change_marks: Vec<ChangeMark>,
+     fold_fn: Option<FoldFn>,
++    scroll_fn: Option<Rc<dyn Fn(f32, f32, f32)>>,
+     pub(super) caret_color: Option<Color>,
+     pub(super) caret_blink: Option<bool>,
+     pub(super) selection_color: Option<Color>,
+@@ -184,6 +185,7 @@
+             folds: Vec::new(),
+             change_marks: Vec::new(),
+             fold_fn: None,
++            scroll_fn: None,
+             caret_color: None,
+             caret_blink: None,
+             selection_color: None,
+@@ -483,6 +485,13 @@
+         self
+     }
+ 
++    /// Reports the editor's vertical scroll viewport as `(offset, max, viewport)` in points before
++    /// each frame that draws a new scroll position; meant for a minimap viewport indicator.
++    pub fn on_vertical_scroll(mut self, f: impl Fn(f32, f32, f32) + 'static) -> Self {
++        self.scroll_fn = Some(Rc::new(f));
++        self
++    }
++
+     /// Connects the editor to the app-owned [`TextEdit`].
+     pub fn on_edit<S: 'static>(
+         mut self,
+--- a/crates/rune-kit/src/code_editor/view.rs
++++ b/crates/rune-kit/src/code_editor/view.rs
+@@ -202,6 +202,7 @@
+         // Attach interactive handlers when enabled.
+         let fold_bind = self.bind.clone();
+         let fold_fn = self.fold_fn.clone();
++        let scroll_fn = self.scroll_fn.clone();
+         if !disabled && let Some(bind) = self.bind {
+             let edit_opts = EditOptions {
+                 indent: self.indent,
+@@ -342,12 +343,16 @@
+ 
+         let content = if let Some(h) = self.height {
+             let vp_h = h.max(line_px + 2.0 * PAD_Y);
+-            let vp = col()
++            let mut vp = col()
+                 .key("scroll")
+                 .w_full()
+                 .h(vp_h)
+-                .scroll(ScrollSpec { stick_bottom: false })
+-                .child(body);
++                .scroll(ScrollSpec { stick_bottom: false });
++            if let Some(f) = &scroll_fn {
++                let f = f.clone();
++                vp = vp.on_scroll_offset(move |pos: rune::ScrollPos| f(pos.offset[1], pos.max[1], pos.viewport[1]));
++            }
++            let vp = vp.child(body);
+             match bar_style {
+                 Some(s) => ScrollBar::scroll_bar_styled(vp, s),
+                 None => vp,
+@@ -355,14 +360,18 @@
+         } else if let Some(h) = self.max_height {
+             let max_h = h.max(line_px + 2.0 * PAD_Y);
+             let min_h = (min_inner + 2.0 * PAD_Y).min(max_h);
+-            let vp = col()
++            let mut vp = col()
+                 .key("scroll")
+                 .w_full()
+                 .shrink()
+                 .min_h(min_h)
+                 .max_h(max_h)
+-                .scroll(ScrollSpec { stick_bottom: false })
+-                .child(body);
++                .scroll(ScrollSpec { stick_bottom: false });
++            if let Some(f) = &scroll_fn {
++                let f = f.clone();
++                vp = vp.on_scroll_offset(move |pos: rune::ScrollPos| f(pos.offset[1], pos.max[1], pos.viewport[1]));
++            }
++            let vp = vp.child(body);
+             match bar_style {
+                 Some(s) => ScrollBar::scroll_bar_styled(vp, s),
+                 None => vp,

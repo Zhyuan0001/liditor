@@ -219,6 +219,13 @@ pub(crate) struct ClosedTab {
     pub text: String,
 }
 
+/// How a split editor lays out its second pane.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum SplitAxis {
+    Right,
+    Down,
+}
+
 pub(crate) struct App {
     // Workspace and buffers
     pub root: PathBuf,
@@ -226,11 +233,17 @@ pub(crate) struct App {
     pub docs: Vec<Doc>,
     pub active: usize,
     pub split: Option<usize>,
+    /// Direction of the split editor (right / down) and its fraction of the pane.
+    pub split_axis: SplitAxis,
+    pub split_frac: f32,
     pub tree_expanded: HashSet<PathBuf>,
     pub tree_sel: Option<PathBuf>,
     pub sidebar_tab: SidebarTab,
     pub sidebar_open: bool,
+    /// Explorer width in view points; dragged by its right-edge handle and persisted.
+    pub sidebar_w: f32,
     pub outline_filter: String,
+    pub tree_filter_open: bool,
     pub tree_filter: TextEdit,
 
     // UI overlays and chrome
@@ -261,6 +274,9 @@ pub(crate) struct App {
     /// the window divided by the previously committed zoom, so the view multiplies by this to
     /// recover the real window size before choosing the next zoom.
     pub view_scale: std::cell::Cell<f32>,
+    /// Live bindings updated by the editor's scroll callback for the minimap viewport indicator.
+    pub minimap_offset: rune::Live<[f32; 2]>,
+    pub minimap_height_frac: rune::Live<f32>,
     pub preview_text: String,
     pub preview_blocks: Vec<String>,
     pub preview_doc: usize,
@@ -729,14 +745,6 @@ impl App {
         }
     }
 
-    /// Name shown in the status bar: the user theme's display name or the built-in label.
-    pub(crate) fn theme_display_name(&self) -> String {
-        if let Some(t) = self.selected_custom_theme() {
-            return t.name.clone();
-        }
-        theme::theme_label(self.lang, self.active_theme()).to_string()
-    }
-
     /// Apply the editor font stack (custom primary/fallback lists over the preset) to Rune.
     pub(crate) fn apply_editor_fonts(&self, tx: &mut rune::Tx) {
         let stack = crate::files::mono_stack(self.mono, self.config.font_primary.as_deref(), self.config.font_fallback.as_deref());
@@ -898,11 +906,15 @@ pub(crate) fn init() -> App {
         docs: Vec::new(),
         active: 0,
         split: None,
+        split_axis: SplitAxis::Right,
+        split_frac: 0.5,
         tree_expanded: HashSet::from([root.clone()]),
         tree_sel: None,
         sidebar_tab: SidebarTab::Explorer,
         sidebar_open: true,
+        sidebar_w: config.sidebar_width.clamp(160.0, 480.0),
         outline_filter: String::new(),
+        tree_filter_open: false,
         tree_filter: {
             let mut e = TextEdit::new(String::new());
             e.set_single_line(true);
@@ -937,6 +949,8 @@ pub(crate) fn init() -> App {
         glass_forced: glass_forced_hint(),
         renderer_cpu: std::cell::Cell::new(false),
         view_scale: std::cell::Cell::new(1.0),
+        minimap_offset: rune::Live::new([0.0, 0.0]),
+        minimap_height_frac: rune::Live::new(1.0),
         preview_text: String::new(),
         preview_blocks: Vec::new(),
         preview_doc: usize::MAX,
@@ -1577,18 +1591,36 @@ impl App {
 
     pub(crate) fn toggle_split(&mut self) {
         if self.split.is_some() {
-            self.split = None;
-            self.note = "split closed".into();
+            self.close_split();
+        } else {
+            self.open_split(self.split_axis);
+        }
+    }
+
+    /// Open the split pane in `axis` with the next other open buffer (or switch an open split's
+    /// direction). Without a second tab the note explains why nothing opened.
+    pub(crate) fn open_split(&mut self, axis: SplitAxis) {
+        self.split_axis = axis;
+        if self.split.is_some() {
+            let msg = if axis == SplitAxis::Right { "split: side by side" } else { "split: top and bottom" };
+            self.note = msg.into();
             return;
         }
         let other = (0..self.docs.len()).find(|i| *i != self.active);
         match other {
             Some(i) => {
                 self.split = Some(i);
-                self.note = "split: side by side".into();
+                self.split_frac = 0.5;
+                let msg = if axis == SplitAxis::Right { "split: side by side" } else { "split: top and bottom" };
+                self.note = msg.into();
             }
             None => self.note = "need a second tab for split".into(),
         }
+    }
+
+    pub(crate) fn close_split(&mut self) {
+        self.split = None;
+        self.note = "split closed".into();
     }
 }
 
