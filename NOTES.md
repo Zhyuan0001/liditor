@@ -313,3 +313,9 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
   - 便携模式（exe 旁 `data/`、伪造 `HOME`、无 `LIDITOR_*` 环境变量）→ `data/config.toml`（设置切换写入 `style = "classic"`）、`data/state/session.json`、`data/state/diag.log` 全部生成，伪造 HOME 内 0 个文件；
   - 无 `data/` 对照组 → 文件落在 `HOME/.config/liditor/config.toml`、`HOME/.local/state/liditor/{session.json,diag.log}`，exe 旁无数据。
 - 发布：`Cargo.toml`/README 0.4.1、release 工作流 `VERSION 0.4.1` 与说明（New in 0.4.1 便携数据目录）、`.release-trigger` 更新；`docs/windows-verification.md` §9 第 1 条改为「Launch + portable data + diag」核对 `data\` 内文件与用户目录无写入。推送触发 `v0.4.1` 便携包发布。
+
+### 验证记录（2026-12-17 上午）：pyright 安装 + 8 条 LSP 冒烟 + v0.4.1 发布
+
+- **pyright**：`npm install --prefix ~/lsp pyright`（pyright 1.1.414，`~/lsp/node_modules/.bin/pyright-langserver`，无需 sudo）；README 补充安装方式（脚本自动查找 PATH 或 `~/lsp/node_modules/.bin`，去掉 `--fast` 即连同 8 条 LSP 用例运行）。
+- **8 条 pyright 冒烟**：7 条直接通过（problems panel/F8 130.1s、状态栏与 gutter 诊断 124.5s、F12 115.4s、Alt+Left 105.0s、Ctrl+K 悬停 111.3s、lsp off 55.6s、增量 didChange 123.3s）；`Ctrl+Space lists the file's names as completions` 首次失败——完成条目名称现在带类型后缀（`__name__ v`，函数为 `greet ƒ`），测试仍按精确 `__name__` 断言（旧用例在 pyright 缺席期间未更新）。改为正则匹配 `"key": "completion-0",\s*"name": "__name__` 后通过（123.3s）。**8/8 通过**。
+- **v0.4.1 发布**：`1b4cc82` 双分支 CI 绿；`release-portable` 双分支成功（main 12m27s、v0.3-refactor 11m28s）→ GitHub Release **v0.4.1**（`Liditor 0.4.1 — portable`）已发布，资产 `liditor-0.4.1-linux-x86_64-portable.tar.gz`（22.3MB）、`liditor-0.4.1-windows-x64-portable.zip`（17.5MB）、`SHA256SUMS.txt`；本地下载 Linux 包校验和通过，归档含 `data/README.txt` 与更新后的便携说明。
