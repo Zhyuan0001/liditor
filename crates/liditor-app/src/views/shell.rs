@@ -171,11 +171,14 @@ fn tab(s: &App, i: usize, t: &tok::Theme) -> El {
     let span = s.config.tab_width.max(1);
     let _ = span;
     let sf = s.surface_style();
-    let dot = el()
+    let mut dot = el()
         .size(6.0, 6.0)
         .radius(3.0)
         .motion(rune::Spring::NONE)
         .fill(if d.dirty { p.accent } else { p.accent.alpha(0.0) });
+    if d.dirty {
+        dot = dot.role("label").label(s.t("status.modified"));
+    }
     let close = el()
         .key(format!("close-{i}"))
         .role("button")
@@ -340,6 +343,9 @@ pub(crate) fn status_bar(s: &App, t: &tok::Theme, line: usize, column: usize, se
     }
 
     let mut right = row().items_center().gap(2.0);
+    if s.vim {
+        right = right.child(text(s.vim_label()).font(type_::SECTION).color(p.accent).padding(4.0));
+    }
     if d.conflict {
         right = right
             .child(status_chip_colored("reload-disk", s.t("status.reload_disk"), p.warning, t, |s: &mut App| s.reload_force()))
@@ -382,6 +388,10 @@ pub(crate) fn status_bar(s: &App, t: &tok::Theme, line: usize, column: usize, se
         right = right.child(status_chip_colored("readonly", s.t("status.read_only"), p.warning, t, |s: &mut App| {
             s.note = s.t("msg.read_only_non_utf8").to_string();
         }));
+    }
+    let cursors = s.cursor_count();
+    if cursors > 1 {
+        right = right.child(text(format!("{cursors} {}", s.t("status.cursors"))).font(type_::SECTION).color(p.accent).padding(4.0));
     }
     let lang = d.lang.unwrap_or_else(|| s.t("status.plain")).to_string();
     right = right.child(text(lang).font(type_::SECTION).color(t.text).padding(4.0));

@@ -352,3 +352,9 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 - **顶栏菜单/弹窗**：菜单按钮 hover/打开、菜单项、标签、按钮统一 `.motion(Spring::NONE)`，菜单面板 `instant_changes()`，切换更迅速；菜单/模态/设置/查找的毛玻璃保持一致。
 - **代码小地图**：Rune 补丁 `0006-code-editor-scroll-offset-callback.patch`（CodeEditor 新增 `on_vertical_scroll(offset,max,viewport)`，内部滚动 `on_scroll_offset` 上报，不触发 view 重建）+ `editor::minimap`（右侧 74pt，自适应采样横条、当前行强调色、Live 绑定视口指示器同帧跟随滚动；`show_minimap` 默认开，>512KB 文档或编辑区 <520pt 隐藏；设置编辑器分类可关）。
 - **测试**：新增冒烟 `double-click opens an explorer file as a pinned tab`、`single-click explorer previews replace each other`、`split down opens a bottom pane`、`sidebar toggle icon hides and shows the explorer`；更新受影响断言（状态栏文案/主题名改用 `session.json` 校验、标签固定去掉 ◆、过滤命令自动展开过滤框）；`layout.py` 锚点更新为 `sidebar-toggle` 并新增 `minimap` 锚点，6/6 PASS；回归子集（菜单、查找、快速打开、Markdown 图标组、移动/重开/双击关闭标签、右键菜单、分屏左右/上下、设置各分类、主题/颜色模式、文件树过滤/排序/大小、保存格式化/换行、Ctrl+滚轮）全部 PASS；单测 107 全过；liditor-app 编译零警告。
+
+### 修补（第三十二批后）：CI 冒烟适配精简状态栏
+
+- 恢复两处必要状态信息：Vim 模式标签（仅 `vim` 开启时显示 `NORMAL/INSERT/VISUAL`）与多光标计数（>1 时显示 `N 光标`）；标签脏点增加无障碍标签 `已修改/modified`；`Alt+Z` 切换换行时持久化 `wrap`。
+- 更新冒烟断言以适配新状态栏/布局：主题名改用 `session.json` 校验、Rust 诊断打开问题面板校验 `fakelsp:rs` 与 `1 错误 0 警告`、C++/JSON LSP 打开问题面板校验 `fakelsp:*`、配置文件用例改为校验状态语言 `toml`、SCM 历史用真实文案 `init — Smoke`、列选择拖拽坐标随侧栏加宽右移 27px。
+- 本地复跑 12 条原失败用例全部 PASS。
