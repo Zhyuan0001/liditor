@@ -441,8 +441,9 @@ CASES = [
         "pyright": True,
         "extra": {"def.py": DEF_PY},
         "has": ['"key": "completion"'],
-        # At the end of the file the server offers the module's names, dunders first.
-        "nodes": [["button", "completion-0", "__name__", None]],
+        # At the end of the file the server offers the module's names, dunders first. The row
+        # label appends the item-kind glyph ("__name__ v" for a variable), so match the prefix.
+        "matches": [r'"key": "completion-0",\s*"name": "__name__'],
     },
     {
         "name": "python and rust each start their own language server",
