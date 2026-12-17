@@ -275,11 +275,7 @@ pub(crate) fn tree_dir(s: &App, dir: &Path, t: &tok::Theme, depth: usize) -> El 
     }
     let Ok(rd) = std::fs::read_dir(dir) else { return list };
     let mut entries: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
-    entries.sort_by(|a, b| {
-        let ad = a.is_dir();
-        let bd = b.is_dir();
-        bd.cmp(&ad).then_with(|| a.file_name().cmp(&b.file_name()))
-    });
+    crate::files::sort_tree_entries(&mut entries, s.config.tree_sort);
     let mut shown = 0usize;
     for p in entries {
         if shown >= 300 {
@@ -331,25 +327,31 @@ pub(crate) fn tree_dir(s: &App, dir: &Path, t: &tok::Theme, depth: usize) -> El 
             } else {
                 text("·").font(type_::SECTION).color(t.text_secondary)
             };
-            list = list.child(
-                row()
-                    .key(format!("tree-file-{}", p.to_string_lossy()))
-                    .role("treeitem")
-                    .label(&name)
-                    .w_full()
-                    .h(24.0)
-                    .items_center()
-                    .gap(4.0)
-                    .padding(indent)
-                    .radius(4.0)
-                    .fill(if selected || open { t.control_off } else { t.card })
-                    .child(mark)
-                    .child(text(&name).font(type_::LABEL).color(if open { t.text } else { t.text_secondary }))
-                    .on_press(move |s: &mut App| {
-                        s.tree_sel = Some(path.clone());
-                        s.open_preview(&path);
-                    }),
-            );
+            let detail = if s.config.tree_details {
+                std::fs::metadata(&p).ok().filter(|m| m.is_file()).map(|m| crate::files::size_label(m.len()))
+            } else {
+                None
+            };
+            let mut row_el = row()
+                .key(format!("tree-file-{}", p.to_string_lossy()))
+                .role("treeitem")
+                .label(&name)
+                .w_full()
+                .h(24.0)
+                .items_center()
+                .gap(4.0)
+                .padding(indent)
+                .radius(4.0)
+                .fill(if selected || open { t.control_off } else { t.card })
+                .child(mark)
+                .child(text(&name).font(type_::LABEL).color(if open { t.text } else { t.text_secondary }).grow(1.0));
+            if let Some(detail) = detail {
+                row_el = row_el.child(text(detail).font(type_::SECTION).color(t.text_secondary.alpha(0.7)));
+            }
+            list = list.child(row_el.on_press(move |s: &mut App| {
+                s.tree_sel = Some(path.clone());
+                s.open_preview(&path);
+            }));
             shown += 1;
         }
     }

@@ -1226,6 +1226,15 @@ impl App {
         self.note = format!("{}: {saved}", self.t("msg.saved_all"));
     }
 
+    /// Replace the active buffer's text during save-side transforms, keeping the caret bounded.
+    fn replace_active_text(&mut self, text: &str) {
+        let caret = self.docs[self.active].edit.focus;
+        let d = &mut self.docs[self.active];
+        d.edit.set_selection(0, d.edit.text.len());
+        d.edit.insert(text);
+        d.edit.set_caret(caret.min(d.edit.text.len()));
+    }
+
     /// Write the active buffer to `path`, honouring its EOL, BOM and encoding, then adopt the
     /// path and name so Save As turns an untitled buffer into a real file.
     pub(crate) fn save_path(&mut self, path: PathBuf) {
@@ -1240,11 +1249,13 @@ impl App {
         if self.config.trim_on_save {
             if let Some(trimmed) = liditor_core::text::trim_trailing_whitespace(&text) {
                 text = trimmed;
-                let caret = self.docs[self.active].edit.focus;
-                let d = &mut self.docs[self.active];
-                d.edit.set_selection(0, d.edit.text.len());
-                d.edit.insert(&text);
-                d.edit.set_caret(caret.min(d.edit.text.len()));
+                self.replace_active_text(&text);
+            }
+        }
+        if self.config.insert_final_newline {
+            if let Some(ended) = liditor_core::text::ensure_final_newline(&text) {
+                text = ended;
+                self.replace_active_text(&text);
             }
         }
         if let Err(e) = encoding::write_file(&path, &text, eol, bom, encoding) {

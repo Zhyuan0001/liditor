@@ -281,3 +281,12 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
   - `tests/feel.py` 四场景全过：startup 冷 44.55ms / 暖 p95 0.52ms；typing 冷 40.41 / 暖 p50 0.45 / p95 5.98 / max 6.56ms（13 commits）；navigation p95 5.48 / max 9.17ms；overlays p95 4.84 / max 12.89ms。
   - `tests/layout.py` 6/6 PASS。
 - 单测 106 全过；`rune-target/release/liditor` 为最新无 perf 构建，`rune-target/release/liditor-perf` 为最新 perf 构建（供 feel.py；`cargo build --release -p liditor-app --features perf`）。
+
+### 第二十六批：保存末尾换行 + 标签双击关闭 + 命令面板双语副标题 + 文件树排序/大小
+
+- **保存时末尾补换行**：`Config.insert_final_newline`（默认 false）；`liditor-core::text::ensure_final_newline`（空文本/已有换行返回 None，否则追加 `\n`）；`App::save_path` 在 trim 之后应用并同步缓冲（`replace_active_text`）；设置编辑器「保存时末尾补换行」`set-final-newline`（持久化 `insert_final_newline`）。单测断言（config 解析 + text helper）。
+- **标签双击关闭**：`views/shell.rs` 的标签元素新增 `.on_double_press(|s| s.close(i))`（与单击激活/拖拽排序并存）；冒烟 `double-clicking a tab closes it`：Ctrl+N 新开标签后双击 `tab-0` 关闭 alpha.md，剩 1 个标签（树中 `"role": "tab"` 4→2，每个标签两处）。
+- **命令面板双语副标题**：`palette_row` 改为 `(label, alt, sub)` 布局——中文界面在中文命令名后以弱化色显示英文名（英文界面反之），右侧仍是分组·快捷键；文件/符号/行模式 alt 为空保持原样；冒烟 `command palette shows bilingual command subtitles`（搜“关闭标签”显示“关闭标签页 / Close Tab”）。
+- **文件树排序与大小**：`Config.tree_sort: TreeSort::{Name,Modified}`（默认 name）与 `tree_details: bool`；`files::sort_tree_entries`（目录优先，名称升序或 mtime 降序+名称兜底）、`files::size_label`（B/KB/MB）；`tree_dir` 使用并可选在文件名右侧显示大小；设置编辑器顶部新增 `set-tree-sort`（名称/修改时间切换）与 `set-tree-details` 开关，持久化 `tree_sort`/`tree_details`。冒烟 `file tree sort and size details persist`（data.json 显示 `9 B`，配置写入 `tree_details = "true"`、`tree_sort = "modified"`）。
+- 回归：`settings search filters sections live`、`tab width stepper increments and persists`、`move tab left reorders open tabs`、`pin tab marks the tab in the strip`、`reopen closed tab restores it with Ctrl+Shift+T`、`quick open shows a hit count and relative paths`、`editor context menu runs command palette` 均 PASS；`tests/layout.py` 6/6 PASS；全量单测 106 全过。
+- 说明：设置编辑器卡片行顺序调整为 `换行/Vim → 文件树排序/大小 → 制表符 → 自动保存 → 清空行尾/末尾换行 → 参考线/空白`，保证 600×420 首屏可点。Winc 清单对应项已更新（自动格式化、标签上限、完整文件名等仍待做）。
