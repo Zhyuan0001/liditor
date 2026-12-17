@@ -319,3 +319,10 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 - **pyright**：`npm install --prefix ~/lsp pyright`（pyright 1.1.414，`~/lsp/node_modules/.bin/pyright-langserver`，无需 sudo）；README 补充安装方式（脚本自动查找 PATH 或 `~/lsp/node_modules/.bin`，去掉 `--fast` 即连同 8 条 LSP 用例运行）。
 - **8 条 pyright 冒烟**：7 条直接通过（problems panel/F8 130.1s、状态栏与 gutter 诊断 124.5s、F12 115.4s、Alt+Left 105.0s、Ctrl+K 悬停 111.3s、lsp off 55.6s、增量 didChange 123.3s）；`Ctrl+Space lists the file's names as completions` 首次失败——完成条目名称现在带类型后缀（`__name__ v`，函数为 `greet ƒ`），测试仍按精确 `__name__` 断言（旧用例在 pyright 缺席期间未更新）。改为正则匹配 `"key": "completion-0",\s*"name": "__name__` 后通过（123.3s）。**8/8 通过**。
 - **v0.4.1 发布**：`1b4cc82` 双分支 CI 绿；`release-portable` 双分支成功（main 12m27s、v0.3-refactor 11m28s）→ GitHub Release **v0.4.1**（`Liditor 0.4.1 — portable`）已发布，资产 `liditor-0.4.1-linux-x86_64-portable.tar.gz`（22.3MB）、`liditor-0.4.1-windows-x64-portable.zip`（17.5MB）、`SHA256SUMS.txt`；本地下载 Linux 包校验和通过，归档含 `data/README.txt` 与更新后的便携说明。
+
+### 第二十九批：保存时自动格式化（外部格式化器）+ Markdown 保留行尾空格
+
+- **保存时自动格式化**：`Config.format_on_save`（默认 false）；`App::save_path` 在写入前若开启且缓冲已有路径，调用 `external_format_document()`（rustfmt / ruff / black / gofmt / prettier / clang-format）；格式化成功则写入格式化后的文本，缺失/不支持/失败时仅更新提示并照常保存（不阻塞）；随后仍按顺序应用 `trim_on_save` 与 `insert_final_newline`。设置编辑器「保存时自动格式化（外部格式化器）」`set-format-save`（与自动保存在同一行两列，持久化 `format_on_save`）。
+- **Markdown 行尾**：`trim_on_save` 对 Markdown（`lang == "markdown"` 或 `.md/.markdown`）跳过，保留两空格硬换行；普通文件仍修剪。
+- **测试**：新增冒烟 3 条均 PASS——`format on save runs the external formatter before writing`（messy.rs 保存后磁盘为 `let x = 1;`，27.7s）、`trim on save leaves Markdown hard breaks intact`（28.8s）、`trim on save trims trailing spaces in regular files`（27.2s）；回归 `file tree sort and size details persist` PASS（46.2s）、`layout.py` 6/6 PASS、单测 107 全过（core 55）。冒烟总数 112 fast + 8 pyright = 120。
+- 说明：LSP 的 `textDocument/formatting` 异步保存路径未接入 `format_on_save`（当前按 Winc 清单先用外部格式化器；后续如需可基于 `pending_format_save` 扩展）。

@@ -345,6 +345,7 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
     ("settings.autosave.onFocusChange", "失焦时", "On Focus Change"),
     ("settings.trim_on_save", "保存时清除行尾空白", "Trim Trailing Whitespace on Save"),
     ("settings.insert_final_newline", "保存时末尾补换行", "Insert Final Newline on Save"),
+    ("settings.format_on_save", "保存时自动格式化（外部格式化器）", "Format on Save (External Formatter)"),
     ("settings.tree_sort", "文件树排序", "File Tree Order"),
     ("settings.tree_sort.name", "名称", "Name"),
     ("settings.tree_sort.modified", "修改时间", "Modified"),

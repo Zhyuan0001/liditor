@@ -1236,9 +1236,11 @@ impl App {
     }
 
     /// Write the active buffer to `path`, honouring its EOL, BOM and encoding, then adopt the
-    /// path and name so Save As turns an untitled buffer into a real file.
+    /// path and name so Save As turns an untitled buffer into a real file. With `format_on_save`,
+    /// an external formatter (rustfmt, ruff/black, gofmt, prettier, clang-format) runs first;
+    /// a missing or unsupported formatter never blocks the save.
     pub(crate) fn save_path(&mut self, path: PathBuf) {
-        let (mut text, eol, bom, encoding, read_only) = match self.docs.get(self.active) {
+        let (_, eol, bom, encoding, read_only) = match self.docs.get(self.active) {
             Some(doc) => (doc.edit.text.clone(), doc.eol, doc.bom, doc.encoding, doc.read_only),
             None => return,
         };
@@ -1246,7 +1248,17 @@ impl App {
             self.note = self.t("msg.read_only_refuse").to_string();
             return;
         }
-        if self.config.trim_on_save {
+        if self.config.format_on_save && self.docs[self.active].path.is_some() {
+            let _ = self.external_format_document();
+        }
+        let mut text = match self.docs.get(self.active) {
+            Some(doc) => doc.edit.text.clone(),
+            None => return,
+        };
+        // Markdown uses two trailing spaces as a hard line break, so trim_on_save leaves it alone.
+        let markdown = self.docs[self.active].lang == Some("markdown")
+            || path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown"));
+        if self.config.trim_on_save && !markdown {
             if let Some(trimmed) = liditor_core::text::trim_trailing_whitespace(&text) {
                 text = trimmed;
                 self.replace_active_text(&text);

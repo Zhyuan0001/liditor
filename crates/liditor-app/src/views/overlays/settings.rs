@@ -596,6 +596,7 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme) -> El {
         &[
             "settings.editor", "settings.behavior", "behavior", "行为", "settings.autosave", "autosave", "自动保存",
             "settings.trim_on_save", "trim", "修剪", "settings.insert_final_newline", "newline", "末尾",
+            "settings.format_on_save", "format", "格式化", "格式",
             "settings.tree_sort", "sort", "排序", "settings.tree_details", "details", "详情", "文件树", "大小", "size",
             "settings.indent_guides", "guides", "参考线", "settings.show_whitespace",
             "whitespace", "空白", "vim", "wrap", "换行", "settings.tab_width", "tab", "制表符", "editor",
@@ -615,6 +616,7 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme) -> El {
         );
         let trim_label = format!("{}: {}", s.t("settings.trim_on_save"), s.t(if s.config.trim_on_save { "settings.on" } else { "settings.off" }));
         let nl_label = format!("{}: {}", s.t("settings.insert_final_newline"), s.t(if s.config.insert_final_newline { "settings.on" } else { "settings.off" }));
+        let format_label = format!("{}: {}", s.t("settings.format_on_save"), s.t(if s.config.format_on_save { "settings.on" } else { "settings.off" }));
         let sort_label = format!(
             "{}: {}",
             s.t("settings.tree_sort"),
@@ -691,14 +693,21 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme) -> El {
                 })),
             text(format!("{}  (1–8)", s.t("settings.tab_width"))).font(type_::SECTION).color(t.text).padding(2.0),
             tab_row,
-            toggle("set-autosave", autosave_label, s.config.auto_save != liditor_core::config::AutoSaveMode::Off, &p, &sf, &|s: &mut App| {
-                s.config.auto_save = match s.config.auto_save {
-                    liditor_core::config::AutoSaveMode::Off => liditor_core::config::AutoSaveMode::AfterDelay,
-                    liditor_core::config::AutoSaveMode::AfterDelay => liditor_core::config::AutoSaveMode::OnFocusChange,
-                    liditor_core::config::AutoSaveMode::OnFocusChange => liditor_core::config::AutoSaveMode::Off,
-                };
-                s.persist("auto_save", s.config.auto_save.name());
-            }),
+            row()
+                .w_full()
+                .gap(4.0)
+                .child(toggle("set-autosave", autosave_label, s.config.auto_save != liditor_core::config::AutoSaveMode::Off, &p, &sf, &|s: &mut App| {
+                    s.config.auto_save = match s.config.auto_save {
+                        liditor_core::config::AutoSaveMode::Off => liditor_core::config::AutoSaveMode::AfterDelay,
+                        liditor_core::config::AutoSaveMode::AfterDelay => liditor_core::config::AutoSaveMode::OnFocusChange,
+                        liditor_core::config::AutoSaveMode::OnFocusChange => liditor_core::config::AutoSaveMode::Off,
+                    };
+                    s.persist("auto_save", s.config.auto_save.name());
+                }))
+                .child(toggle("set-format-save", format_label, s.config.format_on_save, &p, &sf, &|s: &mut App| {
+                    s.config.format_on_save = !s.config.format_on_save;
+                    s.persist("format_on_save", if s.config.format_on_save { "true" } else { "false" });
+                })),
             row()
                 .w_full()
                 .gap(4.0)

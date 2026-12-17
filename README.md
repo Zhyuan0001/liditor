@@ -37,7 +37,7 @@ docs/               公开文档（Windows 手工验证清单、架构与平台�
 
 - **文件与工作区** — 打开文件/文件夹、懒加载文件树（`.gitignore` 感知，跳过隐藏与 `target`/`node_modules`；可按名称/修改时间排序并可选显示文件大小）、
   命令面板“保存全部”（保存所有有路径的脏缓冲，跳过未命名缓冲）、标签页双击关闭、
-  保存时可清除行尾空白（`trim_on_save`）并可末尾补换行（`insert_final_newline`）、
+  保存时可清除行尾空白（`trim_on_save`，Markdown 跳过以保留两空格硬换行）、末尾补换行（`insert_final_newline`）与自动格式化（`format_on_save`，调用外部格式化器 rustfmt/ruff/black/gofmt/prettier/clang-format，缺失时不阻塞保存）、
   新建文件/文件夹、重命名、删除（二次确认）、按路径关键词过滤文件树、最近文件/最近工作区欢迎页。
 - **开始页** — 空工作区启动时显示极简开始页：版本、开始动作（设置 `Ctrl+,`、新建 `Ctrl+N`、打开文件/文件夹、转到文件、转行、项目查找、命令面板，均带快捷键胶囊）与最近工作区（可清空）；开始页隐藏侧栏与标签栏，`Ctrl+N` 新建后进入普通空白编辑器。
 - **编辑** — Tab/Shift+Tab 软制表符、Alt+↑/↓ 移动行、Shift+Alt+Down 复制行、Ctrl+L 选行、
@@ -158,6 +158,7 @@ auto_save = "off"        # off | afterDelay | onFocusChange
 auto_save_delay_ms = 1000
 trim_on_save = false
 insert_final_newline = false
+format_on_save = false   # 保存前调用外部格式化器（缺失则跳过）
 tree_sort = "name"       # name | modified（修改时间倒序）
 tree_details = false     # 文件树显示文件大小
 indent_guides = true
