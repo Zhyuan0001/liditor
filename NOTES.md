@@ -297,3 +297,10 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 - 发布工作流 `.github/workflows/release-portable.yml`：`VERSION: "0.4.0"`、名称 `Liditor 0.4.0 — portable`、`prerelease: false`、发布说明重写为 0.3.0-alpha 以来全部亮点（界面/跟随系统/开始页/渲染与 CPU-first/编辑/Markdown 四视图/Git hunk 与分支/LSP/设置/测试与已知限制）；`.release-trigger` 同步为 0.4.0 说明。推送触发 Linux+Windows 便携包构建与 GitHub Release `v0.4.0`。
 - 截图联系表复核（`liditor-perf --size 800x520 --scale 1 --script --at 1.45 --out --every 3 --cols 6 --strip`，约 16s）：命令面板双语副标题行排版正常（`关闭标签页 Close Tab … 文件 · Ctrl+W`，6 个结果/高亮行清晰）；设置「编辑器」分类 600/800 宽下新行全部首屏可见（行为/Vim、文件树排序/大小、制表符步进、自动保存、清空行尾/末尾换行、参考线与空白），无裁切；顶栏/标签/侧栏/面包屑/状态栏对齐正常。`tests/layout.py` 6/6 已过。
 - 重建 `rune-target/release/liditor` 与 `liditor-perf` 为 0.4.0 版本；单测 106 全过；新增 4 条冒烟与 7 条回归 PASS。
+
+### v0.4.0 发布记录（2026-12-17）
+
+- GitHub Release **v0.4.0** 已发布（非 prerelease）：`Liditor 0.4.0 — portable`，资产 `liditor-0.4.0-windows-x64-portable.zip`（17.5MB）、`liditor-0.4.0-linux-x86_64-portable.tar.gz`（22.3MB）、`SHA256SUMS.txt`；由 `release-portable` 工作流（main 9m25s、v0.3-refactor 12m7s）成功发布；`chore: release v0.4.0 portable builds`（`e107cff`）双分支 CI 绿。
+- 资产校验：`sha256sum -c SHA256SUMS.txt` Linux 包通过；解压后在本机 X11 启动便携二进制，`diag.log` 显示 `Liditor 0.4.0`、`init total=0.5ms`、`renderer cpu=true`（发布构建不带 `--tree/--script` 工具，交互用，无头测试请用 debug/perf 构建）。
+- 手感审计：生成深/浅两套 800×520 交互联系表（palette 双语副标题 + 设置编辑器分类），逐帧复核通过，记录见私有 `docs/手感审计-2026-12-17.md`（图在 `docs/images/`，均不入库）；`docs/windows-verification.md` 新增「9. 0.4.0 quick pass」10 分钟真机清单（`--diag`、WARP 玻璃门控、跟随系统、开始页、按钮无位移、标题栏、新保存/文件树选项、palette 双语/标签双击、Git hunk/分支）。
+- 待用户真机执行：Windows 便携包实机 10 分钟清单 + 30 秒 `--diag` 黑匣子；后续功能项（保存时自动格式化、标签上限/完整文件名、Git 行级暂存、提交历史图线/分页、大文件策略）。

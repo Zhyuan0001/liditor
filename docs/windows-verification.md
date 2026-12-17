@@ -128,6 +128,36 @@ decides the fix for the next release.
    20% and 75%, and the editor keeps the caret.
 4. **Package** — the zip holds `liditor.exe`, `README.txt`, `LICENSE.txt` and nothing else.
 
+## 9. 0.4.0 quick pass (new since 0.2.x, about 10 minutes)
+
+Use the portable zip from the v0.4.0 GitHub Release; nothing here needs a build.
+
+1. **Launch + diag** — run `liditor.exe --diag` in a terminal (or from the folder), use the
+   editor for ~30 seconds, close it. Check `%USERPROFILE%\.local\state\liditor\diag.log`:
+   it should start with `=== Liditor 0.4.0 diag session`, log `init scan=... total=...` and a
+   `renderer cpu=...` line, and have no crash. On a machine without a hardware GPU (WARP-only)
+   `renderer cpu=true` must stay true; on a hardware GPU `renderer cpu=false` should appear.
+2. **Glass never takes over on WARP** — with a fresh config (default `glass_effects=true` on
+   Windows is false, so first enable it in Settings → 编辑器/外观) open `Ctrl+F` and type: the
+   editor must not freeze; on CPU rendering the glass row shows `开 (已自动降级)` with the CPU
+   notice. `set LIDITOR_GLASS=on` before launching forces glass for a visual check.
+3. **Follow system appearance** — switch Windows between light and dark while Liditor is open:
+   the UI follows (`color_mode = auto`), and Settings → 外观 → 颜色模式 `浅色/深色` persists.
+4. **Start page** — launch in an empty folder: the welcome tab appears with actions and recent
+   workspaces, no sidebar/tabs; `Ctrl+N` opens a plain untitled editor.
+5. **Chrome alignment** — top bar preview/settings buttons keep their width; typing the first
+   character does not move tab titles; open Find (`Ctrl+F`) and Settings (`Ctrl+,`) and confirm
+   the top bar and tabs do not shift.
+6. **Title bar** — dragging the top bar moves the window; double-click maximises/restores;
+   dragging an edge resizes; caption buttons (− □ ×) respond.
+7. **New editor options** — Settings → 编辑器: `保存时末尾补换行` (save a file without a trailing
+   newline → it gains one), `文件树排序: 修改时间` and `文件树显示文件大小` update the explorer.
+8. **Command palette + tabs** — `Ctrl+Shift+P` shows Chinese + English subtitles (e.g.
+   `关闭标签页  Close Tab`); double-click a tab closes it; `Ctrl+P` quick open shows hit count
+   and relative paths.
+9. **Git (optional)** — in a Git for Windows repository: stage one hunk in the diff view,
+   switch local branch from the SCM header, commit history lists commits.
+
 ## Recording results
 
 Copy this table into the issue or the release notes and fill it in:
