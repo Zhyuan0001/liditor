@@ -1431,6 +1431,17 @@ CASES = [
         "at": 1.3,
         "log_has": [("trail.rs", "fn a() {\n}\n")],
     },
+    {
+        "name": "Ctrl+wheel zooms the editor and persists",
+        "events": [
+            {"t": 0.35, "type": "wheel", "key": "editor", "dy": -100, "cmd": True},
+            key(",", 0.8, cmd=True),
+        ],
+        "at": 1.4,
+        "zh": True,
+        "config_written": ['zoom = "1.10"'],
+        "has": ['"key": "set-zoom-reset"', "110%"],
+    },
 ]
 
 

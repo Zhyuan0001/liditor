@@ -142,6 +142,20 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
             .min_w(0.0)
             .h_full()
             .fill(if sf.modern && s.glass_on() { p.bg.alpha(0.68) } else if sf.modern { p.bg } else { t.bg })
+            .on_wheel(|s: &mut App, ev: rune::WheelEvent, _tx: &mut rune::Tx| {
+                if !ev.mods.primary() {
+                    return false;
+                }
+                if ev.dy != 0.0 {
+                    let step = if ev.dy < 0.0 { 0.1 } else { -0.1 };
+                    let next = (s.zoom + step).clamp(0.7, 2.0);
+                    if (next - s.zoom).abs() > 1e-4 {
+                        s.zoom = next;
+                        s.persist("zoom", &format!("{:.2}", s.zoom));
+                    }
+                }
+                true
+            })
             .child(if !welcome && s.docs.get(s.active).is_some_and(|d| d.path.is_some() || d.is_markdown()) { editor::breadcrumbs(s, &t) } else { col().w_full().h(0.0) })
             .child(main)
             .child(editor::lsp_overlay(s, &t, caret_anchor, editor_w, area_h))
