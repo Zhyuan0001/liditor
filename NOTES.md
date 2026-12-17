@@ -410,3 +410,7 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 - **界面内玻璃加强**：所有表面大幅降低不透明度并区分 `os_glass`（有系统亚克力时更透）：顶栏 0.42/0.24、侧栏 0.42/0.28、活动栏 0.40/0.22、标签栏 0.42/0.20、编辑器 0.66/0.58、状态栏 0.72/0.34、菜单与路径弹层 0.64/0.54、`modal_card` 0.66/0.56、设置面板 0.60/0.46、设置左栏 0.26/0.20、查找条 0.62/0.50；`backdrop_blur` 提高到 30–37σ（×1.35–1.7）；`glass_sheen` 顶部高光提高（暗 0.18/亮 0.32）；极光改为四层（accent/control/success/warning，亮暗分别加强，`os_glass` 时 ambient-a 基底透明让亚克力透出）；`views/mod.rs` 新增 `LIDITOR_PREVIEW_OS_GLASS=1` 仅用于无头截图预览。
 - 截图复核：强制玻璃 1000×700 主窗口与设置弹窗（`LIDITOR_GLASS=on LIDITOR_PREVIEW_OS_GLASS=1`）明显可见：顶栏/侧栏/标签栏/活动栏透出极光色，设置弹窗左栏与卡片半透明可见背后侧栏，路径弹层半透明。
 - 测试：config 单测新增 `window_backdrop` 解析断言；冒烟新增 `window acrylic backdrop toggle is searchable in settings and persists`（38.5s PASS）；`vsync toggle`、`settings search filters` 回归 PASS；单测 108（core 55 等）。发布准备：版本 0.4.4、workflow 说明、`.release-trigger`、README、`docs/windows-verification.md` §12（3 分钟玻璃核对 + diag 检查 + 回退说明）。
+
+### 修补（第三十五批后）：高清品牌 logo（256px RGBA）
+
+- 欢迎/空状态页 46pt logo 之前由 32×32 `icon_rgba.rs` 放大，HiDPI/缩放后发糊。改为从 `assets/icon.svg` 渲染的 `assets/icons/liditor-256.png` 生成 `assets/icons/liditor-256.rgba`（262144 字节），`icon_rgba.rs` 改 `include_bytes!` + `WIDTH/HEIGHT=256`；顶栏 20pt、设置头部 20pt、空白页 46pt 共用同一高清底图。无头 1000×700 2× 截图确认空白页 logo 清晰。Rune `icon()` 为 `currentColor` 单色路径，多色渐变品牌标用 256px 光栅（源仍是 SVG）最稳。

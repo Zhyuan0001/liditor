@@ -127,6 +127,10 @@ jobs:
               diag logs `window backdrop os_glass=...`. If an old config.toml still carries
               `glass_effects = false`, switch 磨砂玻璃与氛围特效 on in 设置 → 外观 (on by default
               since 0.4.3).
+            - Crisp brand mark: the Liditor logo now comes from a 256px RGBA render of
+              `assets/icon.svg` (embedded via include_bytes) instead of a 32px bitmap scaled up,
+              so the welcome/empty surface, top bar and settings header stay sharp on HiDPI and
+              zoomed views.
 
             Also in 0.4.3 (follow-up to the 0.4.2 Windows feedback):
             - Fixed unfolding: a fold starting below the first line replaced from the previous
