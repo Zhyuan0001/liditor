@@ -318,6 +318,7 @@ pub(crate) fn on_key(s: &mut App, e: &KeyEvent, tx: &mut Tx) -> bool {
         if let Key::Text(t) = &e.key {
             if t.eq_ignore_ascii_case("z") && !e.mods.shift {
                 s.wrap = !s.wrap;
+                s.persist("wrap", if s.wrap { "true" } else { "false" });
                 return true;
             }
         }

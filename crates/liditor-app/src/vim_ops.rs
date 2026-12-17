@@ -26,6 +26,14 @@ pub(crate) enum VimMode {
 }
 
 impl App {
+    pub(crate) fn vim_label(&self) -> &'static str {
+        match self.vim_mode {
+            VimMode::Normal => "NORMAL",
+            VimMode::Insert => "INSERT",
+            VimMode::Visual => "VISUAL",
+        }
+    }
+
     pub(crate) fn vim_line_col(&self, pos: usize) -> (usize, usize) {
         let t = &self.docs[self.active].edit.text;
         let pos = pos.min(t.len());

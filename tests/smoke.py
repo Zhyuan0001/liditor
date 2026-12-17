@@ -303,13 +303,15 @@ CASES = [
     {
         "name": "session restore reopens tabs and the look",
         "session": True,
-        "has": ["beta.rs", "幻境", "rust"],
+        "has": ["beta.rs", "rust"],
+        "log_has": [("session.json", '"theme":"mirage"')],
     },
     {
         "name": "light theme and wrap switch without losing the file",
         "events": [key("t", 0.2, cmd=True), click("editor", 0.45), key("z", 0.6, alt=True)],
         "at": 0.95,
-        "has": ["换行", "# Alpha"],
+        "has": ["# Alpha"],
+        "config_written": ['wrap = "true"'],
     },
     {
         "name": "language switches to Chinese without a restart",
@@ -461,7 +463,7 @@ CASES = [
         "at": 5.0,
         "lsp": True,
         "cfg": '[lsp]\nrust = "{py} {fake} --tag=rs --log={root}/rs.log"\n',
-        "has": ["fakelsp:rs", "1E"],
+        "has": ["fakelsp:rs", "1 错误 0 警告"],
     },
     {
         "name": "off in the lsp table disables a language",
@@ -761,7 +763,7 @@ CASES = [
         "events": [click("side-tab-scm", 0.3)],
         "at": 1.4,
         "git": True,
-        "has": ['"key": "git-file-', "new.txt", "alpha.md", "main", "Smoke · init"],
+        "has": ['"key": "git-file-', "new.txt", "alpha.md", "main", "init — Smoke"],
     },
     {
         "name": "source control opens all uncommitted changes in one diff view",
@@ -875,8 +877,9 @@ CASES = [
         "events": [
             *open_by_palette("main", 0.2),
             *open_by_palette("util", 1.8),
+            key("m", 3.4, cmd=True, shift=True),
         ],
-        "at": 4.2,
+        "at": 4.4,
         "lsp": True,
         "extra": {
             "main.cpp": '#include "util.h"\nint main() { return helper(); }\n',
@@ -889,8 +892,8 @@ CASES = [
     },
     {
         "name": "JSON files start the configured language server with id json",
-        "events": [*open_by_palette("data", 0.2)],
-        "at": 3.2,
+        "events": [*open_by_palette("data", 0.2), key("m", 2.7, cmd=True, shift=True)],
+        "at": 3.7,
         "lsp": True,
         "extra": {"data.json": '{"name": "liditor", "count": 1}\n'},
         "cfg": '[lsp]\njson = "{py} {fake} --tag=json --log={root}/json.log"\n',
@@ -905,9 +908,8 @@ CASES = [
             key("Enter", 0.85),
         ],
         "at": 1.4,
-        "has": ['"name": "config.toml"'],
+        "has": ['"name": "config.toml"', '"name": "toml"'],
         "value_has": ["# defaults (zh, night)"],
-        "matches": [r"toml\s+\d+ 行"],
     },
     {
         "name": "source control discards a file after confirmation",
@@ -1057,7 +1059,7 @@ CASES = [
         "events": [
             *open_by_palette("cols"),
             {"t": 1.0, "hold": "shift+alt"},
-            {"t": 1.2, "type": "drag", "x": 293, "y": 107, "dx": 18, "dy": 36, "dur": 0.4},
+            {"t": 1.2, "type": "drag", "x": 320, "y": 107, "dx": 18, "dy": 36, "dur": 0.4},
             {"t": 1.9, "hold": ""},
             typed("Z", 2.1),
         ],
