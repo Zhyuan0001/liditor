@@ -358,3 +358,9 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 - 恢复两处必要状态信息：Vim 模式标签（仅 `vim` 开启时显示 `NORMAL/INSERT/VISUAL`）与多光标计数（>1 时显示 `N 光标`）；标签脏点增加无障碍标签 `已修改/modified`；`Alt+Z` 切换换行时持久化 `wrap`。
 - 更新冒烟断言以适配新状态栏/布局：主题名改用 `session.json` 校验、Rust 诊断打开问题面板校验 `fakelsp:rs` 与 `1 错误 0 警告`、C++/JSON LSP 打开问题面板校验 `fakelsp:*`、配置文件用例改为校验状态语言 `toml`、SCM 历史用真实文案 `init — Smoke`、列选择拖拽坐标随侧栏加宽右移 27px。
 - 本地复跑 12 条原失败用例全部 PASS。
+
+### 第三十三批：v0.4.2 版本与发布准备
+
+- CI 确认：`54a4279` 的 main（50035807032）与 v0.3-refactor（50035807339）双绿，Linux 作业含无 pyright 回归 + pyright LSP 用例，Windows 单元测试通过（Rune 补丁 0006 在 Windows 构建无问题）。
+- 版本递增到 `0.4.2`：`Cargo.toml` 工作区版本、`Cargo.lock` 五个 liditor crate、`.github/workflows/release-portable.yml` 的 `VERSION` 与发布说明（New in 0.4.2：页面外壳、文件树、标签/分栏、玻璃设置弹窗、小地图、状态栏、空白带修复、保存格式化/Markdown 行尾/Ctrl+滚轮缩放；补丁 0001–0006）、`.release-trigger`。
+- 文档同步：README（当前状态 0.4.2、功能、标签与分栏、小地图、状态栏、设置中心改成模态、已知限制）、`docs/ARCHITECTURE.md`（视图模块地图）、`docs/windows-verification.md`（§10 0.4.2 十分钟清单、diag 版本）；私有文档 `docs/测试文档.md` §37、`docs/升级计划-Liditor-v0.3-v1.0.md` §22。

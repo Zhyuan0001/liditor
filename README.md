@@ -6,9 +6,11 @@ Markdown 实时预览、完整能力的 LSP 客户端（诊断/悬停/补全/签
 内置 Git 工作流（暂存/提交/差异/blame）以及常用 Vim 子集。界面完全由 [Rune](https://github.com/anomalyco/rune) 绘制，没有 Electron、
 没有 WebView、没有 Web 打包产物，单二进制、本地优先、零遥测。
 
-**当前状态：0.4.1** —— 在 0.3.0-alpha 基础上加入圆角现代/方正简洁两套界面风格
-（磨砂玻璃、氛围渐变、柔影）、左上角品牌图标、分类设置中心与 Markdown 四种视图模式；远程仓库为
-[Zhyuan0001/liditor](https://github.com/Zhyuan0001/liditor)，便携包见 Releases。
+**当前状态：0.4.2** —— 在 0.3.0-alpha 基础上加入圆角现代/方正简洁两套界面风格
+（磨砂玻璃、氛围渐变、柔影）、Markdown 四种视图模式；0.4.2 按 Windows 实测反馈重构为
+VS Code/Winc 式页面外壳（编辑区内标签栏、全高可调宽侧栏、扁平化文件树与 SVG 文件图标、
+斜体预览/双击固定标签、左右与上下分栏、居中磨砂玻璃设置弹窗、右侧代码小地图与精简状态栏）；
+远程仓库为 [Zhyuan0001/liditor](https://github.com/Zhyuan0001/liditor)，便携包见 Releases。
 
 ## 定位与边界
 
@@ -33,13 +35,15 @@ scripts/            打包（portable/deb）与无 GPU 环境脚本
 docs/               公开文档（Windows 手工验证清单、架构与平台复盘 ARCHITECTURE.md）
 ```
 
-## 功能（0.4.1）
+## 功能（0.4.2）
 
 - **文件与工作区** — 打开文件/文件夹、懒加载文件树（`.gitignore` 感知，跳过隐藏与 `target`/`node_modules`；可按名称/修改时间排序并可选显示文件大小）、
   命令面板“保存全部”（保存所有有路径的脏缓冲，跳过未命名缓冲）、标签页双击关闭、
   保存时可清除行尾空白（`trim_on_save`，Markdown 跳过以保留两空格硬换行）、末尾补换行（`insert_final_newline`）与自动格式化（`format_on_save`，调用外部格式化器 rustfmt/ruff/black/gofmt/prettier/clang-format，缺失时不阻塞保存）、编辑区内 `Ctrl+滚轮` 缩放（0.7–2.0，持久化 `zoom`）、
   新建文件/文件夹、重命名、删除（二次确认）、按路径关键词过滤文件树、最近文件/最近工作区欢迎页。
 - **开始页** — 空工作区启动时显示极简开始页：版本、开始动作（设置 `Ctrl+,`、新建 `Ctrl+N`、打开文件/文件夹、转到文件、转行、项目查找、命令面板，均带快捷键胶囊）与最近工作区（可清空）；开始页隐藏侧栏与标签栏，`Ctrl+N` 新建后进入普通空白编辑器。
+- **标签与分栏** — 标签栏位于编辑区列顶部：单击文件树中的文件以斜体「预览标签」打开（再次单击替换为新的预览），双击（或在已激活的预览标签上再次单击）固定为普通标签，双击标签关闭，可拖拽排序；标签条右侧有新建标签、向右拆分（左右并排）与向下拆分（上下堆叠）；第二分栏带文件头（点击切换焦点、`×` 关闭）与可拖拽分隔条（`split_frac` 20%–80%）；视图菜单/命令面板提供 `split editor right`、`split editor down`、`close split`。
+- **小地图** — 编辑区右侧 74pt 代码小地图（`show_minimap` 默认开）：按行采样横条、当前行强调色、`Live` 视口指示器随滚动同帧移动；编辑区窄于 520pt 或文档超过 512 KB 自动隐藏。
 - **编辑** — Tab/Shift+Tab 软制表符、Alt+↑/↓ 移动行、Shift+Alt+Down 复制行、Ctrl+L 选行、
   Ctrl+/ 切换行注释、清除行尾空白、撤销/重做、多光标（Ctrl+D 下一个匹配、Ctrl+Shift+L 全部匹配、
   Ctrl+Alt+↑/↓ 增删上下光标、Ctrl+U 撤销上一个光标、Alt+Click 追加光标、Shift+Alt+拖动列选择）、
@@ -48,7 +52,7 @@ docs/               公开文档（Windows 手工验证清单、架构与平台�
 - **编辑器右键菜单** — 右键打开 VS Code/Winc 风格上下文菜单：转到定义（F12）、查找引用（Shift+F12）、重命名符号（F2）、格式化文档（Shift+Alt+F）、与已保存内容比较、命令面板（Ctrl+Shift+P），以及剪切/复制/粘贴/全选（按选区与只读状态启用）；Linux 无原生弹出菜单时由应用内 `rune_kit::Menu` 渲染，选中项经 `Tx::resolve_field_menu` 执行。
 - **渲染辅助** — 缩进参考线、配对括号彩虹着色、光标所在括号匹配高亮、跳到匹配括号命令。
 - **界面尺寸（自适应密度）** — 默认 `ui_density = "auto"`：随窗口宽度放大整体字号、行高、控件与面板（<760pt 紧凑 1.0×，<1100 1.08×，<1500 1.16×，<1900 1.24×，≥1900 1.32×），并与系统 DPI 逻辑缩放叠加；设置“外观 → 界面尺寸”可固定为 紧凑/舒适(1.16×)/大(1.32×)；默认窗口 1320×880；与“缩放”相乘做细调。
-- **状态栏** — 行/列、语言、行数、保存态、换行、字符数与词数（CJK 逐字、拉丁/数字按词；>300 KB 文档跳过统计）、当前主题名、多光标数、诊断计数与内联 blame；右侧为提示消息与 EOL/BOM/编码/只读芯片。
+- **状态栏（VS Code 风格，0.4.2 精简）** — 左侧：问题计数 `N 错误 M 警告`（点击打开/关闭问题面板）、Git 分支（点击进入源代码管理）、提示消息；右侧：行列位置（含选中字符数）、空格缩进（点击进入设置编辑器页）、编码、换行符（EOL，点击切换）、BOM、只读、语言；启用 Vim 时显示 `NORMAL/INSERT/VISUAL` 模式标签，多光标时显示光标数。主题名、字符/词数与长诊断消息不再占用状态栏。
 - **个性化** — **颜色模式**（`color_mode = "auto" | "light" | "dark"`，默认跟随系统；浅色/深色分别记忆 `theme_light`/`theme_dark`）、主题 10 套（6 深 4 浅：极夜 Night、白昼 Day、幻境 Mirage、暖棕 Gruvbox、北境 Nord、东京夜 Tokyo Night、摩卡 Catppuccin Mocha、拿铁 Catppuccin Latte、日光 Solarized Light、素白 One Light；设置中以缩略预览卡展示迷你编辑器配色与深浅标记）、**自定义主题文件**（`<config 目录>/themes/*.toml`，设置“新建主题”生成模板并打开、“导入 VS Code 主题…”读取 `*-color-theme.json` 映射为同目录 TOML；保存后即时重载）、7 种强调色（`accent = "#RRGGBB"` 覆盖当前主题强调色与选中色，可恢复默认）、
   9 档等宽字体预设 + **自定义字体列表**（`font_primary` 英文/等宽主字体、`font_fallback` 中文/回退字体，均支持逗号分隔多字体按优先级；设置里直接输入或从“本机字体”列表点击“主/回退”选用；`fc-list`/Windows 注册表自动发现本机字体；自定义时自动追加平台默认 CJK 回退与 `monospace`；可一键恢复预设）、
   **字体抗锯齿/平滑选择**（`font_smoothing = "auto" | "gray" | "dilated" | "rgb" | "off" | "slug"`，默认跟随系统；`Ctrl+Alt+A` 或设置“字体抗锯齿与平滑”循环切换，写入 `config.toml`）、
@@ -91,7 +95,7 @@ docs/               公开文档（Windows 手工验证清单、架构与平台�
   **本地分支切换**：点击 SCM 头部当前分支 `⎇ main` 打开分支选择浮层（当前分支置顶、显示 upstream），点击即可 `git switch` 到其他本地分支。
   **范围边界**：只做编辑器内的本地 Git 工作流——状态/暂存（文件/全部/按 hunk）/提交/amend/差异/放弃/blame/历史/本地分支切换；
   不做远程 fetch/pull/push/clone、凭据管理、合并/变基/冲突解决 UI、cherry-pick/revert/stash 栈、图形化分支图、submodule/worktree/LFS。
-- **设置中心** — 右侧可搜索设置抽屉，带分类标签（全部 / 外观 / 编辑器 / Markdown / Git 与 LSP / 键位）与卡片分组；
+- **设置中心** — 居中的可搜索模态对话框（`settings`，点击遮罩或 `Esc` 关闭；现代风格开启磨砂时为半透明毛玻璃卡片），带分类标签（全部 / 外观 / 编辑器 / Markdown / Git 与 LSP / 键位）与卡片分组；
   主题缩略预览卡（迷你编辑器背景/语法色条/强调色 + 深浅标记）、自定义主题区（新建模板 / 导入 VS Code 主题）、界面风格双卡（附说明）、语言、字体、缩放、平滑；换行/Vim/自动保存/修剪/参考线/空白/制表符宽度数字步进器（1–8）；“全部”页底部另有“模块”总览卡片，集中开关 Git blame、Gutter 变更条、LSP 自动启动、文件图标、磨砂玻璃；
   Markdown 四模式卡片；Git blame、gutter 变更条、LSP 自动启动开关与运行中服务器数量；键位编辑器与快捷键帮助入口。
   所有改动即时写回 `config.toml`（保留注释与其他键）。键位编辑器支持录制下一组合键写入 `[keys]`、冲突标记与单条重置。
@@ -195,12 +199,12 @@ lua = "off"
 - 会话、Hot Exit 备份、本地历史位于 `~/.local/state/liditor/`（便携模式下位于 `data/state/`；`LIDITOR_STATE` 指定会话文件路径）。
 - 环境变量：`LIDITOR_ROOT` 打开文件夹；`LIDITOR_DATA` 指定便携数据目录（优先级高于 exe 旁 `data/`）；`EDITOR_ROOT` 等旧变量名仍兼容。
 
-## 已知限制（0.4.1）
+## 已知限制（0.4.2）
 
 - 折叠后的原行号映射、gutter 折叠箭头与点击、`Alt+Click`/`Shift+Alt+拖动` 列选择、gutter Git 变更条、X11 自绘标题栏、无分隔线 gutter 由 `patches/rune/` 的 0001/0002/0003/0004/0005/0006 补丁提供（`scripts/apply-rune-patches.sh` 会应用；未打补丁时退化为旧行为）。
 - Git：按文件/全部/按 hunk 暂存或取消暂存、提交/amend、差异视图、放弃更改确认、gutter 变更条与本地分支切换；未实现按行勾选暂存、图形化提交图、提交历史分页/搜索；提交/amend/blame 依赖本机 `git` 与已配置的作者身份。
 - Markdown 的“预览编辑”为单栏上下实时预览（非 Typora 式逐块所见即所得编辑）；嵌入 HTML 暂不渲染。
-- 多于两栏的分屏、文件树键盘导航与右键菜单、代码片段、Minimap/Sticky Scroll、跨文件替换 diff 预览，以及 Git 提交图/历史分页与 LSP/Vim 的进一步细化在后续阶段。
+- 多于两栏的分屏、文件树键盘导航与右键菜单、代码片段、小地图点击/拖动跳转与 Sticky Scroll、跨文件替换 diff 预览，以及 Git 提交图/历史分页与 LSP/Vim 的进一步细化在后续阶段。
 - Linux 无硬件 GPU 时使用软件 Vulkan（lavapipe，`scripts/setup-env.sh` 帮助准备环境）——可以运行但渲染慢，会自动降级关闭磨砂（实测软件 Vulkan 下普通编辑可用，大文件仍慢）；Windows 无独显时 wgpu/DX12 可走 WARP 软件回退。若追求纯 CPU 原生渲染的极致轻量，可参考 Winc（GPL-3.0-or-later，不同路线）。
 - 超过 300KB 的文档会跳过大括号彩虹/同词高亮/缩进参考线的每帧全量装饰扫描以保响应（查找、诊断、语法高亮保留）。
 - IME 与 HiDPI 仅在 Linux/X11 上验证；Windows 由 CI 构建，真机检查清单见 `docs/windows-verification.md`。

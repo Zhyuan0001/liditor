@@ -49,16 +49,16 @@ Windows 上都只需秒级；所有与渲染相关的验证走无头冒烟（`te
 
 | 文件 | 内容 |
 | --- | --- |
-| `mod.rs` | 根布局：顶栏/标签/主体/状态栏/浮层；`modal_card`；逻辑视口与密度缩放 |
-| `shell.rs` | 顶栏品牌与菜单、菜单浮层与遮罩、标签栏、状态栏 |
-| `sidebar.rs` | 资源管理器/大纲/Git 三页签、文件树过滤、SCM 行与提交历史 |
-| `editor.rs` | 编辑区容器、面包屑、Markdown 预览面板与分割条、欢迎页、LSP 浮层、大文档装饰降载守卫 |
+| `mod.rs` | 根布局：顶栏/侧栏（含 5pt 拖宽手柄）/编辑区列（标签栏 + 编辑列 + 小地图）/状态栏/模态层（设置弹窗 + 遮罩）；`modal_card`；逻辑视口（`view_scale` 还原真实窗口点尺寸）与密度缩放；编辑区 `Ctrl+滚轮` 缩放；字段右键菜单浮层 |
+| `shell.rs` | 顶栏（侧栏切换图标 + 品牌 + 菜单 + 设置齿轮）、无弹簧延迟的菜单按钮/菜单项、菜单浮层与遮罩、编辑区列内的标签栏（斜体预览标签、脏点、关闭、向右/向下拆分、新建）、VS Code 风格状态栏（问题计数/分支/行列/缩进/编码/EOL/BOM/只读/语言/Vim/多光标） |
+| `sidebar.rs` | 可调宽侧栏（玻璃/纯色表面）：资源管理器/大纲/Git 三页签；资源管理器头部 6 个 SVG 图标按钮、默认隐藏的过滤框、空工作区动作；平铺 22pt 行高的文件树（`TreeEntry`、chevron/文件夹/彩色文件类型 SVG 图标、单击预览/双击固定）、SCM 行与提交历史 |
+| `editor.rs` | 编辑区容器（`on_vertical_scroll` 回传滚动偏移驱动小地图）、面包屑、Markdown 预览面板与分割条、欢迎页、LSP 浮层、大文档装饰降载守卫、分栏头 `pane_header` 与分隔条 `split_divider`（右/下双轴）、代码小地图 `minimap` |
 | `overlays/mod.rs` | 浮层模块声明与 `pub(crate)` 重导出（调用方仍写 `overlays::xxx`） |
 | `overlays/find.rs` | 编辑器内查找/替换条 |
 | `overlays/palette.rs` | 命令面板 / 快速打开 / 行跳转 / 符号搜索 / 帮助模式 |
 | `overlays/search.rs` | 项目搜索与跨文件替换面板 |
 | `overlays/modals.rs` | 居中模态与列表：转到行、Ex 命令、另存为、文件系统提示、编码选择、LSP 位置/Peek/代码操作、diff、历史、问题面板、帮助、Git 放弃/提交确认、键位编辑器 |
-| `overlays/settings.rs` | 设置抽屉：分类胶囊、分块搜索过滤、外观/编辑器/Markdown/Git 与 LSP/键位各卡片 |
+| `overlays/settings.rs` | 居中设置模态（`settings_panel(s,t,view_w,view_h)`）：现代+磨砂时半透明 + `backdrop_blur` + 连续圆角 + 柔影；分类胶囊、分块搜索过滤、外观/编辑器/Markdown/Git 与 LSP/键位各卡片 |
 
 浮层拆分的依据是“功能内聚 + 调用关系”：`modals.rs` 内的 `centered_panel` 只服务同一文件的提示框，
 `palette.rs` 的 `palette_row`/`no_match_row` 只服务命令面板；跨模块仅通过 `mod.rs` 暴露的入口函数交互。

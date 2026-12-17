@@ -137,7 +137,7 @@ Use the portable zip from the v0.4.0 GitHub Release; nothing here needs a build.
    and close it. Everything must land inside `data\` (`data\config.toml`,
    `data\state\session.json`, `data\state\diag.log`); `%USERPROFILE%\.config\liditor` and
    `%USERPROFILE%\.local\state\liditor` must stay absent/unchanged. `diag.log` should start
-   with `=== Liditor 0.4.1 diag session`, log `init scan=... total=...` and a `renderer cpu=...`
+   with `=== Liditor 0.4.2 diag session`, log `init scan=... total=...` and a `renderer cpu=...`
    line, and have no crash. On a machine without a hardware GPU (WARP-only) `renderer cpu=true`
    must stay true; on a hardware GPU `renderer cpu=false` should appear. Rename `data\` away and
    relaunch: settings now go under `%USERPROFILE%`; rename it back to stay portable.
@@ -161,6 +161,46 @@ Use the portable zip from the v0.4.0 GitHub Release; nothing here needs a build.
    and relative paths.
 9. **Git (optional)** — in a Git for Windows repository: stage one hunk in the diff view,
    switch local branch from the SCM header, commit history lists commits.
+
+## 10. 0.4.2 quick pass — interface overhaul (about 10 minutes)
+
+Use `liditor-0.4.2-windows-x64-portable.zip`. This build answers the Windows 0.4.1 feedback;
+the default window (1320×880) and 125% display scaling are the interesting cases.
+
+1. **No blank band under the editor** — open a long file, type a few lines and scroll to the
+   end: the text/scroll area must reach the status bar exactly, at 100% and 125% scaling and
+   with `ui_density = auto`. The white/dark band seen in the 0.4.1 screenshot is gone.
+2. **Shell layout** — tabs now start to the right of the sidebar (not above it); the sidebar
+   runs from the top bar to the status bar; drag its right edge to resize (width persists);
+   the top bar has a sidebar toggle icon on the left and a single settings gear on the right.
+3. **Explorer** — folder/file rows are flat 22pt rows with consistent indentation; folders have
+   chevrons and folder icons, files have colour-coded type icons; the header has icon buttons
+   for new file / new folder / rename / delete / collapse / filter; the filter box is hidden
+   until its button is pressed; an empty folder shows Open Folder / Open File / New File buttons.
+4. **Preview vs pinned tabs** — single-click a file in the explorer: it opens italic as a
+   preview; single-click another file: the preview is replaced; double-click a file (or click
+   the already-active preview tab) to pin it; double-click a tab to close it.
+5. **Split panes** — tab bar right side: split right and split down buttons; the second pane has
+   its own file header (click to swap focus, × to close) and a draggable divider; View menu and
+   command palette also have `向右拆分编辑器 / 向下拆分编辑器 / 关闭分屏`.
+6. **Settings modal** — `Ctrl+,` or the gear opens a centered modal dialog over a dimmed scrim
+   (frosted glass when modern style + glass are on); Esc or clicking the scrim closes it; the
+   search box still finds every option; `保存时自动格式化`, `小地图`, `文件树排序/显示大小`,
+   `保存时末尾补换行`, `清除行尾空白` are all present.
+7. **Minimap** — right side of the editor shows the code minimap; scrolling moves the viewport
+   indicator; the indicator is accent-coloured on the current line. Settings → 编辑器 can turn
+   it off (`show_minimap`); it hides when the editor pane is narrow (<520pt) or the file is
+   larger than 512 KB.
+8. **Status bar** — left: `0 错误 0 警告` (click toggles the Problems panel) and the Git branch;
+   right: `行 1，列 1`, `空格: 4` (click opens Settings → 编辑器), encoding, EOL (click cycles),
+   BOM, read-only and language. With Vim on, `NORMAL/INSERT/VISUAL` appears; with multiple
+   cursors, `N 光标` appears.
+9. **Menus feel instant** — open File/Edit/View menus and the tab context: hover switching and
+   selection highlight react immediately (no spring lag); the glass menu panel keeps its blur.
+10. **Since 0.4.1** — `format_on_save` formats a dirty buffer with an installed external
+    formatter on save; trailing-space trim no longer strips Markdown hard breaks; `Ctrl+wheel`
+    inside the editor zooms 70%–200% and persists (`zoom`); the portable `data/` folder is
+    unchanged (nothing written to `%USERPROFILE%`).
 
 ## Recording results
 
