@@ -14,7 +14,7 @@ permissions:
 env:
   RUNE_REV: f118ed6f0aa1920ee2f3f773f9ad4f600658bff9
   RUNE_REPO: https://github.com/anomalyco/rune.git
-  VERSION: "0.5.1"
+  VERSION: "0.5.2"
   CARGO_TERM_COLOR: always
 
 jobs:
@@ -107,9 +107,16 @@ jobs:
           name: Liditor ${{ env.VERSION }} — portable
           prerelease: false
           body: |
-            Liditor 0.5.1 — a native lightweight code editor between Notepad4 and VS Code/Zed,
+            Liditor 0.5.2 — a native lightweight code editor between Notepad4 and VS Code/Zed,
             without plugins: Rust + Rune, one binary, no Electron, no WebView, no telemetry,
             Chinese UI by default (English live-switchable).
+
+            Also in 0.5.2 — clangd reads VS Code / MPLAB projects: when a workspace has no
+            compile_commands.json / compile_flags.txt but has `.vscode/c_cpp_properties.json`,
+            Liditor translates includePath (including `/**` recursive paths), defines,
+            forcedInclude, cStandard/cppStandard and compilerPath (GCC/Clang/XC32 ->
+            `--query-driver`) into a private compile_commands.json under Liditor's state folder
+            and passes it to clangd without touching the project files (JSONC comments supported).
 
             Also in 0.5.1 — Vim named registers (`"a`–`"z` for yank/delete/paste) and macro
             recording/playback (`q{reg}` to record, `@{reg}` to replay), plus regression fixes
@@ -255,7 +262,7 @@ jobs:
               preview cards, colour-mode chips, tab-width stepper, keybinding recorder and
               persisted config.
 
-            Testing: 113 unit tests across the workspace, 173 headless smoke cases (fast subset
+            Testing: 114 unit tests across the workspace, 173 headless smoke cases (fast subset
             plus live pyright/LSP cases), layout-stability checks (`tests/layout.py`, 6/6),
             frame-log feel budgets (`tests/feel.py`, 4/4) and a real desktop GUI pass on the
             packaged Linux portable binary. Rune patches 0001-0006 are applied from

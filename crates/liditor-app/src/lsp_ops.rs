@@ -929,12 +929,15 @@ impl App {
 
 /// clangd searches the workspace root for `compile_commands.json`; many CMake layouts put it in
 /// a build directory, so point clangd at the first common one unless the user already did.
+/// If none exists and the project carries a VS Code `.vscode/c_cpp_properties.json` (including
+/// MPLAB C projects), translate its includePath/defines/forcedInclude/standards/compilerPath
+/// into a private compilation database under Liditor's state folder and hand clangd that instead.
 fn clangd_args(root: &Path, prog: &str, args: &[String]) -> Vec<String> {
     let is_clangd = Path::new(prog).file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("clangd"));
     if !is_clangd || args.iter().any(|a| a.starts_with("--compile-commands-dir")) {
         return args.to_vec();
     }
-    if root.join("compile_commands.json").is_file() {
+    if root.join("compile_commands.json").is_file() || root.join("compile_flags.txt").is_file() {
         return args.to_vec();
     }
     for sub in ["build", "cmake-build-debug", "cmake-build-release", "cmake-build-relwithdebinfo", "out"] {
@@ -945,7 +948,304 @@ fn clangd_args(root: &Path, prog: &str, args: &[String]) -> Vec<String> {
             return out;
         }
     }
+    if let Some((db_dir, driver)) = generate_vscode_clangd_db(root) {
+        let mut out = args.to_vec();
+        out.push(format!("--compile-commands-dir={}", db_dir.display()));
+        if let Some(driver) = driver {
+            if !args.iter().any(|a| a.starts_with("--query-driver")) {
+                out.push(format!("--query-driver={driver}"));
+            }
+        }
+        return out;
+    }
     args.to_vec()
+}
+
+/// Stable FNV-1a hash used to key the per-workspace generated clangd database directory.
+fn fnv_path(path: &Path) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in path.to_string_lossy().as_bytes() {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
+/// Where generated per-workspace clangd files live: next to the state file, never inside the
+/// user's project.
+fn clangd_state_dir(root: &Path) -> PathBuf {
+    let state = liditor_core::config::state_file();
+    let base = state.parent().map(Path::to_path_buf).unwrap_or_else(|| std::env::temp_dir());
+    base.join("clangd").join(format!("{:016x}", fnv_path(root)))
+}
+
+/// Read `.vscode/c_cpp_properties.json`, build a clangd compilation database in Liditor's state
+/// directory and return `(dir, query_driver)` where `query_driver` is the GCC/Clang-style
+/// compilerPath (XC32/arm-none-eabi etc.) that clangd should query for system headers.
+fn generate_vscode_clangd_db(root: &Path) -> Option<(PathBuf, Option<String>)> {
+    let cfg_path = root.join(".vscode").join("c_cpp_properties.json");
+    let raw = std::fs::read_to_string(&cfg_path).ok()?;
+    let out_dir = clangd_state_dir(root);
+    generate_vscode_clangd_db_in(root, &raw, &out_dir).map(|driver| (out_dir, driver))
+}
+
+fn generate_vscode_clangd_db_in(root: &Path, raw: &str, out_dir: &Path) -> Option<Option<String>> {
+    let json: serde_json::Value = serde_json::from_str(&strip_jsonc(raw)).ok()?;
+    let configs = json.get("configurations")?.as_array()?;
+    if configs.is_empty() {
+        return None;
+    }
+    // Prefer a configuration named for this OS, else the first entry.
+    let want_win = cfg!(target_os = "windows");
+    let want_mac = cfg!(target_os = "macos");
+    let cfg = configs
+        .iter()
+        .find(|c| {
+            let name = c.get("name").and_then(|n| n.as_str()).unwrap_or("").to_ascii_lowercase();
+            (want_win && (name.contains("win") || name.contains("msvc")))
+                || (want_mac && name.contains("mac"))
+                || (!want_win && !want_mac && name.contains("linux"))
+        })
+        .unwrap_or(&configs[0]);
+    let expand = |v: &str| -> Option<PathBuf> {
+        let mut s = v.trim().to_string();
+        if s.is_empty() {
+            return None;
+        }
+        s = s.replace("${workspaceFolder}", &root.to_string_lossy()).replace("${workspaceRoot}", &root.to_string_lossy());
+        // ${env:NAME}
+        while let Some(at) = s.find("${env:") {
+            let rest = &s[at + 6..];
+            let end = rest.find('}')?;
+            let name = &rest[..end];
+            let val = std::env::var(name).unwrap_or_default();
+            s.replace_range(at..at + 6 + end + 1, &val);
+        }
+        if s.contains("${") {
+            return None; // unresolved VS Code variable
+        }
+        let p = PathBuf::from(s);
+        Some(if p.is_absolute() { p } else { root.join(p) })
+    };
+    let mut include_dirs: Vec<PathBuf> = Vec::new();
+    let push_inc = |p: PathBuf, include_dirs: &mut Vec<PathBuf>| {
+        if !include_dirs.iter().any(|d| d == &p) && include_dirs.len() < 240 {
+            include_dirs.push(p);
+        }
+    };
+    if let Some(list) = cfg.get("includePath").and_then(|v| v.as_array()) {
+        for item in list.iter().filter_map(|v| v.as_str()) {
+            let Some(p) = expand(item) else { continue };
+            let text = item.trim();
+            if text.ends_with("/**") || text.ends_with("\\**") || text.ends_with("/**/*") || text == "${workspaceFolder}/**" {
+                // Recursively collect directories that contain headers (cpptools `/**`).
+                let base = {
+                    let mut b = p.clone();
+                    while b.file_name().is_some_and(|n| n == "**" || n == "*" || n == "*.*") {
+                        b.pop();
+                    }
+                    b
+                };
+                push_inc(base.clone(), &mut include_dirs);
+                collect_header_dirs(&base, 0, &mut include_dirs);
+            } else if text.contains('*') {
+                continue;
+            } else {
+                push_inc(p, &mut include_dirs);
+            }
+        }
+    }
+    let mut base_flags: Vec<String> = Vec::new();
+    for dir in &include_dirs {
+        base_flags.push(format!("-I{}", dir.display()));
+    }
+    if let Some(defs) = cfg.get("defines").and_then(|v| v.as_array()) {
+        for d in defs.iter().filter_map(|v| v.as_str()) {
+            let d = d.trim();
+            if d.is_empty() {
+                continue;
+            }
+            if let Some(after) = d.strip_prefix("-D") {
+                base_flags.push(format!("-D{after}"));
+            } else {
+                base_flags.push(format!("-D{d}"));
+            }
+        }
+    }
+    if let Some(forced) = cfg.get("forcedInclude").and_then(|v| v.as_array()) {
+        for f in forced.iter().filter_map(|v| v.as_str()) {
+            if let Some(p) = expand(f) {
+                base_flags.push("-include".to_string());
+                base_flags.push(p.to_string_lossy().to_string());
+            }
+        }
+    }
+    let c_std = cfg.get("cStandard").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    let cpp_std = cfg.get("cppStandard").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    let compiler = cfg.get("compilerPath").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    let driver = {
+        let base = Path::new(&compiler).file_name().and_then(|n| n.to_str()).unwrap_or("").to_ascii_lowercase();
+        let looks_gcc_clang = !compiler.is_empty()
+            && (base.contains("gcc") || base.contains("g++") || base.contains("clang") || base.ends_with("cc") || base.ends_with("c++"));
+        looks_gcc_clang.then(|| compiler.clone())
+    };
+    // Build one entry per C/C++ source/header in the workspace (bounded).
+    let mut entries: Vec<serde_json::Value> = Vec::new();
+    let walker = liditor_core::glob::walk_files(root, 4000, Some(12));
+    for path in walker {
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+        let is_cpp = matches!(ext.as_str(), "cpp" | "cc" | "cxx" | "c++" | "hpp" | "hh" | "hxx" | "h++" | "ipp" | "inl");
+        let is_c = matches!(ext.as_str(), "c" | "h");
+        if !is_c && !is_cpp {
+            continue;
+        }
+        let is_header = matches!(ext.as_str(), "h" | "hpp" | "hh" | "hxx" | "h++");
+        let file = path.canonicalize().unwrap_or_else(|_| path.clone());
+        let mut argv: Vec<String> = vec![if compiler.is_empty() { "clang".to_string() } else { compiler.clone() }];
+        argv.push("-x".to_string());
+        argv.push(match (is_cpp, is_header) {
+            (true, true) => "c++-header".to_string(),
+            (true, false) => "c++".to_string(),
+            (false, true) => "c-header".to_string(),
+            (false, false) => "c".to_string(),
+        });
+        argv.extend(base_flags.iter().cloned());
+        let std = if is_cpp { cpp_std.as_str() } else { c_std.as_str() };
+        if !std.is_empty() {
+            argv.push(format!("-std={std}"));
+        }
+        argv.push("-c".to_string());
+        argv.push(file.to_string_lossy().to_string());
+        entries.push(serde_json::json!({
+            "directory": root.to_string_lossy(),
+            "file": file.to_string_lossy(),
+            "arguments": argv,
+        }));
+    }
+    if entries.is_empty() {
+        return None;
+    }
+    if std::fs::create_dir_all(out_dir).is_err() {
+        return None;
+    }
+    // clangd reads a JSON array of {directory, file, arguments} entries.
+    let text = serde_json::to_string(&entries).ok()?;
+    let tmp = out_dir.join("compile_commands.json.tmp");
+    if std::fs::write(&tmp, text).is_err() || std::fs::rename(&tmp, out_dir.join("compile_commands.json")).is_err() {
+        return None;
+    }
+    Some(driver)
+}
+
+/// Recursively add directories under `dir` that contain at least one C/C++ header (for
+/// `includePath` entries ending in `/**`), bounded by depth and directory count.
+fn collect_header_dirs(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+    if depth > 8 || out.len() >= 220 {
+        return;
+    }
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    let mut has_header = false;
+    for entry in rd.flatten() {
+        let p = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') || matches!(name.as_str(), "target" | "node_modules" | "build" | "out" | ".git") {
+            continue;
+        }
+        if p.is_dir() {
+            dirs.push(p);
+        } else if matches!(p.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref(), Some("h" | "hpp" | "hh" | "hxx" | "inc" | "s")) {
+            has_header = true;
+        }
+    }
+    if has_header && !out.iter().any(|d| d == dir) && out.len() < 240 {
+        out.push(dir.to_path_buf());
+    }
+    dirs.sort();
+    for d in dirs {
+        collect_header_dirs(&d, depth + 1, out);
+    }
+}
+
+/// Strip `//` and `/* … */` comments and trailing commas from VS Code's JSONC config while
+/// preserving non-ASCII characters (paths may contain CJK).
+fn strip_jsonc(raw: &str) -> String {
+    let chars: Vec<char> = raw.chars().collect();
+    let mut out: Vec<char> = Vec::with_capacity(chars.len());
+    let mut i = 0usize;
+    let mut in_str = false;
+    let mut esc = false;
+    while i < chars.len() {
+        let c = chars[i];
+        if in_str {
+            out.push(c);
+            if esc {
+                esc = false;
+            } else if c == '\\' {
+                esc = true;
+            } else if c == '"' {
+                in_str = false;
+            }
+            i += 1;
+            continue;
+        }
+        if c == '"' {
+            in_str = true;
+            out.push(c);
+            i += 1;
+        } else if c == '/' && chars.get(i + 1) == Some(&'/') {
+            while i < chars.len() && chars[i] != '\n' {
+                i += 1;
+            }
+        } else if c == '/' && chars.get(i + 1) == Some(&'*') {
+            i += 2;
+            while i + 1 < chars.len() && !(chars[i] == '*' && chars[i + 1] == '/') {
+                i += 1;
+            }
+            i = (i + 2).min(chars.len());
+        } else {
+            out.push(c);
+            i += 1;
+        }
+    }
+    let mut cleaned: Vec<char> = Vec::with_capacity(out.len());
+    let mut j = 0usize;
+    let mut in_str = false;
+    let mut esc = false;
+    while j < out.len() {
+        let c = out[j];
+        if in_str {
+            cleaned.push(c);
+            if esc {
+                esc = false;
+            } else if c == '\\' {
+                esc = true;
+            } else if c == '"' {
+                in_str = false;
+            }
+            j += 1;
+            continue;
+        }
+        if c == '"' {
+            in_str = true;
+            cleaned.push(c);
+            j += 1;
+            continue;
+        }
+        if c == ',' {
+            let mut k = j + 1;
+            while k < out.len() && out[k].is_whitespace() {
+                k += 1;
+            }
+            if k < out.len() && matches!(out[k], '}' | ']') {
+                j += 1;
+                continue;
+            }
+        }
+        cleaned.push(c);
+        j += 1;
+    }
+    cleaned.into_iter().collect()
 }
 
 /// Strip `$1`, `${1:default}` and `$0` snippet syntax down to plain text.
@@ -1007,9 +1307,58 @@ pub(crate) fn strip_snippet(text: &str) -> String {
     out
 }
 
+
 #[cfg(test)]
 mod project_tests {
     use super::*;
+
+    #[test]
+    fn clangd_translates_vscode_cpp_properties_into_compile_commands() {
+        let dir = std::env::temp_dir().join(format!("liditor-vscode-cpp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".vscode")).unwrap();
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::create_dir_all(dir.join("inc")).unwrap();
+        std::fs::create_dir_all(dir.join("drivers/sub")).unwrap();
+        std::fs::write(dir.join("inc/foo.h"), "#pragma once\n").unwrap();
+        std::fs::write(dir.join("drivers/sub/bar.h"), "#pragma once\n").unwrap();
+        std::fs::write(dir.join("inc/force.h"), "#pragma once\n").unwrap();
+        std::fs::write(dir.join("src/main.c"), "int main(void){return 0;}\n").unwrap();
+        std::fs::write(
+            dir.join(".vscode/c_cpp_properties.json"),
+            r#"{
+                // JSONC comments are allowed in VS Code configs.
+                "configurations": [{
+                    "name": "Win32",
+                    "includePath": ["${workspaceFolder}/inc", "${workspaceFolder}/drivers/**"],
+                    "defines": ["USE_HAL_DRIVER", "STM32F407xx=1"],
+                    "forcedInclude": ["${workspaceFolder}/inc/force.h"],
+                    "compilerPath": "C:/Program Files/Microchip/xc32/v4.10/bin/xc32-gcc.exe",
+                    "cStandard": "c11",
+                    "cppStandard": "c++17",
+                }],
+                "version": 4
+            }"#,
+        )
+        .unwrap();
+        let args = clangd_args(&dir, "clangd", &[]);
+        let db_arg = args.iter().find(|a| a.starts_with("--compile-commands-dir=")).expect("generated db dir");
+        assert!(args.iter().any(|a| a.starts_with("--query-driver=") && a.contains("xc32-gcc.exe")));
+        let db_dir = PathBuf::from(db_arg.trim_start_matches("--compile-commands-dir="));
+        let db: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(db_dir.join("compile_commands.json")).unwrap()).unwrap();
+        let entries = db.as_array().unwrap();
+        let main = entries.iter().find(|e| e["file"].as_str().is_some_and(|f| f.ends_with("main.c"))).expect("main.c entry");
+        let argv: Vec<&str> = main["arguments"].as_array().unwrap().iter().filter_map(|v| v.as_str()).collect();
+        assert!(argv.iter().any(|a| a.ends_with("inc")));
+        assert!(argv.iter().any(|a| a.ends_with("drivers/sub")));
+        assert!(argv.contains(&"-DUSE_HAL_DRIVER"));
+        assert!(argv.contains(&"-DSTM32F407xx=1"));
+        assert!(argv.contains(&"-std=c11"));
+        let force_at = argv.iter().position(|a| *a == "-include").unwrap();
+        assert!(argv[force_at + 1].ends_with("force.h"));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&db_dir);
+    }
 
     #[test]
     fn clangd_gets_build_compile_commands_automatically() {

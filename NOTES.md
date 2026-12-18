@@ -509,3 +509,10 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 - **宏录制与回放**：`vim_recording`/`vim_macro_buf`/`vim_macros`/`vim_q_pending`/`vim_at_pending`；`q{reg}` 开始录制（toast 提示 recording @x），再次 `q` 保存；`@{reg}` 将记录的 `Key` 序列通过 `tx.send_key` 回放；冒烟 `vim macro records dd and replays with at` PASS。
 - **版本**：Cargo.toml/Cargo.lock/README/`release-portable.yml`/ `.release-trigger` 升至 0.5.1（冒烟数 173）；文档注明剩余大项：Sticky Scroll、Git 按行暂存/提交图、Vim 块可视化、LSP 深层细化。
 
+### 第四十六批：clangd 自动读取 VS Code / MPLAB 的 `.vscode/c_cpp_properties.json`（v0.5.2）
+
+- 用户反馈：VS Code 内的 MPLAB C 工程在 Liditor 里 clangd 能启动但大量“头文件互相包含”报错；原因是 cpptools 读 `.vscode/c_cpp_properties.json`，而 clangd 只认 compile_commands/compile_flags。
+- **实现（lsp_ops.rs）**：`clangd_args` 在根目录与常见 build 目录均无 `compile_commands.json`、且根目录无 `compile_flags.txt` 时调用 `generate_vscode_clangd_db`：读取 `.vscode/c_cpp_properties.json`（`strip_jsonc` 去 `//`、`/* */` 注释与尾逗号，UTF-8 安全），按当前 OS 选择 configuration；展开 `${workspaceFolder}`/`${workspaceRoot}`/`${env:NAME}`；`includePath` 支持 `/**` 递归目录（`collect_header_dirs` 仅收集含 `.h/.hpp/.hh/.hxx/.inc/.s` 的子目录，深度 8、上限 220 个目录）；转换 `defines`→`-D`、`forcedInclude`→`-include`、`cStandard`/`cppStandard`→`-std`；`compilerPath` 名称含 gcc/g++/clang/xx-cc 时追加 `--query-driver=<compilerPath>`；扫描工程 C/C++ 源与头文件（`walk_files` 上限 4000）生成每文件一条 entry 的 `compile_commands.json`（头文件用 `-x c-header`/`c++-header`）；写入 Liditor state 目录 `clangd/<fnv(root)>/compile_commands.json` 并传 `--compile-commands-dir=`，绝不修改用户工程。
+- **测试**：`clangd_translates_vscode_cpp_properties_into_compile_commands` 单测（JSONC 注释+尾逗号、`${workspaceFolder}/inc`、`drivers/**` 递归到 `drivers/sub`、defines、forcedInclude、c11、xc32-gcc 的 `--query-driver`）PASS；原有 clangd build 目录探测单测保持 PASS。
+- **版本/发布**：Cargo.toml/Cargo.lock/README/release-portable.yml 0.5.2（单测 114 / 冒烟 173），`.release-trigger` 触发便携包发布。
+
