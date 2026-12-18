@@ -14,5 +14,5 @@ pub(crate) use modals::{
     peek_view, problems_panel, rename_prompt_view, save_as_view,
 };
 pub(crate) use palette::palette_view;
-pub(crate) use search::search_view;
+pub(crate) use search::{replace_preview_view, search_view};
 pub(crate) use settings::settings_panel;

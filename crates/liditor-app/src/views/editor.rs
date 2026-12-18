@@ -3,7 +3,7 @@
 use liditor_editor::decorations;
 use liditor_ui::theme;
 use rune::tok::{self, type_};
-use rune::{El, ScrollSpec, col, el, row, text};
+use rune::{El, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::{CodeEditor, Kit, Markdown};
 
 use crate::app::App;
@@ -12,7 +12,7 @@ use crate::vim_ops::VimMode;
 
 /// The code editor for buffer `idx`: syntax theme, diagnostics, Vim block cursor, wrap, tab
 /// width and the full-width/height fill. The single-pane editor uses the key `editor`; the
-/// split pane uses `editor-2`.
+/// split pane uses `editor-2` and the optional third pane `editor-3`.
 pub(crate) fn editor_doc(s: &App, idx: usize, k: &Kit, t: &tok::Theme, height: f32, width: Option<f32>) -> El {
     let Some(d) = s.docs.get(idx) else { return el() };
     let p = s.palette_colors();
@@ -194,13 +194,66 @@ pub(crate) fn editor_doc(s: &App, idx: usize, k: &Kit, t: &tok::Theme, height: f
             }
         })
         .build(k)
-        .key(if idx == s.active { "editor" } else { "editor-2" });
+        .key(if idx == s.active { "editor" } else if s.split == Some(idx) { "editor-2" } else { "editor-3" });
     if let Some(w) = width {
         e = e.w(w);
     } else {
         e = e.w_full();
     }
     e.fill(t.bg)
+}
+
+/// Right-pane empty state shown when every tab is closed but the workspace (left explorer) stays
+/// open: a compact prompt with the three ways to get back to editing, never the full start page.
+pub(crate) fn empty_editor(s: &App, t: &tok::Theme, pane_h: f32) -> El {
+    let p = s.palette_colors();
+    let sf = s.surface_style();
+    let btn = |key: &'static str, label: String, primary: bool| -> El {
+        let mut b = row()
+            .key(key)
+            .role("button")
+            .label(&label)
+            .h(30.0)
+            .px(12.0)
+            .items_center()
+            .gap(6.0)
+            .radius(if sf.modern { sf.radius_sm } else { 4.0 })
+            .fill(if primary { p.accent } else if sf.modern { p.text.alpha(0.06) } else { t.control_off })
+            .border(1.0, if primary { p.accent } else { p.text.alpha(0.08) })
+            .hover_fill(if primary { p.accent } else { p.text.alpha(0.12) })
+            .motion(rune::Spring::NONE)
+            .child(text(&label).font(type_::SECTION).color(if primary { p.bg } else { t.text }));
+        if sf.modern {
+            b = b.continuous_corners();
+        }
+        b
+    };
+    let new_btn = btn("empty-new", s.t("empty.new").to_string(), true).on_press(|s: &mut App| s.new_doc());
+    let open_btn = btn("empty-open-file", s.t("empty.open").to_string(), false)
+        .on_press_tx(|s: &mut App, tx: &mut Tx| crate::files::pick_file(s, tx));
+    let goto_btn = btn("empty-goto-file", s.t("empty.goto").to_string(), false).on_press_tx(|s: &mut App, tx: &mut Tx| {
+        s.palette = Some(crate::search_ops::Palette::new(false));
+        tx.focus("palette-input", false);
+    });
+    let badge = el()
+        .size(46.0, 46.0)
+        .radius(if sf.modern { 23.0 } else { 8.0 })
+        .center()
+        .fill(p.accent.alpha(if p.dark { 0.14 } else { 0.10 }))
+        .border(1.0, p.accent.alpha(0.25))
+        .child(rune::icon(&rune_kit::glyphs::FILE, 22.0).color(p.accent));
+    col()
+        .key("editor-empty")
+        .w_full()
+        .h(pane_h)
+        .items_center()
+        .justify_center()
+        .gap(9.0)
+        .child(badge)
+        .child(text(s.t("empty.no_file")).font(type_::BODY).color(t.text))
+        .child(text(s.t("empty.hint")).font(type_::SECTION).color(t.text_secondary))
+        .child(el().h(4.0))
+        .child(row().items_center().gap(8.0).child(new_btn).child(open_btn).child(goto_btn))
 }
 
 /// Start / welcome page shown for the startup welcome tab: a clean single column with the
@@ -344,7 +397,7 @@ pub(crate) fn welcome(s: &App, t: &tok::Theme, pane_h: f32) -> El {
         .key("welcome-panel")
         .w_full()
         .h(pane_h)
-        .fill(t.bg)
+        .fill(if sf.modern && s.glass_on() { p.bg.alpha(0.0) } else { t.bg })
         .items_center()
         .pt((pane_h * 0.06).clamp(12.0, 96.0))
         .child(
@@ -473,6 +526,7 @@ pub(crate) fn minimap(s: &App, t: &tok::Theme, height: f32) -> El {
         .live_h_frac(&s.minimap_height_frac)
         .pin(Some(5.0), Some(4.0), None, None);
     let bars_el = bars.pin(Some(9.0), Some(4.0), None, None);
+    let line_h = s.kit().ty.mono.line_px();
     let mut frame = el()
         .key("minimap")
         .w(74.0)
@@ -481,21 +535,51 @@ pub(crate) fn minimap(s: &App, t: &tok::Theme, height: f32) -> El {
         .border_sides([0.0, 0.0, 0.0, 1.0], p.text.alpha(0.06))
         .child(bars_el)
         .child(indicator);
-    frame = if sf.modern { frame.fill(p.bg.alpha(0.55)) } else { frame.fill(t.bg) };
+    if total_lines > 1 {
+        frame = frame.on_drag(move |s: &mut App, d: &mut rune::Drag, tx: &mut rune::Tx| match d.phase {
+            rune::Phase::Down | rune::Phase::Move => {
+                let frac = ((d.y - 4.0) / track_h.max(1.0)).clamp(0.0, 1.0);
+                minimap_seek(s, tx, frac, line_h, height);
+            }
+            rune::Phase::Up => {}
+        });
+    }
+    frame = if sf.modern && s.glass_on() { frame.fill(p.bg.alpha(s.glass_fill_alpha(0.55))) } else if sf.modern { frame.fill(p.bg.alpha(0.55)) } else { frame.fill(t.bg) };
     frame
+}
+
+/// Click/drag on the minimap: jump the caret to the proportional line and centre the editor
+/// viewport on it. Works for click (Down) and dragging (Move) through one `on_drag` handler.
+fn minimap_seek(s: &mut App, tx: &mut Tx, frac: f32, line_h: f32, view_h: f32) {
+    let Some(d) = s.docs.get(s.active) else { return };
+    let total = liditor_core::text::line_count(&d.edit.text).max(1);
+    let line = ((frac * total.saturating_sub(1) as f32).round() as usize).min(total.saturating_sub(1));
+    let starts = liditor_core::text::line_starts(&d.edit.text);
+    let at = starts.get(line).copied().unwrap_or(0);
+    s.unfold_for_line(line as u32);
+    if let Some(d) = s.docs.get_mut(s.active) {
+        d.edit.set_selection(at, at);
+    }
+    let content_h = total as f32 * line_h + 16.0;
+    let max_off = (content_h - view_h).max(0.0);
+    let off = (line as f32 * line_h - view_h * 0.5 + line_h * 0.5).clamp(0.0, max_off);
+    tx.scroll_to_y("editor/scroll-scroll-area/scroll", off);
+    tx.focus("editor", false);
+    s.note.clear();
 }
 
 /// Height of the second split pane's compact header strip.
 pub(crate) const PANE_HEADER_H: f32 = 26.0;
 
-/// Compact header of the second split pane: file icon + name, activates that buffer on click and
-/// closes the split from its × button.
-pub(crate) fn pane_header(s: &App, idx: usize, t: &tok::Theme) -> El {
+/// Compact header of a split pane (`slot` 1 = second pane, 2 = third): file icon + name,
+/// activates that buffer on click and closes the split from its × button.
+pub(crate) fn pane_header_slot(s: &App, idx: usize, t: &tok::Theme, slot: usize) -> El {
     let Some(d) = s.docs.get(idx) else { return el() };
     let p = s.palette_colors();
     let sf = s.surface_style();
+    let (hdr_key, close_key) = if slot <= 1 { ("pane-header", "split-close") } else { ("pane-header-2", "split-close-2") };
     let mut r = row()
-        .key("pane-header")
+        .key(hdr_key)
         .role("button")
         .label(&d.name)
         .w_full()
@@ -511,7 +595,7 @@ pub(crate) fn pane_header(s: &App, idx: usize, t: &tok::Theme) -> El {
     }
     r = r.child(text(&d.name).font(type_::SECTION).color(t.text_secondary).grow(1.0));
     let close = el()
-        .key("split-close")
+        .key(close_key)
         .role("button")
         .label(s.t("close split"))
         .size(20.0, 20.0)
@@ -529,8 +613,51 @@ pub(crate) fn pane_header(s: &App, idx: usize, t: &tok::Theme) -> El {
             s.active = idx;
             s.split = Some(old);
             s.after_activate();
+        } else if idx < s.docs.len() && s.split_extra == Some(idx) {
+            let old = s.active;
+            s.active = idx;
+            s.split_extra = Some(old);
+            s.after_activate();
         }
     })
+}
+
+/// Split divider with a configurable key so a third pane can add its own drag handle.
+pub(crate) fn split_divider_named(s: &App, _t: &tok::Theme, axis: crate::app::SplitAxis, avail: f32, key: &str) -> El {
+    use crate::app::SplitAxis;
+    let p = s.palette_colors();
+    match axis {
+        SplitAxis::Right => col()
+            .key(key)
+            .w(4.0)
+            .h_full()
+            .fill(p.text.alpha(0.05))
+            .hover_fill(p.accent.alpha(0.45))
+            .motion(rune::Spring::NONE)
+            .on_drag(move |s: &mut App, d: &mut rune::Drag, _tx: &mut rune::Tx| {
+                let denom = s.view_scale.get().max(0.01) * avail.max(1.0);
+                match d.phase {
+                    rune::Phase::Down => d.data = s.split_frac,
+                    rune::Phase::Move => s.split_frac = (d.data + d.dx / denom).clamp(0.2, 0.8),
+                    rune::Phase::Up => {}
+                }
+            }),
+        SplitAxis::Down => row()
+            .key(key)
+            .w_full()
+            .h(4.0)
+            .fill(p.text.alpha(0.05))
+            .hover_fill(p.accent.alpha(0.45))
+            .motion(rune::Spring::NONE)
+            .on_drag(move |s: &mut App, d: &mut rune::Drag, _tx: &mut rune::Tx| {
+                let denom = s.view_scale.get().max(0.01) * avail.max(1.0);
+                match d.phase {
+                    rune::Phase::Down => d.data = s.split_frac,
+                    rune::Phase::Move => s.split_frac = (d.data + d.dy / denom).clamp(0.2, 0.8),
+                    rune::Phase::Up => {}
+                }
+            }),
+    }
 }
 
 /// Drag handle between split panes; `avail` is the available width/height in view points.
@@ -588,10 +715,12 @@ pub(crate) fn preview_pane(s: &App, k: &Kit, t: &tok::Theme, height: f32, frac: 
     }
     let mut pane = col().grow(frac).shrink().h_full();
     pane = if sf.modern && s.glass_on() {
-        pane.fill(p.surface.alpha(0.62))
-            .backdrop_blur(sf.blur)
+        let k = s.glass_highlight_k();
+        let white = |a: f32| rune::oklcha(1.0, 0.0, 0.0, a.clamp(0.0, 0.85));
+        pane.fill(p.surface.alpha(s.glass_fill_alpha(0.62)))
+            .backdrop_blur(s.glass_sigma(1.5))
             .radius(sf.radius)
-            .border(1.0, p.text.alpha(0.08))
+            .border_gradient(1.0, white(0.20 + 0.22 * k), white(0.07))
             .continuous_corners()
             .padding(6.0)
     } else if sf.modern {

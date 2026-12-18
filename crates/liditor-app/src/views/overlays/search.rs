@@ -248,6 +248,23 @@ pub(crate) fn search_view(s: &App, t: &tok::Theme) -> El {
                 )
                 .child(
                     el()
+                        .key("search-preview-replace")
+                        .role("button")
+                        .label(s.t("search.preview_replace"))
+                        .h(24.0)
+                        .padding(9.0)
+                        .radius(5.0)
+                        .center()
+                        .fill(p.text.alpha(0.08))
+                        .hover_fill(p.text.alpha(0.14))
+                        .child(text(s.t("search.preview_replace")).font(type_::SECTION).color(t.text))
+                        .on_press(|s: &mut App| match s.build_replace_preview() {
+                            Some(pv) if !pv.rows.is_empty() => s.replace_preview = Some(pv),
+                            _ => s.note = s.t("search.preview_none").to_string(),
+                        }),
+                )
+                .child(
+                    el()
                         .key("search-replace-all")
                         .role("button")
                         .label(s.t("search.replace_all"))
@@ -276,5 +293,101 @@ pub(crate) fn search_view(s: &App, t: &tok::Theme) -> El {
             .scroll(ScrollSpec { stick_bottom: false })
             .child(list),
     );
+    crate::views::overlays::floating_layer(s, panel)
+}
+
+/// Diff-like preview of a project-wide replace: affected lines with old/new text, and
+/// Apply / Cancel actions. Opened from the search panel's Preview button.
+pub(crate) fn replace_preview_view(s: &App, t: &tok::Theme) -> El {
+    let Some(pv) = &s.replace_preview else { return el() };
+    let p = s.palette_colors();
+    let mut list = col().w_full().gap(2.0);
+    // Group rows by file with a small file header for readability.
+    let mut last_file = String::new();
+    for (i, item) in pv.rows.iter().enumerate() {
+        if item.rel != last_file {
+            last_file = item.rel.clone();
+            list = list.child(
+                row().key(format!("replace-preview-file-{i}")).w_full().items_center().gap(6.0).padding(4.0)
+                    .child(text(&item.rel).font(type_::LABEL).color(t.text)),
+            );
+        }
+        list = list.child(
+            col()
+                .key(format!("replace-preview-row-{i}"))
+                .w_full()
+                .gap(1.0)
+                .padding(5.0)
+                .radius(4.0)
+                .fill(t.card.alpha(0.55))
+                .child(text(format!("{}:{}", item.rel, item.line)).font(type_::MONO_CAPTION).color(p.accent))
+                .child(
+                    row().w_full().items_center().gap(6.0)
+                        .child(text("-").font(type_::MONO_CAPTION).color(p.error))
+                        .child(text(&item.before).font(type_::MONO_CAPTION).color(t.text_secondary)),
+                )
+                .child(
+                    row().w_full().items_center().gap(6.0)
+                        .child(text("+").font(type_::MONO_CAPTION).color(p.success))
+                        .child(text(&item.after).font(type_::MONO_CAPTION).color(t.text)),
+                ),
+        );
+    }
+    let summary = format!("{} {} · {} {}", pv.matches, s.t("search.affected"), pv.files, s.t("search.files_replaced"));
+    let list_h = (s.view_h.get() - 240.0).clamp(110.0, 300.0);
+    let panel = modal_card(620.0, t, s)
+        .key("replace-preview-panel")
+        .padding(12.0)
+        .gap(8.0)
+        .child(
+            row().w_full().items_center().justify_between()
+                .child(text(s.t("search.preview_title")).font(type_::BODY).color(t.text))
+                .child(text(summary).font(type_::SECTION).color(t.text_secondary)),
+        )
+        .child(
+            col()
+                .key("replace-preview-list")
+                .w_full()
+                .h(list_h)
+                .scroll(ScrollSpec { stick_bottom: false })
+                .child(list),
+        )
+        .child(
+            row().w_full().justify_end().gap(8.0)
+                .child(
+                    el()
+                        .key("replace-preview-cancel")
+                        .role("button")
+                        .label(s.t("search.preview_cancel"))
+                        .h(26.0)
+                        .padding(12.0)
+                        .radius(5.0)
+                        .center()
+                        .fill(p.text.alpha(0.07))
+                        .hover_fill(p.text.alpha(0.13))
+                        .child(text(s.t("search.preview_cancel")).font(type_::SECTION).color(t.text))
+                        .on_press(|s: &mut App| s.replace_preview = None),
+                )
+                .child(
+                    el()
+                        .key("replace-preview-apply")
+                        .role("button")
+                        .label(s.t("search.preview_apply"))
+                        .h(26.0)
+                        .padding(12.0)
+                        .radius(5.0)
+                        .center()
+                        .fill(p.accent)
+                        .child(text(s.t("search.preview_apply")).font(type_::SECTION).color(p.bg))
+                        .on_press(|s: &mut App| {
+                            s.replace_preview = None;
+                            let (m, f) = s.replace_in_project();
+                            if m > 0 {
+                                let note = format!("{} {m} {} · {f} {}", s.t("search.replaced"), s.t("search.affected"), s.t("search.files_replaced"));
+                                s.note = note;
+                            }
+                        }),
+                ),
+        );
     crate::views::overlays::floating_layer(s, panel)
 }

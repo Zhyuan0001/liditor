@@ -11,12 +11,11 @@ use rune::{El, ScrollSpec, Tx, col, el, row, text, text_input};
 use crate::app::App;
 
 pub(crate) fn settings_panel(s: &App, t: &tok::Theme, view_w: f32, view_h: f32) -> El {
-    use liditor_core::config::{MarkdownMode, StyleChoice};
+    use liditor_core::config::{BackgroundStyle, MarkdownMode, StyleChoice};
     use crate::app::SettingsCat;
 
     let p = s.palette_colors();
     let sf = s.surface_style();
-    let osg = s.os_glass.get();
     let q = s.settings_search.text.trim().to_lowercase();
     let searching = !q.is_empty();
     let hit = |cat: SettingsCat, keys: &[&'static str]| -> bool {
@@ -49,7 +48,7 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme, view_w: f32, view_h: f32) 
         let mut left = col().grow(1.0).shrink().min_w(0.0).gap(2.0)
             .child(text(&title).font(type_::LABEL).color(t.text));
         if !desc.is_empty() {
-            left = left.child(text(desc).font(type_::SECTION).color(t.text_secondary.alpha(0.85)));
+            left = left.child(text(desc).font(type_::SECTION).color(t.text_secondary.alpha(0.85)).wrap());
         }
         left
     };
@@ -245,8 +244,26 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme, view_w: f32, view_h: f32) 
         );
     let show_style = hit(SettingsCat::Appearance, &["settings.style", "style", "风格", "圆角", "现代", "方正", "classic", "modern", "rounded"]);
     let show_glass = hit(SettingsCat::Appearance, &["settings.glass", "glass", "磨砂", "玻璃", "特效", "性能", "模糊", "blur", "performance"]);
+    let show_glass_tuning = hit(
+        SettingsCat::Appearance,
+        &[
+            "settings.glass_tuning", "glass_tuning", "settings.glass_blur", "glass_blur", "settings.glass_tint", "glass_tint",
+            "settings.glass_highlight", "glass_highlight", "settings.glass_ambient", "glass_ambient", "模糊", "着色", "高光", "液态",
+            "liquid", "highlight", "tint", "blur", "强度", "玻璃", "磨砂", "特效",
+            "settings.glass_reset", "glass_reset", "恢复", "reset", "默认",
+            "settings.sidebar_opacity", "sidebar_opacity", "侧栏", "sidebar", "对比度", "不透明度", "透明度",
+        ],
+    );
+    let show_background = hit(
+        SettingsCat::Appearance,
+        &[
+            "settings.background", "background", "背景", "壁纸", "wallpaper", "极光", "日落", "海洋", "纯色", "图片", "image",
+            "aurora", "sunset", "ocean", "solid", "settings.background_image", "background_image", "背景图片", "压暗", "background_dim",
+            "玻璃", "磨砂", "个性化",
+        ],
+    );
     let show_vsync = hit(SettingsCat::Appearance, &["settings.vsync", "vsync", "垂直同步", "帧率", "fps", "刷新率", "120", "60", "frame rate"]);
-    let show_backdrop = hit(SettingsCat::Appearance, &["settings.window_backdrop", "window_backdrop", "亚克力", "acrylic", "mica", "透明", "窗口背景", "backdrop"]);
+    let show_backdrop = hit(SettingsCat::Appearance, &["settings.window_backdrop", "window_backdrop", "亚克力", "acrylic", "mica", "透明", "窗口背景", "backdrop", "磨砂", "玻璃"]);
     let show_accent = hit(SettingsCat::Appearance, &["settings.accent", "accent", "强调色", "配色", "颜色", "color"]);
     let show_file_icons = hit(SettingsCat::Appearance, &["settings.file_icons", "图标", "icon", "icons", "文件图标"]);
     let show_lang = hit(SettingsCat::Appearance, &["settings.language", "language", "语言", "中文", "english"]);
@@ -581,22 +598,218 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme, view_w: f32, view_h: f32) 
         ));
     }
     if show_backdrop {
-        glass_rows.push(row_toggle(
-            "set-window-backdrop",
-            s.t("settings.window_backdrop").to_string(),
-            s.t("settings.window_backdrop_desc").to_string(),
-            on_off(s.config.window_backdrop),
-            s.config.window_backdrop,
-            &|s: &mut App| {
-                s.config.window_backdrop = !s.config.window_backdrop;
-                s.persist("window_backdrop", if s.config.window_backdrop { "true" } else { "false" });
-                s.note = format!(
-                    "{}: {} — {}",
-                    s.t("settings.window_backdrop"),
-                    s.t(if s.config.window_backdrop { "settings.on" } else { "settings.off" }),
-                    s.t("settings.restart_hint")
-                );
-            },
+        let wb_on = s.config.window_backdrop;
+        let wb_title = s.t("settings.window_backdrop").to_string();
+        glass_rows.push(
+            row()
+                .key("set-window-backdrop")
+                .role("button")
+                .label(format!("{wb_title}: {}", on_off(wb_on)))
+                .w_full()
+                .min_h(40.0)
+                .items_center()
+                .gap(14.0)
+                .pl(12.0)
+                .pr(12.0)
+                .pt(6.0)
+                .pb(6.0)
+                .radius(if sf.modern { sf.radius_xs } else { 4.0 })
+                .fill(p.text.alpha(0.0))
+                .hover_fill(p.text.alpha(0.045))
+                .motion(rune::Spring::NONE)
+                .child(row_label(wb_title, s.t("settings.window_backdrop_desc").to_string()))
+                .child(switch(wb_on))
+                .on_press_tx(|s: &mut App, tx: &mut Tx| {
+                    s.config.window_backdrop = !s.config.window_backdrop;
+                    s.persist("window_backdrop", if s.config.window_backdrop { "true" } else { "false" });
+                    let live = s.config.window_backdrop && s.config.glass_effects && s.style == StyleChoice::Modern;
+                    tx.set_window_backdrop(if live { rune::WindowBackdrop::Acrylic } else { rune::WindowBackdrop::None });
+                    s.note = format!(
+                        "{}: {}",
+                        s.t("settings.window_backdrop"),
+                        s.t(if s.config.window_backdrop { "settings.on" } else { "settings.off" })
+                    );
+                }),
+        );
+    }
+    let glass_live = sf.modern && s.glass_on();
+    if glass_live && show_glass_tuning {
+        let blur = s.config.glass_blur;
+        glass_rows.push(glass_slider_row(
+            "set-glass-blur",
+            s.t("settings.glass_blur").to_string(),
+            s.t("settings.glass_blur_desc").to_string(),
+            blur,
+            liditor_core::config::GLASS_BLUR_RANGE.0,
+            liditor_core::config::GLASS_BLUR_RANGE.1,
+            format!("{blur:.0} pt"),
+            &p,
+            t,
+            sf,
+            apply_glass_blur,
+        ));
+        let tint = s.config.glass_tint;
+        glass_rows.push(glass_slider_row(
+            "set-glass-tint",
+            s.t("settings.glass_tint").to_string(),
+            s.t("settings.glass_tint_desc").to_string(),
+            tint,
+            liditor_core::config::GLASS_TINT_RANGE.0,
+            liditor_core::config::GLASS_TINT_RANGE.1,
+            format!("{:.0}%", tint * 100.0),
+            &p,
+            t,
+            sf,
+            apply_glass_tint,
+        ));
+        let hl = s.config.glass_highlight;
+        glass_rows.push(glass_slider_row(
+            "set-glass-highlight",
+            s.t("settings.glass_highlight").to_string(),
+            s.t("settings.glass_highlight_desc").to_string(),
+            hl,
+            liditor_core::config::GLASS_HIGHLIGHT_RANGE.0,
+            liditor_core::config::GLASS_HIGHLIGHT_RANGE.1,
+            format!("{:.0}%", hl * 100.0),
+            &p,
+            t,
+            sf,
+            apply_glass_highlight,
+        ));
+        let side = s.config.sidebar_opacity;
+        glass_rows.push(glass_slider_row(
+            "set-sidebar-opacity",
+            s.t("settings.sidebar_opacity").to_string(),
+            s.t("settings.sidebar_opacity_desc").to_string(),
+            side,
+            liditor_core::config::SIDEBAR_OPACITY_RANGE.0,
+            liditor_core::config::SIDEBAR_OPACITY_RANGE.1,
+            format!("{:.0}%", side * 100.0),
+            &p,
+            t,
+            sf,
+            apply_sidebar_opacity,
+        ));
+    }
+    if sf.modern && show_background {
+        let hexc = |h: &str| rune::color::hex(h).unwrap_or(p.accent);
+        let presets_def: [(BackgroundStyle, &str, &'static str, rune::Color, rune::Color, rune::Color); 5] = [
+            (BackgroundStyle::Aurora, "set-bg-aurora", "settings.bg_aurora", p.accent, p.control, p.success),
+            (BackgroundStyle::Sunset, "set-bg-sunset", "settings.bg_sunset", hexc("#FF7A45"), hexc("#FF3D81"), hexc("#8B5CF6")),
+            (BackgroundStyle::Ocean, "set-bg-ocean", "settings.bg_ocean", hexc("#22D3EE"), hexc("#2563EB"), hexc("#14B8A6")),
+            (BackgroundStyle::Solid, "set-bg-solid", "settings.bg_solid", p.bg, p.bg, p.bg),
+            (BackgroundStyle::Image, "set-bg-image", "settings.bg_image", hexc("#6366F1"), hexc("#EC4899"), hexc("#F59E0B")),
+        ];
+        let mut presets = row().w_full().gap(6.0);
+        for (style, key, label_key, c1, c2, c3) in presets_def {
+            let active = s.config.background == style;
+            let sw_radius = if sf.modern { sf.radius_xs } else { 2.0 };
+            let swatch = if style == BackgroundStyle::Solid {
+                el().w_full().h(30.0).radius(sw_radius).fill(p.bg).border(1.0, p.text.alpha(0.18))
+            } else if style == BackgroundStyle::Image {
+                el().w_full().h(30.0).radius(sw_radius)
+                    .linear_gradient(0.85, [(0.0, c1), (0.5, c2), (1.0, c3)])
+                    .border(1.0, p.text.alpha(0.10))
+            } else {
+                el().w_full().h(30.0).radius(sw_radius)
+                    .linear_gradient(0.85, [(0.0, c1), (0.5, c2), (1.0, c3)])
+                    .border(1.0, p.text.alpha(0.10))
+            };
+            let mut card = col()
+                .key(key)
+                .role("button")
+                .label(s.t(label_key))
+                .grow(1.0)
+                .gap(5.0)
+                .padding(5.0)
+                .radius(if sf.modern { sf.radius_xs + 2.0 } else { 4.0 })
+                .fill(if active { p.accent.alpha(if p.dark { 0.14 } else { 0.09 }) } else if sf.modern { p.text.alpha(0.035) } else { t.control_off })
+                .border(if active { 1.5 } else { 1.0 }, if active { p.accent } else { p.text.alpha(0.08) })
+                .hover_fill(if active { p.accent.alpha(if p.dark { 0.18 } else { 0.12 }) } else { p.text.alpha(0.07) })
+                .motion(rune::Spring::NONE)
+                .child(swatch)
+                .child(text(s.t(label_key)).font(type_::SECTION).color(if active { p.accent } else { t.text_secondary }))
+                .on_press(move |s: &mut App| {
+                    s.config.background = style;
+                    s.persist("background", style.name());
+                });
+            if sf.modern {
+                card = card.continuous_corners();
+            }
+            presets = presets.child(card);
+        }
+        let bg_desc = if s.config.background == BackgroundStyle::Image && s.bg_image.is_none() {
+            format!("{} {}", s.t("settings.background_desc"), s.t("settings.background_image_hint"))
+        } else {
+            s.t("settings.background_desc").to_string()
+        };
+        glass_rows.push(block(s.t("settings.background").to_string(), bg_desc, presets));
+        let img_input = text_input(&s.bg_image_input, type_::MONO_CAPTION)
+            .key("set-background-image")
+            .single_line()
+            .w_full()
+            .h(28.0)
+            .px(9.0)
+            .radius(if sf.modern { sf.radius_xs } else { 4.0 })
+            .fill(if sf.modern { p.bg.alpha(if p.dark { 0.45 } else { 0.60 }) } else { t.bg })
+            .border(1.0, p.text.alpha(if sf.modern { 0.12 } else { 0.18 }))
+            .focus_border(p.accent)
+            .color(t.text)
+            .placeholder(s.t("settings.background_image_ph"), t.text_secondary)
+            .on_edit(|s: &mut App| &mut s.bg_image_input)
+            .on_input_change(|s: &mut App, _tx: &mut Tx| {
+                let v = s.bg_image_input.text.trim().to_string();
+                s.config.background_image = (!v.is_empty()).then(|| v.clone());
+                s.persist("background_image", &v);
+                if !v.is_empty() && s.config.background != BackgroundStyle::Image {
+                    s.config.background = BackgroundStyle::Image;
+                    s.persist("background", "image");
+                }
+                s.reload_background_image();
+            });
+        glass_rows.push(block(
+            s.t("settings.background_image").to_string(),
+            s.t("settings.background_image_desc").to_string(),
+            img_input,
+        ));
+        let dim = s.config.background_dim;
+        glass_rows.push(glass_slider_row(
+            "set-bg-dim",
+            s.t("settings.background_dim").to_string(),
+            s.t("settings.background_dim_desc").to_string(),
+            dim,
+            liditor_core::config::BACKGROUND_DIM_RANGE.0,
+            liditor_core::config::BACKGROUND_DIM_RANGE.1,
+            format!("{:.0}%", dim * 100.0),
+            &p,
+            t,
+            sf,
+            apply_background_dim,
+        ));
+        let amb = s.config.glass_ambient;
+        glass_rows.push(glass_slider_row(
+            "set-glass-ambient",
+            s.t("settings.glass_ambient").to_string(),
+            s.t("settings.glass_ambient_desc").to_string(),
+            amb,
+            liditor_core::config::GLASS_AMBIENT_RANGE.0,
+            liditor_core::config::GLASS_AMBIENT_RANGE.1,
+            format!("{:.0}%", amb * 100.0),
+            &p,
+            t,
+            sf,
+            apply_glass_ambient,
+        ));
+    }
+    if sf.modern && (show_glass_tuning || show_background) {
+        let reset_label = s.t("settings.glass_reset").to_string();
+        glass_rows.push(row_with(
+            s.t("settings.glass_reset").to_string(),
+            String::new(),
+            ghost_button("set-glass-reset", reset_label, &|s: &mut App| {
+                s.reset_glass_defaults();
+                s.note = s.t("settings.glass_reset_done").to_string();
+            }),
         ));
     }
     if show_vsync {
@@ -737,28 +950,48 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme, view_w: f32, view_h: f32) 
                         ),
                 );
             }
+            let toggle_label = s.t(if s.fonts_expanded { "settings.local_fonts_hide" } else { "settings.local_fonts_show" });
+            let mut fonts_content = col().w_full().gap(6.0);
+            if s.fonts_expanded {
+                fonts_content = fonts_content.child(col().w_full().h(112.0).scroll(ScrollSpec { stick_bottom: false }).child(fonts_list));
+            }
+            fonts_content = fonts_content.child(
+                row().w_full().justify_start().gap(6.0)
+                    .child(
+                        el()
+                            .key("font-local-toggle")
+                            .role("button")
+                            .label(toggle_label)
+                            .h(26.0)
+                            .px(10.0)
+                            .center()
+                            .radius(if sf.modern { sf.radius_xs } else { 4.0 })
+                            .fill(if sf.modern { p.text.alpha(0.06) } else { t.control_off })
+                            .hover_fill(if sf.modern { p.text.alpha(0.12) } else { t.hover })
+                            .motion(rune::Spring::NONE)
+                            .child(text(toggle_label).font(type_::SECTION).color(t.text))
+                            .on_press(|s: &mut App| s.fonts_expanded = !s.fonts_expanded),
+                    )
+                    .child(
+                        el()
+                            .key("font-clear-custom")
+                            .role("button")
+                            .label(s.t("settings.font_clear"))
+                            .h(26.0)
+                            .px(10.0)
+                            .center()
+                            .radius(if sf.modern { sf.radius_xs } else { 4.0 })
+                            .fill(if sf.modern { p.text.alpha(0.06) } else { t.control_off })
+                            .hover_fill(if sf.modern { p.text.alpha(0.12) } else { t.hover })
+                            .motion(rune::Spring::NONE)
+                            .child(text(s.t("settings.font_clear")).font(type_::SECTION).color(t.text_secondary))
+                            .on_press_tx(|s: &mut App, tx: &mut Tx| s.set_font_preset(s.mono, tx)),
+                    ),
+            );
             font_rows.push(block(
                 format!("{} ({})", s.t("settings.local_fonts"), s.local_fonts.len()),
                 String::new(),
-                col().w_full().gap(6.0)
-                    .child(col().w_full().h(112.0).scroll(ScrollSpec { stick_bottom: false }).child(fonts_list))
-                    .child(
-                        row().w_full().justify_start().child(
-                            el()
-                                .key("font-clear-custom")
-                                .role("button")
-                                .label(s.t("settings.font_clear"))
-                                .h(26.0)
-                                .px(10.0)
-                                .center()
-                                .radius(if sf.modern { sf.radius_xs } else { 4.0 })
-                                .fill(if sf.modern { p.text.alpha(0.06) } else { t.control_off })
-                                .hover_fill(if sf.modern { p.text.alpha(0.12) } else { t.hover })
-                                .motion(rune::Spring::NONE)
-                                .child(text(s.t("settings.font_clear")).font(type_::SECTION).color(t.text_secondary))
-                                .on_press_tx(|s: &mut App, tx: &mut Tx| s.set_font_preset(s.mono, tx)),
-                        ),
-                    ),
+                fonts_content,
             ));
         }
         if let Some(sec) = section(s.t("settings.font").to_string(), String::new(), font_rows) {
@@ -774,7 +1007,7 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme, view_w: f32, view_h: f32) 
             "settings.tree_sort", "sort", "排序", "settings.tree_details", "details", "详情", "文件树", "大小", "size",
         ],
     );
-    let show_behavior = hit(SettingsCat::Editor, &["settings.editor", "settings.behavior", "behavior", "行为", "vim", "wrap", "editor"]);
+    let show_behavior = hit(SettingsCat::Editor, &["settings.editor", "settings.behavior", "behavior", "行为", "vim", "wrap", "editor", "settings.snippets", "snippets", "片段"]);
     let show_tab = hit(SettingsCat::Editor, &["settings.tab_width", "tab", "制表符"]);
     let show_save = hit(
         SettingsCat::Editor,
@@ -814,6 +1047,17 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme, view_w: f32, view_h: f32) 
                 s.vim = !s.vim;
                 s.vim_mode = if s.vim { crate::vim_ops::VimMode::Normal } else { crate::vim_ops::VimMode::Insert };
                 s.persist("vim", if s.vim { "true" } else { "false" });
+            },
+        ));
+        edit_rows.push(row_toggle(
+            "set-snippets",
+            s.t("settings.snippets").to_string(),
+            s.t("settings.snippets_desc").to_string(),
+            on_off(s.config.snippets),
+            s.config.snippets,
+            &|s: &mut App| {
+                s.config.snippets = !s.config.snippets;
+                s.persist("snippets", if s.config.snippets { "true" } else { "false" });
             },
         ));
     }
@@ -1651,27 +1895,32 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme, view_w: f32, view_h: f32) 
     let modal_y = ((view_h - modal_h) * 0.5).max(0.0);
     let nav_w = if modal_w < 640.0 { 136.0 } else { 184.0 };
     let glass = sf.modern && s.glass_on();
+    let panel_radius = if sf.modern { sf.radius + 4.0 } else { 8.0 };
     let mut panel = col()
         .key("settings")
         .absolute(modal_x, modal_y)
         .w(modal_w)
         .h(modal_h)
-        .radius(if sf.modern { sf.radius + 4.0 } else { 8.0 })
-        .fill(if glass { p.surface.alpha(if osg { 0.46 } else { 0.60 }) } else if sf.modern { p.surface } else { t.card })
-        .border(1.0, if sf.modern { p.text.alpha(if glass { 0.24 } else { 0.10 }) } else { t.card_border })
-        .shadow(if glass { 34.0 } else { 20.0 }, if glass { 72.0 } else { 40.0 }, liditor_ui::theme::shadow(&p))
-        .instant_changes();
-    if sf.modern {
-        panel = panel.continuous_corners();
-        if glass {
-            panel = panel.backdrop_blur(sf.blur * 1.7).child(crate::views::glass_sheen(&p, sf.radius + 4.0));
-        }
-    }
+        .radius(panel_radius);
+    panel = crate::views::glass_card(
+        panel,
+        s,
+        &p,
+        panel_radius,
+        p.surface,
+        0.66,
+        1.7,
+        if glass { 34.0 } else { 20.0 },
+        if glass { 72.0 } else { 40.0 },
+        t.card,
+        t.card_border,
+    )
+    .instant_changes();
 
     // ---- left navigation column
     let mut nav = col().w(nav_w).h_full().shrink().padding(14.0).gap(3.0);
     nav = if sf.modern {
-        nav.fill(p.bg.alpha(if glass { if osg { 0.20 } else { 0.26 } } else { 0.35 }))
+        nav.fill(p.bg.alpha(if glass { s.glass_fill_alpha(0.26) } else { 0.35 }))
     } else {
         nav.fill(t.bg)
     };
@@ -1797,4 +2046,130 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme, view_w: f32, view_h: f32) 
 
     panel
         .child(row().w_full().h_full().items_stretch().child(nav).child(el().w(1.0).h_full().fill(p.text.alpha(if sf.modern { 0.08 } else { 0.15 }))).child(content.grow(1.0)))
+}
+
+/// A labelled glass tuning row: title/description on the left, a draggable slider track and the
+/// current formatted value on the right. Dragging updates the config live as you move.
+#[allow(clippy::too_many_arguments)]
+fn glass_slider_row(
+    key: &str,
+    title: String,
+    desc: String,
+    value: f32,
+    min: f32,
+    max: f32,
+    shown: String,
+    p: &liditor_ui::theme::Palette,
+    t: &tok::Theme,
+    sf: liditor_ui::theme::Surface,
+    apply: fn(&mut App, f32),
+) -> El {
+    const TRACK_W: f32 = 150.0;
+    let span = (max - min).max(1e-4);
+    let frac = ((value - min) / span).clamp(0.0, 1.0);
+    let mut track = el()
+        .key(key)
+        .role("slider")
+        .label(format!("{title}: {shown}"))
+        .w(TRACK_W)
+        .h(22.0)
+        .child(el().pin(Some(0.0), Some(9.0), Some(0.0), None).h(4.0).radius(2.0).fill(p.text.alpha(0.14)))
+        .child(el().pin(Some(0.0), Some(9.0), None, None).w((frac * TRACK_W).max(0.0)).h(4.0).radius(2.0).fill(p.accent))
+        .child(
+            el()
+                .pin(Some((frac * TRACK_W - 7.0).clamp(0.0, TRACK_W - 14.0)), Some(4.0), None, None)
+                .size(14.0, 14.0)
+                .radius(7.0)
+                .fill(p.accent)
+                .border(2.0, p.surface),
+        )
+        .on_drag(move |s: &mut App, d: &mut rune::Drag, _tx: &mut Tx| {
+            let denom = TRACK_W * s.view_scale.get().max(0.01);
+            match d.phase {
+                rune::Phase::Down => d.data = value,
+                rune::Phase::Move => {
+                    let v = (d.data + d.dx / denom * span).clamp(min, max);
+                    apply(s, v);
+                }
+                rune::Phase::Up => {}
+            }
+        });
+    if sf.modern {
+        track = track.continuous_corners();
+    }
+    let ctl = row().items_center().gap(10.0)
+        .child(track)
+        .child(el().w(48.0).justify_end().child(text(shown).font(type_::SECTION).color(t.text_secondary)));
+    row()
+        .w_full()
+        .min_h(40.0)
+        .items_center()
+        .gap(14.0)
+        .pl(12.0)
+        .pr(12.0)
+        .pt(6.0)
+        .pb(6.0)
+        .child(
+            col()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .gap(2.0)
+                .child(text(&title).font(type_::LABEL).color(t.text))
+                .child(text(desc).font(type_::SECTION).color(t.text_secondary.alpha(0.85)).wrap()),
+        )
+        .child(ctl)
+}
+
+fn apply_glass_blur(s: &mut App, v: f32) {
+    let v = v.round().clamp(liditor_core::config::GLASS_BLUR_RANGE.0, liditor_core::config::GLASS_BLUR_RANGE.1);
+    if (s.config.glass_blur - v).abs() > 1e-3 {
+        s.config.glass_blur = v;
+        s.persist("glass_blur", &format!("{v:.1}"));
+    }
+}
+
+fn apply_glass_tint(s: &mut App, v: f32) {
+    let v = (v * 100.0).round() / 100.0;
+    let v = v.clamp(liditor_core::config::GLASS_TINT_RANGE.0, liditor_core::config::GLASS_TINT_RANGE.1);
+    if (s.config.glass_tint - v).abs() > 1e-3 {
+        s.config.glass_tint = v;
+        s.persist("glass_tint", &format!("{v:.2}"));
+    }
+}
+
+fn apply_glass_highlight(s: &mut App, v: f32) {
+    let v = (v * 100.0).round() / 100.0;
+    let v = v.clamp(liditor_core::config::GLASS_HIGHLIGHT_RANGE.0, liditor_core::config::GLASS_HIGHLIGHT_RANGE.1);
+    if (s.config.glass_highlight - v).abs() > 1e-3 {
+        s.config.glass_highlight = v;
+        s.persist("glass_highlight", &format!("{v:.2}"));
+    }
+}
+
+fn apply_glass_ambient(s: &mut App, v: f32) {
+    let v = (v * 100.0).round() / 100.0;
+    let v = v.clamp(liditor_core::config::GLASS_AMBIENT_RANGE.0, liditor_core::config::GLASS_AMBIENT_RANGE.1);
+    if (s.config.glass_ambient - v).abs() > 1e-3 {
+        s.config.glass_ambient = v;
+        s.persist("glass_ambient", &format!("{v:.2}"));
+    }
+}
+
+fn apply_sidebar_opacity(s: &mut App, v: f32) {
+    let v = (v * 100.0).round() / 100.0;
+    let v = v.clamp(liditor_core::config::SIDEBAR_OPACITY_RANGE.0, liditor_core::config::SIDEBAR_OPACITY_RANGE.1);
+    if (s.config.sidebar_opacity - v).abs() > 1e-3 {
+        s.config.sidebar_opacity = v;
+        s.persist("sidebar_opacity", &format!("{v:.2}"));
+    }
+}
+
+fn apply_background_dim(s: &mut App, v: f32) {
+    let v = (v * 100.0).round() / 100.0;
+    let v = v.clamp(liditor_core::config::BACKGROUND_DIM_RANGE.0, liditor_core::config::BACKGROUND_DIM_RANGE.1);
+    if (s.config.background_dim - v).abs() > 1e-3 {
+        s.config.background_dim = v;
+        s.persist("background_dim", &format!("{v:.2}"));
+    }
 }

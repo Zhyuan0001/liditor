@@ -143,7 +143,7 @@ pub(crate) fn top_bar(s: &App, t: &tok::Theme, insets: rune::ChromeInsets) -> El
         .pr(8.0 + insets.trailing)
         .window_drag();
     bar = if sf.modern && s.glass_on() {
-        bar.fill(p.bg.alpha(if s.os_glass.get() { 0.24 } else { 0.42 })).backdrop_blur(sf.blur * 1.35).border_sides([0.0, 1.0, 1.0, 1.0], p.text.alpha(0.16))
+        bar.fill(p.bg.alpha(s.glass_fill_alpha(0.42))).backdrop_blur(s.glass_sigma(1.35)).border_sides([0.0, 1.0, 1.0, 1.0], p.text.alpha(0.16))
     } else if sf.modern {
         bar.fill(p.surface).border_sides([0.0, 0.0, 1.0, 0.0], p.text.alpha(0.08))
     } else {
@@ -174,7 +174,7 @@ fn tab(s: &App, i: usize, t: &tok::Theme) -> El {
     let on = i == s.active;
     let p = s.palette_colors();
     let sf = s.surface_style();
-    let active_fill = if sf.modern && s.glass_on() { p.bg.alpha(if s.os_glass.get() { 0.58 } else { 0.68 }) } else { p.bg };
+    let active_fill = if sf.modern && s.glass_on() { p.bg.alpha(s.glass_fill_alpha(0.68)) } else { p.bg };
     let mut dot = el()
         .size(6.0, 6.0)
         .radius(3.0)
@@ -310,9 +310,28 @@ pub(crate) fn tab_bar(s: &App, t: &tok::Theme) -> El {
             .child(el().w(1.0).h(18.0).fill(p.text.alpha(0.08)));
     }
     actions = actions.child(new_tab).child(split_right).child(split_down);
-    let mut bar = row().key("tab-bar").w_full().h(TAB_H).items_center().gap(2.0).pl(0.0).pr(6.0);
+    // Sidebar expand/collapse lives in the tab row (Winc layout): when the sidebar is closed no
+    // chrome remains on the left, and this button stays put to bring it back.
+    let sidebar_label = s.t(if s.sidebar_open { "sidebar.collapse" } else { "sidebar.expand" });
+    let sidebar_tip = s.t(if s.sidebar_open { "sidebar.collapse_tip" } else { "sidebar.expand_tip" });
+    let sidebar_toggle = el()
+        .key("sidebar-toggle")
+        .role("button")
+        .label(sidebar_label)
+        .size(26.0, 26.0)
+        .radius(if sf.modern { sf.radius_xs } else { 4.0 })
+        .center()
+        .fill(if s.sidebar_open { p.text.alpha(0.08) } else { p.text.alpha(0.0) })
+        .hover_fill(p.text.alpha(0.13))
+        .motion(rune::Spring::NONE)
+        .child(rune::icon(&liditor_ui::icons::SIDEBAR, 15.0).color(if s.sidebar_open { p.accent } else { t.text_secondary }))
+        .help(sidebar_tip.to_string())
+        .on_press(|s: &mut App| s.sidebar_open = !s.sidebar_open);
+    let mut bar = row().key("tab-bar").w_full().h(TAB_H).items_center().gap(3.0).pl(4.0).pr(6.0)
+        .child(sidebar_toggle)
+        .child(el().w(1.0).h(18.0).fill(p.text.alpha(0.06)));
     bar = if sf.modern && s.glass_on() {
-        bar.fill(p.tab_bar.alpha(if s.os_glass.get() { 0.20 } else { 0.42 })).backdrop_blur(sf.blur * 1.35).border_sides([0.0, 0.0, 1.0, 0.0], p.text.alpha(0.12))
+        bar.fill(p.tab_bar.alpha(s.glass_fill_alpha(0.42))).backdrop_blur(s.glass_sigma(1.35)).border_sides([0.0, 0.0, 1.0, 0.0], p.text.alpha(0.12))
     } else if sf.modern {
         bar.fill(p.tab_bar).border_sides([0.0, 0.0, 1.0, 0.0], p.text.alpha(0.06))
     } else {
@@ -390,13 +409,10 @@ pub(crate) fn status_bar(s: &App, t: &tok::Theme, line: usize, column: usize, se
             left = left.child(status_chip_colored("status-branch", &format!("⎇ {branch}"), t.text_secondary, t, |s: &mut App| { s.sidebar_tab = crate::views::sidebar::SidebarTab::SourceControl; s.sidebar_open = true; }));
         }
     }
-    if !s.note.is_empty() {
-        left = left.child(text(&s.note).font(type_::SECTION).color(p.info));
-    }
     let Some(d) = s.docs.get(s.active) else {
         let mut bar = row().w_full().h(STATUS_H).items_center().justify_between().padding(6.0).gap(4.0);
         bar = if sf.modern && s.glass_on() {
-            bar.fill(p.surface.alpha(if s.os_glass.get() { 0.34 } else { 0.72 })).border_sides([1.0, 0.0, 0.0, 0.0], p.text.alpha(0.14))
+            bar.fill(p.surface.alpha(s.glass_fill_alpha(0.72))).border_sides([1.0, 0.0, 0.0, 0.0], p.text.alpha(0.14))
         } else if sf.modern {
             bar.fill(p.surface).border_sides([1.0, 0.0, 0.0, 0.0], p.text.alpha(0.06))
         } else {
@@ -487,7 +503,7 @@ pub(crate) fn status_bar(s: &App, t: &tok::Theme, line: usize, column: usize, se
 
     let mut bar = row().w_full().h(STATUS_H).items_center().justify_between().padding(6.0).gap(4.0);
     bar = if sf.modern && s.glass_on() {
-        bar.fill(p.surface.alpha(if s.os_glass.get() { 0.34 } else { 0.72 })).border_sides([1.0, 0.0, 0.0, 0.0], p.text.alpha(0.14))
+        bar.fill(p.surface.alpha(s.glass_fill_alpha(0.72))).border_sides([1.0, 0.0, 0.0, 0.0], p.text.alpha(0.14))
     } else if sf.modern {
         bar.fill(p.surface).border_sides([1.0, 0.0, 0.0, 0.0], p.text.alpha(0.06))
     } else {
@@ -499,7 +515,7 @@ pub(crate) fn status_bar(s: &App, t: &tok::Theme, line: usize, column: usize, se
 /// Invisible click-catcher that closes the path popover.
 pub(crate) fn path_menu_scrim(s: &App) -> El {
     if !s.path_menu {
-        return el().w(0.0).h(0.0);
+        return el().key("path-menu-scrim-idle").w(0.0).h(0.0).transition(rune::Transition::none());
     }
     el()
         .key("path-menu-scrim")
@@ -507,6 +523,7 @@ pub(crate) fn path_menu_scrim(s: &App) -> El {
         .w_full()
         .h_full()
         .fill(oklcha(0.0, 0.0, 0.0, 0.001))
+        .transition(rune::Transition::none())
         .on_press(|s: &mut App| s.path_menu = false)
 }
 
@@ -514,29 +531,21 @@ pub(crate) fn path_menu_scrim(s: &App) -> El {
 /// (workspace, folders, file, current symbol) and path actions.
 pub(crate) fn path_menu_overlay(s: &App, t: &tok::Theme) -> El {
     if !s.path_menu {
-        return el().w(0.0).h(0.0);
+        return el().key("path-menu-idle").w(0.0).h(0.0).transition(rune::Transition::none());
     }
     let Some(d) = s.docs.get(s.active) else {
-        return el().w(0.0).h(0.0);
+        return el().key("path-menu-idle").w(0.0).h(0.0).transition(rune::Transition::none());
     };
     let p = s.palette_colors();
     let sf = s.surface_style();
+    let radius = if sf.modern { sf.radius } else { 8.0 };
     let mut panel = col()
         .key("path-menu")
         .w(400.0)
         .padding(7.0)
         .gap(1.0)
-        .radius(if sf.modern { sf.radius } else { 8.0 })
-        .fill(if sf.modern && s.glass_on() { p.surface.alpha(if s.os_glass.get() { 0.54 } else { 0.64 }) } else if sf.modern { p.surface } else { t.card })
-        .border(1.0, if sf.modern { p.text.alpha(0.22) } else { t.card_border })
-        .shadow(22.0, 48.0, liditor_ui::theme::shadow(&p))
-        .instant_changes();
-    if sf.modern {
-        panel = panel.continuous_corners();
-        if s.glass_on() {
-            panel = panel.backdrop_blur(sf.blur * 1.5).child(crate::views::glass_sheen(&p, sf.radius));
-        }
-    }
+        .radius(radius);
+    panel = crate::views::glass_card(panel, s, &p, radius, p.surface, 0.70, 1.5, 22.0, 48.0, t.card, t.card_border).instant_changes();
     panel = panel.child(
         row().w_full().justify_between().items_center().padding(4.0)
             .child(text(s.t("status.path_label")).font(type_::SECTION).color(t.text_secondary))
@@ -728,7 +737,7 @@ pub(crate) fn path_menu_overlay(s: &App, t: &tok::Theme) -> El {
 /// The open menu as a floating vertical panel under its button.
 pub(crate) fn menu_overlay(s: &App, t: &tok::Theme, insets: rune::ChromeInsets) -> El {
     let Some(menu) = s.menu else {
-        return el().w(0.0).h(0.0);
+        return el().key("menu-overlay-idle").w(0.0).h(0.0).transition(rune::Transition::none());
     };
     let x = menu_x(menu, s.lang, insets.leading);
     menu_panel(s, t).absolute(x, TOP_H)
@@ -738,13 +747,15 @@ pub(crate) fn menu_overlay(s: &App, t: &tok::Theme, insets: rune::ChromeInsets) 
 /// stays invisible while still being hit-tested.
 pub(crate) fn menu_scrim(s: &App) -> El {
     if s.menu.is_none() {
-        return el().w(0.0).h(0.0);
+        return el().key("menu-scrim-idle").w(0.0).h(0.0).transition(rune::Transition::none());
     }
     el()
+        .key("menu-scrim")
         .absolute(0.0, TOP_H)
         .w_full()
         .h_full()
         .fill(oklcha(0.0, 0.0, 0.0, 0.001))
+        .transition(rune::Transition::none())
         .on_press(|s: &mut App| s.menu = None)
 }
 
@@ -752,21 +763,13 @@ fn menu_panel(s: &App, t: &tok::Theme) -> El {
     let Some(menu) = s.menu else { return el().w(0.0).h(0.0) };
     let sf = s.surface_style();
     let p = s.palette_colors();
+    let radius = if sf.modern { sf.radius } else { 8.0 };
     let mut panel = col()
         .key("menu-panel")
         .w(252.0)
         .padding(if sf.modern { 7.0 } else { 5.0 })
-        .radius(if sf.modern { sf.radius } else { 8.0 })
-        .fill(if sf.modern && s.glass_on() { p.surface.alpha(if s.os_glass.get() { 0.54 } else { 0.64 }) } else if sf.modern { p.surface } else { t.card })
-        .border(1.0, if sf.modern { p.text.alpha(0.22) } else { t.card_border })
-        .shadow(22.0, 48.0, liditor_ui::theme::shadow(&p))
-        .instant_changes();
-    if sf.modern {
-        panel = panel.continuous_corners();
-        if s.glass_on() {
-            panel = panel.backdrop_blur(sf.blur * 1.5).child(crate::views::glass_sheen(&p, sf.radius));
-        }
-    }
+        .radius(radius);
+    panel = crate::views::glass_card(panel, s, &p, radius, p.surface, 0.70, 1.5, 22.0, 48.0, t.card, t.card_border).instant_changes();
     for row_item in menu::rows(menu) {
         match row_item {
             Row::Sep => {

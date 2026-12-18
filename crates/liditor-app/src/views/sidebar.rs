@@ -110,25 +110,24 @@ fn tab_button(s: &App, tab: SidebarTab, t: &tok::Theme) -> El {
     let p = s.palette_colors();
     let sf = s.surface_style();
     let label = s.t(tab.label_key());
-    let mut e = el()
+    let mut e = col()
         .key(format!("side-tab-{}", tab.id()))
         .role("button")
         .label(label)
-        .h(22.0)
-        .grow(1.0)
+        .h(30.0)
+        .justify_end()
+        .gap(4.0)
+        .px(7.0)
+        .pt(5.0)
         .radius(if sf.modern { sf.radius_xs } else { 4.0 })
-        .center()
-        .fill(if active { p.text.alpha(0.10) } else { p.text.alpha(0.0) })
-        .hover_fill(p.text.alpha(0.07))
+        .fill(p.text.alpha(0.0))
+        .hover_fill(p.text.alpha(0.045))
         .motion(rune::Spring::NONE)
         .child(text(label).font(type_::SECTION).color(if active { p.accent } else { t.text_secondary }))
+        .child(el().w_full().h(2.0).radius(1.0).fill(if active { p.accent } else { p.accent.alpha(0.0) }))
         .on_press(move |s: &mut App| {
-            if s.sidebar_tab == tab && s.sidebar_open {
-                s.sidebar_tab = tab;
-            } else {
-                s.sidebar_tab = tab;
-                s.sidebar_open = true;
-            }
+            s.sidebar_tab = tab;
+            s.sidebar_open = true;
         });
     if sf.modern {
         e = e.continuous_corners();
@@ -155,73 +154,12 @@ where
         .on_press_tx(f)
 }
 
-/// The slim activity rail at the far left (Explorer / Outline / Source Control). It stays
-/// visible when the sidebar is collapsed so the sidebar can always be reopened from there.
-pub(crate) fn activity_rail(s: &App, t: &tok::Theme) -> El {
-    let p = s.palette_colors();
-    let sf = s.surface_style();
-    let entries: [(&str, SidebarTab, &'static rune::Icon, &'static str); 3] = [
-        ("rail-explorer", SidebarTab::Explorer, &liditor_ui::icons::SIDEBAR, "rail.explorer"),
-        ("rail-outline", SidebarTab::Outline, &liditor_ui::icons::OUTLINE, "rail.outline"),
-        ("rail-scm", SidebarTab::SourceControl, &liditor_ui::icons::BRANCH, "rail.scm"),
-    ];
-    let mut rail = col().key("activity-rail").w(36.0).h_full().items_center().pt(6.0).gap(4.0);
-    rail = if sf.modern && s.glass_on() {
-        rail.fill(p.bg.alpha(if s.os_glass.get() { 0.22 } else { 0.40 })).backdrop_blur(sf.blur * 1.45).border_sides([0.0, 0.0, 1.0, 0.0], p.text.alpha(0.12))
-    } else if sf.modern {
-        rail.fill(p.bg).border_sides([0.0, 0.0, 1.0, 0.0], p.text.alpha(0.07))
-    } else {
-        rail.fill(t.card).border_sides([0.0, 0.0, 1.0, 0.0], t.card_border)
-    };
-    for (key, tab, glyph, help_key) in entries {
-        let active = s.sidebar_open && s.sidebar_tab == tab;
-        let mut btn = el()
-            .key(key)
-            .role("button")
-            .label(s.t(help_key))
-            .size(32.0, 32.0)
-            .radius(if sf.modern { sf.radius_xs } else { 4.0 })
-            .center()
-            .fill(if active { p.accent.alpha(if p.dark { 0.18 } else { 0.12 }) } else { p.text.alpha(0.0) })
-            .hover_fill(if active { p.accent.alpha(if p.dark { 0.24 } else { 0.16 }) } else { p.text.alpha(0.08) })
-            .motion(rune::Spring::NONE)
-            .child(rune::icon(glyph, 17.0).color(if active { p.accent } else { t.text_secondary }))
-            .help(s.t(help_key).to_string())
-            .on_press(move |s: &mut App| {
-                if s.sidebar_open && s.sidebar_tab == tab {
-                    s.sidebar_open = false;
-                } else {
-                    s.sidebar_tab = tab;
-                    s.sidebar_open = true;
-                }
-            });
-        if sf.modern {
-            btn = btn.continuous_corners();
-        }
-        rail = rail.child(btn);
-    }
-    rail
-}
-
 pub(crate) fn sidebar(s: &App, t: &tok::Theme, width: f32) -> El {
-    let mut tabs = row().w_full().h(30.0).items_center().gap(2.0).px(6.0);
+    let mut tabs = row().key("sidebar-tabs").w_full().h(32.0).items_center().gap(2.0).px(7.0);
     for tab in SidebarTab::ALL {
         tabs = tabs.child(tab_button(s, tab, t));
     }
-    let collapse = el()
-        .key("sidebar-toggle")
-        .role("button")
-        .label(s.t("sidebar.collapse"))
-        .size(22.0, 22.0)
-        .radius(4.0)
-        .center()
-        .fill(s.palette_colors().text.alpha(0.0))
-        .hover_fill(s.palette_colors().text.alpha(0.10))
-        .motion(rune::Spring::NONE)
-        .child(rune::icon(&liditor_ui::icons::SIDE_COLLAPSE, 14.0).color(t.text_secondary))
-        .help(s.t("sidebar.collapse_tip").to_string())
-        .on_press(|s: &mut App| s.sidebar_open = false);
-    tabs = tabs.child(collapse);
+    tabs = tabs.child(el().grow(1.0));
 
     let content = match s.sidebar_tab {
         SidebarTab::Explorer => explorer(s, t),
@@ -231,14 +169,23 @@ pub(crate) fn sidebar(s: &App, t: &tok::Theme, width: f32) -> El {
 
     let sf = s.surface_style();
     let p = s.palette_colors();
-    let mut panel = col().key("sidebar").w(width).h_full();
+    let mut panel = col()
+        .key("sidebar")
+        .w(width)
+        .h_full()
+        .transition(rune::Transition::none())
+        .instant_changes();
     panel = if sf.modern && s.glass_on() {
-        panel
-            .fill(p.surface.alpha(if s.os_glass.get() { 0.28 } else { 0.42 }))
-            .backdrop_blur(sf.blur * 1.45)
-            .border_sides([0.0, 0.0, 0.0, 1.0], p.text.alpha(0.12))
+        // File names and controls live here: keep the panel readable (high fill opacity by
+        // default, user-tunable via `sidebar_opacity`) with only a light frost behind it.
+        let a = s.sidebar_alpha();
+        let mut pnl = panel.fill(p.surface.alpha(a)).border_sides([0.0, 0.0, 0.0, 1.0], p.text.alpha(0.14));
+        if a < 0.985 {
+            pnl = pnl.backdrop_blur(s.glass_sigma(1.05));
+        }
+        pnl
     } else if sf.modern {
-        panel.fill(p.surface).border_sides([0.0, 0.0, 0.0, 1.0], p.text.alpha(0.07))
+        panel.fill(p.surface).border_sides([0.0, 0.0, 0.0, 1.0], p.text.alpha(0.10))
     } else {
         panel.fill(t.card).border_sides([0.0, 0.0, 0.0, 1.0], t.card_border)
     };
@@ -345,7 +292,127 @@ fn explorer(s: &App, t: &tok::Theme) -> El {
         .grow(1.0)
         .child(header)
         .child(filter_row)
-        .child(col().key("tree-scroll").w_full().grow(1.0).scroll(ScrollSpec { stick_bottom: false }).child(tree))
+        .child(
+            col()
+                .key("tree-scroll")
+                .w_full()
+                .grow(1.0)
+                .scroll(ScrollSpec { stick_bottom: false })
+                .focusable(true)
+                .focus_within_flat()
+                .on_key(tree_key)
+                .child(tree),
+        )
+}
+
+/// Visible explorer rows (folder or file) in on-screen order for keyboard navigation, honoring
+/// the open name filter. Returns `(path, is_dir)`.
+fn visible_tree_rows(s: &App) -> Vec<(PathBuf, bool)> {
+    let q = s.tree_filter.text.trim().to_lowercase();
+    if !q.is_empty() {
+        return s
+            .files
+            .iter()
+            .filter(|p| {
+                let rel = p.strip_prefix(&s.root).unwrap_or(p).to_string_lossy().replace('\\', "/");
+                rel.to_lowercase().contains(&q)
+            })
+            .take(300)
+            .map(|p| (p.clone(), false))
+            .collect();
+    }
+    let mut entries = Vec::new();
+    collect_entries(s, &s.root, 0, &mut entries);
+    entries.into_iter().map(|e| (e.path, e.dir)).collect()
+}
+
+fn tree_scroll_to(s: &App, path: &Path, tx: &mut Tx) {
+    let rel = path.strip_prefix(&s.root).unwrap_or(path).to_string_lossy().replace('\\', "/");
+    let kind = if path.is_dir() { "dir" } else { "file" };
+    tx.scroll_into_view(format!("tree-{kind}-{rel}"));
+}
+
+/// Explorer keyboard navigation while the tree has focus: Up/Down move the selection, Right/Left
+/// expand/collapse folders, Enter opens the file (or toggles the folder), Space previews a file.
+fn tree_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if ev.mods.primary() || ev.mods.alt {
+        return false;
+    }
+    let rows = visible_tree_rows(s);
+    if rows.is_empty() {
+        return false;
+    }
+    let cur = s.tree_sel.as_ref().and_then(|sel| rows.iter().position(|(p, _)| p == sel));
+    match &ev.key {
+        Key::Down => {
+            let next = match cur {
+                Some(i) => (i + 1).min(rows.len() - 1),
+                None => 0,
+            };
+            s.tree_sel = Some(rows[next].0.clone());
+            tree_scroll_to(s, &rows[next].0, tx);
+            true
+        }
+        Key::Up => {
+            let prev = match cur {
+                Some(i) => i.saturating_sub(1),
+                None => 0,
+            };
+            s.tree_sel = Some(rows[prev].0.clone());
+            tree_scroll_to(s, &rows[prev].0, tx);
+            true
+        }
+        Key::Right => {
+            let Some((path, dir)) = rows.get(cur.unwrap_or(0)).cloned() else { return false };
+            if dir && !s.tree_expanded.contains(&path) {
+                s.tree_expanded.insert(path.clone());
+                s.tree_sel = Some(path);
+                return true;
+            }
+            false
+        }
+        Key::Left => {
+            let Some((path, dir)) = rows.get(cur.unwrap_or(0)).cloned() else { return false };
+            if dir && s.tree_expanded.contains(&path) {
+                s.tree_expanded.remove(&path);
+                s.tree_sel = Some(path);
+                return true;
+            }
+            if let Some(parent) = path.parent().filter(|p| p.starts_with(&s.root) && *p != s.root) {
+                let parent = parent.to_path_buf();
+                s.tree_sel = Some(parent.clone());
+                tree_scroll_to(s, &parent, tx);
+                return true;
+            }
+            false
+        }
+        Key::Enter => {
+            let Some((path, dir)) = rows.get(cur.unwrap_or(0)).cloned() else { return false };
+            s.tree_sel = Some(path.clone());
+            if dir {
+                if !s.tree_expanded.remove(&path) {
+                    s.tree_expanded.insert(path);
+                }
+            } else {
+                s.open(&path);
+                s.pin_active();
+            }
+            true
+        }
+        Key::Text(t) if t == " " => {
+            let Some((path, dir)) = rows.get(cur.unwrap_or(0)).cloned() else { return false };
+            s.tree_sel = Some(path.clone());
+            if dir {
+                if !s.tree_expanded.remove(&path) {
+                    s.tree_expanded.insert(path);
+                }
+            } else {
+                s.open_preview(&path);
+            }
+            true
+        }
+        _ => false,
+    }
 }
 
 /// One visible explorer row in the flattened, uniformly spaced tree.
@@ -450,6 +517,12 @@ fn tree_row(s: &App, e: &TreeEntry, t: &tok::Theme, p: &theme::Palette, sf: &the
         }
     }
     let path = e.path.clone();
+    let ctx_dir = e.dir;
+    let ctx_path = e.path.clone();
+    let r = r.on_secondary_press(move |s: &mut App, p: rune::PointerPress, _tx: &mut Tx| {
+        s.tree_sel = Some(ctx_path.clone());
+        s.tree_menu = Some(crate::app::TreeMenu { path: ctx_path.clone(), x: p.x, y: p.y, is_dir: ctx_dir });
+    });
     if e.dir {
         r.on_press(move |s: &mut App| {
             s.tree_sel = Some(path.clone());
@@ -512,6 +585,7 @@ fn filtered_tree(s: &App, q: &str, t: &tok::Theme) -> El {
         r = r.child(text(&rel).font(type_::LABEL).color(if selected || open { t.text } else { t.text_secondary }));
         let p1 = path.clone();
         let p2 = path.clone();
+        let p3 = path.clone();
         list = list.child(
             r.on_press(move |s: &mut App| {
                 s.tree_sel = Some(p1.clone());
@@ -521,6 +595,10 @@ fn filtered_tree(s: &App, q: &str, t: &tok::Theme) -> El {
                 s.tree_sel = Some(p2.clone());
                 s.open(&p2);
                 s.pin_active();
+            })
+            .on_secondary_press(move |s: &mut App, p: rune::PointerPress, _tx: &mut Tx| {
+                s.tree_sel = Some(p3.clone());
+                s.tree_menu = Some(crate::app::TreeMenu { path: p3.clone(), x: p.x, y: p.y, is_dir: false });
             }),
         );
     }
@@ -767,11 +845,43 @@ fn source_control(s: &App, t: &tok::Theme) -> El {
             body = body.child(git_row(s, i, f, false, t));
         }
     }
-    // Recent commits: click opens a read-only patch tab.
+    // Recent commits: filterable, paginated list; click opens a read-only patch tab.
     let mut history = col().w_full().gap(1.0).padding(4.0);
     if !s.git_log.is_empty() {
-        history = history.child(text(s.t("sidebar.scm_history")).font(type_::SECTION).color(t.text_secondary).padding(4.0));
-        for (i, (hash, author, subject)) in s.git_log.iter().enumerate() {
+        let q = s.git_log_filter.text.trim().to_lowercase();
+        let filtered: Vec<&(String, String, String)> = s
+            .git_log
+            .iter()
+            .filter(|(h, a, subj)| q.is_empty() || format!("{h} {a} {subj}").to_lowercase().contains(&q))
+            .collect();
+        let limit = s.git_log_limit.max(8);
+        let head = row()
+            .w_full()
+            .items_center()
+            .gap(6.0)
+            .padding(4.0)
+            .child(text(s.t("sidebar.scm_history")).font(type_::SECTION).color(t.text_secondary).grow(1.0))
+            .child(
+                text(format!("{}/{}", filtered.len().min(limit), filtered.len()))
+                    .font(type_::MONO_CAPTION)
+                    .color(t.text_secondary.alpha(0.7)),
+            );
+        history = history
+            .child(head)
+            .child(
+                text_input(&s.git_log_filter, type_::MONO_CAPTION)
+                    .key("git-log-filter")
+                    .single_line()
+                    .w_full()
+                    .h(22.0)
+                    .color(t.text)
+                    .placeholder(s.t("git.log_filter_ph"), t.text_secondary)
+                    .on_edit(|s: &mut App| &mut s.git_log_filter),
+            );
+        if filtered.is_empty() {
+            history = history.child(text(s.t("git.log_none")).font(type_::SECTION).color(t.text_secondary).padding(6.0));
+        }
+        for (i, (hash, author, subject)) in filtered.iter().take(limit).enumerate() {
             let h = hash.clone();
             let subj = subject.clone();
             let full = format!("{subject} — {author}");
@@ -791,6 +901,22 @@ fn source_control(s: &App, t: &tok::Theme) -> El {
                     .child(text(hash.clone()).font(type_::MONO_CAPTION).color(p.accent))
                     .child(text(&full).font(type_::LABEL).color(t.text).grow(1.0))
                     .on_press(move |s: &mut App| s.open_commit_patch(&h, &subj)),
+            );
+        }
+        if filtered.len() > limit {
+            history = history.child(
+                el()
+                    .key("git-log-more")
+                    .role("button")
+                    .label(s.t("git.log_more"))
+                    .w_full()
+                    .h(22.0)
+                    .center()
+                    .radius(4.0)
+                    .fill(t.control_off)
+                    .hover_fill(t.hover)
+                    .child(text(s.t("git.log_more")).font(type_::SECTION).color(p.text))
+                    .on_press(|s: &mut App| s.git_log_limit = s.git_log_limit.saturating_add(20)),
             );
         }
     }

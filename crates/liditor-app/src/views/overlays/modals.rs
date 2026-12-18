@@ -26,9 +26,12 @@ pub(crate) fn floating_layer(s: &App, card: El) -> El {
         .items_center()
         .justify_start()
         .pt((area_h * 0.08).clamp(14.0, 64.0))
+        .transition(rune::Transition::none())
+        .instant_entrances()
         .child(
             el()
                 .key("overlay-scrim")
+                .transition(rune::Transition::none())
                 .absolute(0.0, 0.0)
                 .w_full()
                 .h_full()

@@ -50,6 +50,43 @@ impl App {
         }
     }
 
+    /// Expand the snippet whose prefix ends at the caret (`fn` + Tab -> a function template
+    /// with the caret inside, continuation lines indented like the current line). Returns false
+    /// when the prefix is not a known snippet, so Tab keeps its normal indent behaviour.
+    pub(crate) fn expand_snippet_at_caret(&mut self) -> bool {
+        let i = self.active;
+        let Some(d) = self.docs.get(i) else { return false };
+        if d.read_only {
+            return false;
+        }
+        let text = &d.edit.text;
+        let caret = d.edit.focus.min(text.len());
+        let mut start = caret;
+        while start > 0 {
+            let ch = text[..start].chars().next_back().unwrap();
+            if ch.is_alphanumeric() || ch == '_' {
+                start -= ch.len_utf8();
+            } else {
+                break;
+            }
+        }
+        if start == caret {
+            return false;
+        }
+        let prefix = text[start..caret].to_string();
+        let line_start = text[..start].rfind('\n').map(|p| p + 1).unwrap_or(0);
+        let indent: String = text[line_start..start].chars().take_while(|c| *c == ' ' || *c == '\t').collect();
+        let Some((body, rel2)) = crate::snippets::expand(d.lang.as_deref(), &prefix, &indent) else { return false };
+        let d = &mut self.docs[i];
+        d.edit.set_selection(start, caret);
+        d.edit.insert(&body);
+        d.folds_dirty = true;
+        let at = (start + rel2).min(d.edit.text.len());
+        d.edit.set_selection(at, at);
+        self.after_editor_change(i);
+        true
+    }
+
     // ---------------------------------------------------------------- line operations
 
     pub(crate) fn move_current_line(&mut self, delta: isize) -> bool {

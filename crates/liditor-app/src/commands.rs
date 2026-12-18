@@ -82,7 +82,7 @@ impl App {
                     let _ = std::fs::create_dir_all(dir);
                 }
                 if !path.exists() {
-                    let sample = "# Liditor configuration (saving this file reloads live settings)\n# theme = \"night\"       # night | day | mirage | gruvbox\n# style = \"modern\"      # modern | classic\n# lang = \"zh\"           # zh | en\n# markdown_mode = \"source\"  # source | preview | live | split\n# glass_effects = true\n# git_blame = true          # inline blame in the status bar\n# git_gutter_marks = true   # changed-line marks in the gutter\n# git_program = \"git\"      # optional path to the git executable\n\n[lsp]\n# LSP auto-starts by default; set lsp_enabled = false above to turn LSP off\n# python = \"pyright-langserver --stdio\"\n# c = \"clangd --compile-commands-dir=build\"\n# rust = \"rust-analyzer\"\n# json = \"vscode-json-language-server --stdio\"\n# toml = \"taplo lsp stdio\"\n# lua = \"off\"\n";
+                    let sample = "# Liditor configuration (saving this file reloads live settings)\n# theme = \"night\"       # night | day | mirage | gruvbox\n# style = \"modern\"      # modern | classic\n# lang = \"zh\"           # zh | en\n# markdown_mode = \"source\"  # source | preview | live | split\n# glass_effects = true\n# window_backdrop = true    # Windows 11 Desktop Acrylic behind the whole window (restart)\n# glass_blur = 28           # backdrop blur sigma in pt (4-56)\n# glass_tint = 0.50         # glass fill opacity: lower is clearer (0.22-0.92)\n# glass_highlight = 0.65    # specular sheen, rim light and inner depth (0-1.2)\n# glass_ambient = 1.0       # ambient background glow strength (0-1.5)\n# background = \"aurora\"     # aurora | sunset | ocean | solid | image\n# background_image = \"\"     # absolute path used when background = \"image\"\n# background_dim = 0.18     # dim the background toward the theme colour (0-0.8)\n# sidebar_opacity = 0.82    # sidebar/file-tree opacity: 1.0 solid, lower is frostier\n# snippets = true           # built-in snippets: type fn/def/for/if/main then Tab\n# git_blame = true          # inline blame in the status bar\n# git_gutter_marks = true   # changed-line marks in the gutter\n# git_program = \"git\"      # optional path to the git executable\n\n[lsp]\n# LSP auto-starts by default; set lsp_enabled = false above to turn LSP off\n# python = \"pyright-langserver --stdio\"\n# c = \"clangd --compile-commands-dir=build\"\n# rust = \"rust-analyzer\"\n# json = \"vscode-json-language-server --stdio\"\n# toml = \"taplo lsp stdio\"\n# lua = \"off\"\n";
                     let _ = std::fs::write(&path, sample);
                 }
                 let p = path.clone();
@@ -363,7 +363,7 @@ impl App {
                 self.help_open = true;
                 self.settings_open = false;
             }
-            "about" => self.note = self.t("msg.about").to_string(),
+            "about" => self.note = format!("Liditor {} — {}", env!("CARGO_PKG_VERSION"), self.t("msg.about")),
             other => self.note = format!("{}: {other}", self.t("msg.unknown_command")),
         }
     }

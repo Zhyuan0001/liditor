@@ -64,7 +64,7 @@ fn worker(rx: Receiver<GitRequest>, tx: Sender<GitEvent>) {
         let ev = match req {
             GitRequest::Status { root, with_log } => {
                 let status = read_status(&root);
-                let log = if with_log && status.is_repo { log_entries(&root, 8) } else { Vec::new() };
+                let log = if with_log && status.is_repo { log_entries(&root, 60) } else { Vec::new() };
                 GitEvent::Status { status, log }
             }
             GitRequest::Blame { root, rel, line } => {

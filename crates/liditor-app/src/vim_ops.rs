@@ -244,14 +244,27 @@ impl App {
         let text = self.vim_yank.clone();
         let linewise = self.vim_yank_line;
         let pos = self.docs[self.active].edit.focus;
-        let at = if linewise { self.vim_line_end(pos) } else { self.vim_step_chars(pos, 1) };
+        let doc_len = self.docs[self.active].edit.text.len();
+        let at = if linewise {
+            // `p` after the current line: insert after its newline (or at EOF).
+            let line_end = self.vim_line_end(pos);
+            if line_end < doc_len && self.docs[self.active].edit.text.as_bytes()[line_end] == b'\n' {
+                line_end + 1
+            } else {
+                line_end
+            }
+        } else {
+            self.vim_step_chars(pos, 1)
+        };
         let d = &mut self.docs[self.active];
         let at = at.min(d.edit.text.len());
         d.edit.set_selection(at, at);
         if linewise {
-            let ins = if text.ends_with('\n') { text } else { format!("{text}\n") };
+            let needs_lead = at > 0 && !d.edit.text[..at].ends_with('\n');
+            let body = if text.ends_with('\n') { text } else { format!("{text}\n") };
+            let ins = if needs_lead { format!("\n{body}") } else { body };
             d.edit.insert(&ins);
-            let line = self.vim_line_col(at).0 + 1;
+            let line = self.vim_line_col(at).0 + usize::from(needs_lead) + 1;
             let start = self.vim_line_start(line);
             let e = &mut self.docs[self.active];
             e.edit.set_selection(start, start);
@@ -616,6 +629,20 @@ impl App {
                     let after = (caret + out.len()).min(self.docs[self.active].edit.text.len());
                     self.vim_move_to(after);
                 }
+            }
+            Key::Text(t) if t == "Y" => {
+                // Yank the whole current line (`Y` is a synonym for `yy`).
+                let text_len = self.docs[self.active].edit.text.len();
+                let (start, end, _) = self.current_line_bounds();
+                self.vim_yank = self.docs[self.active].edit.text[start..end.min(text_len)].to_string();
+                self.vim_yank_line = true;
+                if self.config.vim_system_clipboard {
+                    tx.copy(self.vim_yank.clone());
+                }
+                self.vim_mode = VimMode::Normal;
+                self.vim_anchor = None;
+                self.vim_repeat = Some(VimRepeat::Line('y', 1));
+                self.note = format!("{} {}", self.t("msg.vim_yanked"), end.saturating_sub(start).min(1));
             }
             Key::Text(t) if t == "X" => {
                 let p = self.vim_step_chars(caret, -(count as isize));
