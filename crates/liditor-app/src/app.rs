@@ -251,6 +251,9 @@ pub(crate) struct App {
 
     // UI overlays and chrome
     pub menu: Option<Menu>,
+    /// Menu label that hover just switched the open menu to (so the click that follows keeps it
+    /// open instead of toggling it closed).
+    pub menu_hover: Option<Menu>,
     pub settings_open: bool,
     pub settings_cat: SettingsCat,
     pub settings_search: TextEdit,
@@ -1135,6 +1138,7 @@ pub(crate) fn init() -> App {
             e
         },
         menu: None,
+        menu_hover: None,
         settings_open: false,
         settings_cat: SettingsCat::All,
         settings_search: {

@@ -500,5 +500,6 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 
 - **代码片段（snippets.rs）**：新增模块内置 Rust/Python/JS/TS/C/C++/Go/Shell/Markdown 常用模板（fn/main/for/if/match/test/def/class/log/table/todo/code 等），`\u{1}` 标记最终光标位置、续行继承当前行缩进；`App::expand_snippet_at_caret` 在 `keys::editor_key` 中拦截无修饰 Tab（非 Vim 或 Vim Insert 且 `snippets = true`），未命中时返回 false 保持普通缩进；Config 新增 `snippets`（默认 true）；设置编辑器行为新增 `set-snippets` 开关；单测 2 条 + 冒烟 `typing a snippet prefix and Tab expands a template` PASS。
 - **三窗格分屏**：`App.split_extra: Option<usize>`；`open_split` 在两窗格时再拆一次添加第三窗格（active 的下一未显示标签）；`close`/`move_tab` 同步维护索引；`pane_header_slot` 为第三窗格提供 `pane-header-2`/`split-close-2`，`split_divider_named` 提供 `split-divider-2`，`editor_doc` 第三窗格键 `editor-3`；左右/上下布局均支持三窗格；冒烟 `splitting twice opens a third pane with its own header`（3 个编辑器、双标题/分隔条）与既有 3 条分屏用例全 PASS。
+- **CI 回归修复**：① 顶部菜单在悬停切换后紧接着点击会立刻关闭（`menu_hover` 记录悬停切换，点击时保持打开；`pressing another label swaps the open menu` 通过）；② 列选择拖拽用例因去掉 36pt 活动栏后编辑器左移 36px，更新拖拽坐标 356→320；③ 外部修改重载用例不再断言状态栏常驻“已重新加载”（提示已改为 3.5s 自动消失 toast），保留 `after-watch` 内容断言。
 - **版本**：Cargo.toml/Cargo.lock 升至 **0.5.0**；`.release-trigger`、`release-portable.yml`（VERSION 0.5.0、发布说明新增 0.5.0 全部特性并更新测试数为 113 单测 / 171 冒烟）、README 状态与已知限制同步。
 
