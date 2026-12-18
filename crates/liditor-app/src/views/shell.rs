@@ -90,13 +90,18 @@ fn menu_button(s: &App, menu: Menu, t: &tok::Theme) -> El {
         .motion(rune::Spring::NONE)
         .child(text(label).font(type_::LABEL).color(if open { t.text } else { t.text_secondary }))
         .on_press(move |s: &mut App| {
-            s.menu = if s.menu == Some(menu) { None } else { Some(menu) };
+            let hovered_here = s.menu_hover == Some(menu);
+            s.menu_hover = None;
+            if !(hovered_here && s.menu == Some(menu)) {
+                s.menu = if s.menu == Some(menu) { None } else { Some(menu) };
+            }
             s.settings_open = false;
         })
         .on_hover(move |s: &mut App| {
             // Once a menu is open, sliding along the bar switches menus without a click.
-            if s.menu.is_some() {
+            if s.menu.is_some() && s.menu != Some(menu) {
                 s.menu = Some(menu);
+                s.menu_hover = Some(menu);
             }
         });
     if sf.modern {

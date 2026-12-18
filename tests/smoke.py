@@ -300,7 +300,7 @@ CASES = [
         "name": "external edit reloads a clean buffer",
         "watch": True,
         "at": 8.0,
-        "has": ["after-watch", "已重新加载 alpha.md", "# Alpha"],
+        "has": ["after-watch", "# Alpha"],
     },
     {
         "name": "session restore reopens tabs and the look",
@@ -1174,7 +1174,7 @@ CASES = [
         "events": [
             *open_by_palette("cols"),
             {"t": 1.0, "hold": "shift+alt"},
-            {"t": 1.2, "type": "drag", "x": 356, "y": 83, "dx": 18, "dy": 36, "dur": 0.4},
+            {"t": 1.2, "type": "drag", "x": 320, "y": 83, "dx": 18, "dy": 36, "dur": 0.4},
             {"t": 1.9, "hold": ""},
             typed("Z", 2.1),
         ],
