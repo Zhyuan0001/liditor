@@ -238,11 +238,17 @@ impl App {
     }
 
     pub(crate) fn vim_paste(&mut self) {
-        if self.vim_yank.is_empty() {
+        let (text, linewise) = if let Some(reg) = self.vim_reg.take() {
+            match self.vim_regs.get(&reg) {
+                Some((t, l)) => (t.clone(), *l),
+                None => return,
+            }
+        } else {
+            (self.vim_yank.clone(), self.vim_yank_line)
+        };
+        if text.is_empty() {
             return;
         }
-        let text = self.vim_yank.clone();
-        let linewise = self.vim_yank_line;
         let pos = self.docs[self.active].edit.focus;
         let doc_len = self.docs[self.active].edit.text.len();
         let at = if linewise {
@@ -286,6 +292,71 @@ impl App {
         let visual = self.vim_mode == VimMode::Visual;
         let count = if self.vim_count == 0 { 1 } else { self.vim_count };
         let plain = !(mods.cmd || mods.ctrl || mods.alt || mods.logo);
+        if plain && !visual {
+            if self.vim_pending_reg {
+                self.vim_pending_reg = false;
+                if let Key::Text(t) = k {
+                    if let Some(ch) = t.chars().next().filter(|c| c.is_ascii_alphabetic()) {
+                        self.vim_reg = Some(ch.to_ascii_lowercase());
+                    }
+                }
+                return true;
+            }
+            if self.vim_q_pending {
+                self.vim_q_pending = false;
+                if let Key::Text(t) = k {
+                    if let Some(ch) = t.chars().next().filter(|c| c.is_ascii_alphabetic()) {
+                        let ch = ch.to_ascii_lowercase();
+                        self.vim_recording = Some(ch);
+                        self.vim_macro_buf.clear();
+                        self.note = format!("recording @{ch}");
+                    }
+                }
+                return true;
+            }
+            if self.vim_at_pending {
+                self.vim_at_pending = false;
+                if let Key::Text(t) = k {
+                    if let Some(ch) = t.chars().next().filter(|c| c.is_ascii_alphabetic()) {
+                        let ch = ch.to_ascii_lowercase();
+                        if let Some(keys) = self.vim_macros.get(&ch).cloned() {
+                            for key in keys {
+                                tx.send_key(rune::KeyEvent { key, mods: rune::Mods::default() });
+                            }
+                        }
+                    }
+                }
+                return true;
+            }
+            if self.vim_recording.is_some()
+                && matches!(k, Key::Text(t) if t == "q")
+                && self.vim_pending.is_none()
+                && self.vim_op.is_none()
+                && self.vim_obj_prefix.is_none()
+            {
+                if let Some(reg) = self.vim_recording.take() {
+                    self.vim_macros.insert(reg, std::mem::take(&mut self.vim_macro_buf));
+                    self.note = format!("macro @{reg} saved");
+                }
+                return true;
+            }
+            // Handle `"x` (named register) and `@x` (play macro) prefixes before executing.
+            if matches!(k, Key::Text(t) if t == "\"") {
+                self.vim_pending_reg = true;
+                return true;
+            }
+            if matches!(k, Key::Text(t) if t == "@") {
+                self.vim_at_pending = true;
+                return true;
+            }
+            if matches!(k, Key::Text(t) if t == "q") && matches!(self.vim_mode, VimMode::Normal) {
+                self.vim_q_pending = true;
+                return true;
+            }
+        }
+        if let Some(_) = self.vim_recording {
+            self.vim_macro_buf.push(k.clone());
+        }
 
         if let Key::Escape = k {
             self.vim_count = 0;
@@ -412,6 +483,9 @@ impl App {
                         // `yy` yanks linewise without editing.
                         self.vim_yank = self.docs[self.active].edit.text[start..end2.min(text_len)].to_string();
                         self.vim_yank_line = true;
+                        if let Some(reg) = self.vim_reg.take() {
+                            self.vim_regs.insert(reg, (self.vim_yank.clone(), true));
+                        }
                         if self.config.vim_system_clipboard {
                             tx.copy(self.vim_yank.clone());
                         }
@@ -636,6 +710,9 @@ impl App {
                 let (start, end, _) = self.current_line_bounds();
                 self.vim_yank = self.docs[self.active].edit.text[start..end.min(text_len)].to_string();
                 self.vim_yank_line = true;
+                if let Some(reg) = self.vim_reg.take() {
+                    self.vim_regs.insert(reg, (self.vim_yank.clone(), true));
+                }
                 if self.config.vim_system_clipboard {
                     tx.copy(self.vim_yank.clone());
                 }
@@ -911,6 +988,9 @@ impl App {
         let yanked = self.docs[self.active].edit.text[lo..hi].to_string();
         self.vim_yank = yanked.clone();
         self.vim_yank_line = linewise;
+        if let Some(reg) = self.vim_reg.take() {
+            self.vim_regs.insert(reg, (yanked.clone(), linewise));
+        }
         if self.config.vim_system_clipboard {
             tx.copy(yanked);
         }

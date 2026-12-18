@@ -503,3 +503,9 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 - **CI 回归修复**：① 顶部菜单在悬停切换后紧接着点击会立刻关闭（`menu_hover` 记录悬停切换，点击时保持打开；`pressing another label swaps the open menu` 通过）；② 列选择拖拽用例因去掉 36pt 活动栏后编辑器左移 36px，更新拖拽坐标 356→320；③ 外部修改重载用例不再断言状态栏常驻“已重新加载”（提示已改为 3.5s 自动消失 toast），保留 `after-watch` 内容断言。
 - **版本**：Cargo.toml/Cargo.lock 升至 **0.5.0**；`.release-trigger`、`release-portable.yml`（VERSION 0.5.0、发布说明新增 0.5.0 全部特性并更新测试数为 113 单测 / 171 冒烟）、README 状态与已知限制同步。
 
+### 第四十五批：Vim 命名寄存器与宏（v0.5.1）
+
+- **命名寄存器**：`App.vim_regs: HashMap<char,(String,bool)>`、`vim_reg`/`vim_pending_reg`；Normal 模式 `"a`–`"z` 选择寄存器，`y`/`d`/`c`/`yy`/`Y` 写入寄存器，`p`/`P` 从寄存器粘贴（保留行级标记）；冒烟 `vim named register yank and paste` PASS。
+- **宏录制与回放**：`vim_recording`/`vim_macro_buf`/`vim_macros`/`vim_q_pending`/`vim_at_pending`；`q{reg}` 开始录制（toast 提示 recording @x），再次 `q` 保存；`@{reg}` 将记录的 `Key` 序列通过 `tx.send_key` 回放；冒烟 `vim macro records dd and replays with at` PASS。
+- **版本**：Cargo.toml/Cargo.lock/README/`release-portable.yml`/ `.release-trigger` 升至 0.5.1（冒烟数 173）；文档注明剩余大项：Sticky Scroll、Git 按行暂存/提交图、Vim 块可视化、LSP 深层细化。
+

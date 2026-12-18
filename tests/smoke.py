@@ -420,6 +420,23 @@ CASES = [
         "value_has": ["second line\nfirst line"],
     },
     {
+        "name": "vim named register yank and paste",
+        "events": [*open_by_palette("reg", 0.2), typed('"ayyj"ap', 0.95)],
+        "at": 1.5,
+        "cfg": "vim = true\n",
+        "extra": {"reg.txt": "alpha\nbeta\n"},
+        "value_has": ["beta\nalpha"],
+    },
+    {
+        "name": "vim macro records dd and replays with at",
+        "events": [*open_by_palette("macro", 0.2), typed("qaddq", 0.95), typed("@a", 1.45)],
+        "at": 2.1,
+        "cfg": "vim = true\n",
+        "extra": {"macro.txt": "one\ntwo\nthree\n"},
+        "value_has": ["three"],
+        "value_lacks": ["two", "one"],
+    },
+    {
         "name": "typing a snippet prefix and Tab expands a template",
         "events": [*open_by_palette("snip", 0.2), typed("fn", 0.95), key("Tab", 1.25), typed("work", 1.55)],
         "at": 2.1,

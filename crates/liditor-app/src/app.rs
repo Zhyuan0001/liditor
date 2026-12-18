@@ -370,6 +370,17 @@ pub(crate) struct App {
     pub vim_repeat: Option<crate::vim_ops::VimRepeat>,
     pub vim_yank: String,
     pub vim_yank_line: bool,
+    /// Named Vim registers (`"a` … `"z`): `(text, linewise)`.
+    pub vim_regs: std::collections::HashMap<char, (String, bool)>,
+    /// Register selected by `"x` for the next yank/delete/paste, and pending-input flags.
+    pub vim_reg: Option<char>,
+    pub vim_pending_reg: bool,
+    pub vim_q_pending: bool,
+    pub vim_at_pending: bool,
+    /// Vim macro recording: register being recorded, its keys, and saved macros.
+    pub vim_recording: Option<char>,
+    pub vim_macro_buf: Vec<rune::Key>,
+    pub vim_macros: std::collections::HashMap<char, Vec<rune::Key>>,
     pub vim_anchor: Option<usize>,
     pub vim_search: Option<String>,
 
@@ -1249,6 +1260,14 @@ pub(crate) fn init() -> App {
         vim_repeat: None,
         vim_yank: String::new(),
         vim_yank_line: false,
+        vim_regs: std::collections::HashMap::new(),
+        vim_reg: None,
+        vim_pending_reg: false,
+        vim_q_pending: false,
+        vim_at_pending: false,
+        vim_recording: None,
+        vim_macro_buf: Vec::new(),
+        vim_macros: std::collections::HashMap::new(),
         vim_anchor: None,
         vim_search: None,
         lsp: Vec::new(),
