@@ -98,6 +98,23 @@ impl Find {
     }
 }
 
+/// One changed line previewed before a project-wide replace is applied.
+#[derive(Clone)]
+pub(crate) struct ReplacePreviewRow {
+    pub rel: String,
+    pub line: usize,
+    pub before: String,
+    pub after: String,
+}
+
+/// Preview of a project-wide replace: which lines would change and how, before writing.
+#[derive(Clone)]
+pub(crate) struct ReplacePreview {
+    pub rows: Vec<ReplacePreviewRow>,
+    pub matches: usize,
+    pub files: usize,
+}
+
 #[derive(Clone)]
 pub(crate) struct Hit {
     pub path: PathBuf,
@@ -685,6 +702,74 @@ impl App {
             self.start_project_search();
         }
         (total_matches, total_files)
+    }
+
+    /// Build a diff-like preview of `replace_in_project` without touching any file: one row per
+    /// affected line with the old line and the line after all replacements on it. Capped at 120
+    /// rows / 40 files; totals still count every match.
+    pub(crate) fn build_replace_preview(&self) -> Option<ReplacePreview> {
+        let sr = self.search.as_ref()?;
+        let repl = sr.replace.as_ref()?;
+        let query = sr.input.text.clone();
+        let opts = sr.options();
+        let replacement = repl.text.clone();
+        if query.trim().is_empty() {
+            return None;
+        }
+        let mut paths: Vec<PathBuf> = sr.hits.iter().map(|h| h.path.clone()).collect();
+        paths.sort();
+        paths.dedup();
+        let mut rows: Vec<ReplacePreviewRow> = Vec::new();
+        let mut matches = 0usize;
+        let mut files = 0usize;
+        for path in paths {
+            let Ok(text) = std::fs::read_to_string(&path) else { continue };
+            let items = search::find_all_replacements(&text, &query, opts, &replacement, search::DEFAULT_FIND_LIMIT);
+            if items.is_empty() {
+                continue;
+            }
+            let rel = pretty(&path, &self.root);
+            let starts = liditor_core::text::line_starts(&text);
+            // Group replacements by line so each previewed line reflects all edits on it.
+            let mut by_line: Vec<(usize, Vec<(usize, usize, &str)>)> = Vec::new();
+            for (a, b, with) in &items {
+                let line = starts.partition_point(|&st| st <= *a).saturating_sub(1);
+                let ls = starts.get(line).copied().unwrap_or(0);
+                let entry = match by_line.last_mut() {
+                    Some((l, v)) if *l == line => v,
+                    _ => {
+                        by_line.push((line, Vec::new()));
+                        &mut by_line.last_mut().unwrap().1
+                    }
+                };
+                entry.push((a.saturating_sub(ls), b.saturating_sub(ls), with.as_str()));
+            }
+            let mut file_changed = false;
+            for (line, mut edits) in by_line {
+                let ls = starts.get(line).copied().unwrap_or(0);
+                let le = starts.get(line + 1).copied().map(|n| n.saturating_sub(1)).unwrap_or(text.len());
+                let raw = &text[ls..le.min(text.len())];
+                let before = raw.trim_end_matches(['\r', '\n']).to_string();
+                edits.sort_by(|a, b| b.0.cmp(&a.0));
+                let mut after = before.clone();
+                for (a, b, with) in edits {
+                    let a = a.min(after.len());
+                    let b = b.min(after.len()).max(a);
+                    if after.is_char_boundary(a) && after.is_char_boundary(b) {
+                        after.replace_range(a..b, with);
+                    }
+                }
+                file_changed = true;
+                if rows.len() < 120 {
+                    rows.push(ReplacePreviewRow { rel: rel.clone(), line: line + 1, before, after });
+                }
+            }
+            if file_changed {
+                files += 1;
+                matches += items.len();
+            }
+        }
+        Some(ReplacePreview { rows, matches, files })
     }
 
     /// Open the file behind a search hit and select the matched text.

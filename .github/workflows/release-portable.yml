@@ -14,7 +14,7 @@ permissions:
 env:
   RUNE_REV: f118ed6f0aa1920ee2f3f773f9ad4f600658bff9
   RUNE_REPO: https://github.com/anomalyco/rune.git
-  VERSION: "0.4.5"
+  VERSION: "0.5.0"
   CARGO_TERM_COLOR: always
 
 jobs:
@@ -107,11 +107,40 @@ jobs:
           name: Liditor ${{ env.VERSION }} — portable
           prerelease: false
           body: |
-            Liditor 0.4.5 — a native lightweight code editor between Notepad4 and VS Code/Zed,
+            Liditor 0.5.0 — a native lightweight code editor between Notepad4 and VS Code/Zed,
             without plugins: Rust + Rune, one binary, no Electron, no WebView, no telemetry,
             Chinese UI by default (English live-switchable).
 
-            New in 0.4.5 — VS Code/Winc-style settings and real Git/LSP configuration:
+            New in 0.5.0 — glass, layout and interaction overhaul plus advanced editor features:
+            - Liquid glass and background personalisation: external Windows 11 Desktop Acrylic
+              (live on/off in Settings), in-window liquid-glass menus/dialogs with specular sheen,
+              diagonal light band, conic wave caustics, gradient rim, inner depth and accent halo;
+              adjustable `glass_blur`, `glass_tint`, `glass_highlight`, `glass_ambient`,
+              `background` (aurora / sunset / ocean / solid / image), `background_image` (async
+              PNG/JPG/WebP/SVG wallpaper) and `background_dim`, plus a readable, tunable sidebar
+              (`sidebar_opacity`, default 0.82) and Reset button. Floating layers mount whole (no
+              fading ghost text or repeated blur), command palette builds 24 rows, and local font
+              lists collapse by default so opening Settings stays fast.
+            - Winc-style layout: no VS Code activity rail; compact underlined sidebar tabs; the
+              sidebar expand/collapse toggle moved to the tab row (collapsing hides all left
+              chrome, editor fills the window); closing the last tab keeps the explorer and shows
+              a right-pane "No file open" empty state; quick-open reveals nested files.
+            - Better feedback and navigation: transient notes (save/format/LSP/about/settings)
+              float as a bottom glass toast pill (auto-dismiss 3.5 s or click); about shows the
+              live version; Explorer keyboard navigation (arrows/Enter/Space) and right-click
+              context menu (open, reveal, new file/folder, rename, delete, copy path, refresh);
+              minimap click/drag jumps to proportional line and scrolls the viewport.
+            - Editor power-ups: built-in snippets (fn/def/for/if/main/log/table -> Tab expands
+              with indented caret; toggleable via `snippets`); save-time formatting prefers the
+              language server (3 s timeout falls back to external formatter/plain save); project
+              replace preview lists changed lines (-/+) before applying; Git commit history is
+              filterable and paginated; Vim gets `Y` and fixed linewise `p`; up to three split
+              panes (split again for a third pane with its own header/divider).
+            - Fixes: command palette stall/ghost fade, state-bar message clutter, light-theme
+              glass contrast, nested explorer selection, settings open hitch from 120 local font
+              rows.
+
+            Also in 0.4.5 — VS Code/Winc-style settings and real Git/LSP configuration:
             - Settings rebuilt as compact preference rows: pill switches, segmented controls,
               radio choice cards, section headers with hairlines, stable scrollable sections and
               no more full-width blue toggle bars. Theme cards show mini editor previews; theme
@@ -222,9 +251,10 @@ jobs:
               preview cards, colour-mode chips, tab-width stepper, keybinding recorder and
               persisted config.
 
-            Testing: 110 unit tests across the workspace, 140 headless smoke cases (fast subset
-            plus live pyright/LSP cases), layout-stability checks (`tests/layout.py`, 6/6) and
-            frame-log feel budgets (`tests/feel.py`). Rune patches 0001-0006 are applied from
+            Testing: 113 unit tests across the workspace, 171 headless smoke cases (fast subset
+            plus live pyright/LSP cases), layout-stability checks (`tests/layout.py`, 6/6),
+            frame-log feel budgets (`tests/feel.py`, 4/4) and a real desktop GUI pass on the
+            packaged Linux portable binary. Rune patches 0001-0006 are applied from
             `patches/rune/` in CI.
 
             Known limits: typing in one very large buffer (>300 KB) is slow because Rune lays

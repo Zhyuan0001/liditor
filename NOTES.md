@@ -435,3 +435,70 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 - **命令面板样例配置**：`open config file` 的 template 增加 `git_blame`/`git_gutter_marks`/`git_program`、`lsp_enabled` 注释、`clangd --compile-commands-dir` 与 `lua = "off"` 示例。
 - **测试**：冒烟新增 5 条——Git/LSP 设置展示（仓库状态/内置服务器/表单/环境变量说明）、Git 刷新与 `git_program`/`git_gutter_marks` 写回、LSP 自定义服务器表单新增写 `[lsp]`、内置语言开关写 `go = "off"`、删除自定义条目；5 条全部 PASS（脚本中设置滚动区用负 `dy` 的 `wheel` 事件滚到表单/列表；`lsp-cmd-input` 输入完成后再点击添加）。`tests/layout.py` 6/6 PASS；core 57 单测 PASS；无头复核设置页无 unkeyed 警告。
 - 发布准备：版本 0.4.5（Cargo.toml/Cargo.lock 五个 liditor crate）、release-portable workflow `VERSION 0.4.5` 与 0.4.5 说明（Git/LSP 设置、行式设置重写、`git_program`、`[lsp]` 安全写回；测试数 110 单测 / 140 冒烟）、`.release-trigger`、README（当前状态/功能/配置示例/设置中心/Git 配置说明/已知限制/测试数）、`docs/ARCHITECTURE.md`（settings.rs 与 config 键说明）、`docs/windows-verification.md` §13（0.4.5 五分钟 Git/LSP 设置清单）。
+
+### 第三十八批：对外磨砂 + 对内液态玻璃 + 背景/参数设置（待发布）
+
+- 用户反馈（附浅色主题菜单截图）：希望软件对外（桌面/其他窗口）是磨砂玻璃、透出背景颜色，内部菜单/弹窗是类似 macOS 的液态玻璃，并且打开/关闭、背景、各种参数都要能在设置里调。
+- **配置层**：`Config` 新增 `glass_blur`（默认 28，4–56）、`glass_tint`（0.50，0.22–0.92）、`glass_highlight`（0.65，0–1.2）、`glass_ambient`（1.0，0–1.5）、`background`（`BackgroundStyle`: aurora/sunset/ocean/solid/image）、`background_image: Option<String>`、`background_dim`（0.18，0–0.8）及相关范围常量；`parse_f32` 支持 `%`；`set_top_level` 改用 `quote_toml_value` 避免 Windows 路径反斜杠/引号破坏 TOML；新增单测 `glass_tuning_and_background_parse_and_clamp`（core 58）。
+- **液态玻璃渲染（views/mod.rs）**：新增 `glass_card`（`backdrop_blur` + 可调着色 + 上亮下淡 `border_gradient` + 内缩 `outline` + 顶部高光/底部内阴影 `box_shadow` 内阴影 + 双层投影含强调色光晕 + 连续圆角）与重写 `glass_sheen`（左上镜面径向高光、135° 斜向光带、底部强调色焦散，全部乘以 `glass_highlight`）；统一替换菜单、路径弹层、设置面板、查找条、模态卡片；编辑器预览、侧栏、活动栏、顶栏、标签栏、状态栏、小地图全部改用 `glass_fill_alpha` / `glass_sigma`；`App` 新增 `glass_alpha` / `glass_fill_alpha`（OS 亚克力生效时自动再降 22% 着色）/ `glass_sigma(factor)` / `glass_highlight_k` / `editor_glass_alpha`。
+- **背景与个性化**：`background_layers` 按 `background` 生成极光/日落/海洋三套四色色块 + 斜向光洗、纯色（无层）或自定义图片（`App.bg_cache: ImageCache` 在 setup 创建，`reload_background_image` 用 `file_scaled(path, 2560, 1)` 异步解码 PNG/JPG/WebP/SVG 等，`bg_image_input` 改动即时重载并自动切到 image 模式）；`background_dim` 压暗层向主题底色过渡保证可读；OS 亚克力生效时默认背景色块强度降到 22%，把桌面颜色让出来；欢迎页透明化以露出背景；`reload_config_from_disk` 同步图片输入框并重载。
+- **窗口对外磨砂**：Windows 现代玻璃开启时始终使用透明窗口（`WindowOptions { transparent: true }`），启动时按 `window_backdrop` 决定是否附 `WindowBackdrop::Acrylic`；设置里的窗口亚克力开关改为 `on_press_tx` 调 `tx.set_window_backdrop(Acrylic/None)` 即时切换，不再需要重启；根视图在 `os_glass` 下几乎全透明（0.10）并降低各面板着色，让桌面模糊色透出。
+- **设置页（外观 → 玻璃与背景）**：新增可拖动滑块 `glass_slider_row`（`role=slider`，`on_drag` 实时写回 `config.toml`；修复 `pin(left, top, right, bottom)` 参数顺序导致的滑块圆点错位）、背景样式五卡片（极光/日落/海洋/纯色/图片）、`set-background-image` 路径输入（带 fill/border/focus_border 可见边框）、背景压暗/光晕滑块、`set-glass-reset` 一键恢复默认（`reset_glass_defaults`）；搜索关键词覆盖“玻璃/磨砂/液态/模糊/高光/背景/壁纸/恢复”等；`row_label` 描述加 `.wrap()` 避免长说明被右侧开关截断。i18n 新增约 24 条中英文键。
+- **样例配置**：`open config file` 模板补充 `window_backdrop`、`glass_blur`、`glass_tint`、`glass_highlight`、`glass_ambient`、`background`、`background_image`、`background_dim` 注释示例。
+- **测试与截图**：新增冒烟（背景卡片/控件展示与 ocean 切换并校验 `set-window-backdrop`、强制玻璃下拖动模糊/着色滑块并写回、恢复默认清空图片、背景图片路径输入切 image 模式）全部 PASS；单测 111 条（core 58 + app 12 + lsp 15 + editor 15 + ui 11）全过；`tests/layout.py` 6/6 PASS。无头 release+perf 截图复核：浅色/深色主题 + 自定义彩色 SVG 背景下的菜单、设置页（滑块、五张背景卡、路径输入与高光描边）与背景透出效果正常。
+- 说明：本批未改版本号/未发布，等待用户后续反馈统一打包。
+
+### 第三十九批：命令面板（及浮动玻璃层）打开卡顿/淡入透字修复
+
+- 用户反馈（命令面板打开瞬间截图）：`Ctrl+Shift+P` 打开命令面板时会卡一下，截图可见面板半透明、背后欢迎页文字穿透且没有模糊。
+- **根因**：Rune 每个后挂载元素默认带 0.3s 淡入（`Transition::opacity()`）；命令面板经 `views::floating_layer` 挂到 `overlay-layer` 包裹层，包裹层自身做淡入会让整层成为 backdrop root——淡入期间 `backdrop_blur` 采样不到页面背景（只看到半透明填色 → 背后文字透出），且 18 帧淡入每帧都对整张大玻璃卡重做模糊/图层合成，慢机器/软件渲染下表现为明显卡顿。`overlay-layer` 未被设为无过渡，`palette-panel`/`modal_card` 自身也仍淡入；此外根视图条件插入 `overlay-layer` 时把 4 个未加 key 的零尺寸 scrim/占位节点挤动，Rune 会留下一个 0.3s 退场动画的零尺寸幽灵节点继续驱动重绘。
+- **修复**：`glass_card` 末尾统一 `.transition(Transition::none()).instant_entrances()`（菜单/路径弹层/设置/查找/模态卡片挂载即完整显示）；`floating_layer` 包裹层及 `overlay-layer` 同样无过渡 + 整棵子树无入场效果；`settings-scrim` 无过渡；`path_menu_scrim/overlay`、`menu_scrim/overlay` 的关闭态改为带 key 的零尺寸 idle 节点并 `transition(none)`；`find-overlay` 改为常驻同 key 槽位（关闭时 0×0）+ `transition(none).instant_changes().instant_entrances()`（布局即时落位，不播位置动画，layout.py 6/6 保持通过）。
+- **首帧减负**：命令面板 `VISIBLE` 由 40 行降为 24 行（视口约显示 13 行，仍可滚动选择），首帧排版/字形 shaping/绘制量明显下降（无头 release+perf 实测玻璃强制下打开帧 update 从 ~27ms 降到 ~7ms；打开后 `animating=False`，不再有连续动画帧，树里无 `moving` 节点/警告）。
+- **验证**：新增冒烟 `command palette mounts whole without an enter fade`（打开后 0.34s 树内 `palette-panel` 立即完整、无 `"moving": true`）；`command palette` 相关 4 条、quick open 4 条、view menu、status path chip、settings search、find reports、regex find 全部 PASS；`tests/layout.py` 6/6；core 58 + app 12 单测 PASS；无头浅色主题欢迎页/编辑器背景截图复核：命令面板首帧即为完整的模糊液态玻璃，不再透字。
+
+### 第四十批：Winc 式侧栏布局（去活动栏 + 标签行侧栏开关）
+
+- 用户反馈（侧栏截图）：左边是抄 VS Code 的竖排活动栏，文件区上面又有三个大按键（资源管理器/大纲/Git），功能重复、“四不像”；希望把拉出/收起放到右边编辑区文件名那一行，收起时完全隐藏左文件菜单等区域，类似 Winc。
+- **移除活动栏**：删除 `sidebar::activity_rail` 与 `RAIL_W`（视图常量及 `body_row` 中的活动栏子节点）；`editor_origin_x` 不再含 36pt 轨道，侧栏关闭时左侧宽度为 0，编辑区占满整窗；移除 `rail.*` i18n 键。
+- **标签行侧栏开关**：`shell::tab_bar` 最左侧新增 `sidebar-toggle`（26pt，图标 `SIDEBAR`，打开时强调色高亮，工具提示按状态显示“收起侧栏（Ctrl+B）”/“展开侧栏（Ctrl+B）”），后接细分隔线与文件标签；新增 i18n `sidebar.expand` / `sidebar.expand_tip`。原侧栏头部的收起按钮删除。
+- **侧栏头部紧凑化**：`tab_button` 由三个等宽大填充按钮改为左对齐下划线小标签（`h30`、`px7`、`pt5`、激活=强调色文字+2pt 强调色下划线，悬停浅底），保留键 `side-tab-explorer/outline/scm`；`sidebar()` 头部去掉 collapse，改为 `sidebar-tabs` 行 + grow 占位。
+- **切换即时无残影**：`body_row`、侧栏面板、`sidebar-resize` 加 `instant_changes`/`transition(none)`，`main_col` 加稳定 key `main-col` + `instant_changes()`——否则侧栏消失时未加 key 的编辑列会被 Rune 当成新节点，旧编辑列与旧侧栏以 0.24s 淡出残留成半透明残影（截图复核发现并修复）。侧栏展开/收起即时落位，无淡入透字/滑动。
+- **测试**：冒烟更新/新增 3 条侧栏用例（`Ctrl+B` 开关、tab 行按钮收起后无 rail/sidebar/tree-scroll、再点恢复），并更新 `side-tab-*` 相关用例；冒烟侧栏 3/3、outline、Git 状态/暂存提交等 PASS；`tests/layout.py` 6/6；`cargo test` 全过。截图复核浅色主题侧栏展开（无竖栏、紧凑标签、tab 行按钮）与收起（左侧完全隐藏、编辑区满宽、无残影）正常。
+- 文档同步：README 当前状态/界面布局/特效描述、`docs/windows-verification.md` §11.5/§12/新增 §15、NOTES 本批。
+
+### 第四十一批：状态栏瞬时提示改为浮动玻璃胶囊 toast
+
+- 用户反馈：状态栏里塞“Liditor 0.3.0 — MIT 许可，本地优先，无遥测”等提示性文字很丑，希望用浮动横幅/小胶囊/对话框等正式交互方式。
+- **实现**：移除 `status_bar` 中内联的 `s.note` 文本；新增 `views::note_toast`——底部居中（状态栏上方 14pt）的玻璃胶囊（`note-toast`，role=status，强调色圆点 + 截断文本 + 悬停完整提示 + 点击关闭），使用 `backdrop_blur` + 液态高光描边，挂载/消失无过渡（`transition(none)+instant_entrances`），并在根视图最上层渲染。
+- **自动消失**：`App` 新增 `note_seen`/`note_until`；`poll` 末尾检测 `s.note` 变化即记录到期时间并 `tx.wake_after(3.5s)` 安排一次空闲唤醒，到期清空 `note`；无需逐处改 80+ 个赋值点；旧测试中捕获时间点均在 3.5s 内，行为兼容。
+- **关于版本号**：`msg.about` 去掉硬编码 `Liditor 0.3.0`，改为“MIT 许可，本地优先，无遥测”/“MIT licensed, local-first, no telemetry”，命令 `about` 动态拼 `env!("CARGO_PKG_VERSION")`。
+- **测试**：冒烟新增 3 条——关于提示以 toast 浮出（`note-toast`、role status、文案）、点击 toast 立即消失、4.7s 后自动消失；并回归保存全部/格式化/折叠/Git 刷新/玻璃恢复默认等依赖 note 文案的用例全部 PASS。
+
+### 第四十二批：左侧对比度/可调磨砂、菜单液态光波、小地图跳转、关闭最后标签空状态、嵌套文件揭示
+
+- 用户反馈：左侧文件管理器/控件磨砂偏多、对比度不足且希望可调；内部菜单液体玻璃可加波形效果并兼顾美观与可见性；小地图不能点击/拖动；关闭最后标签时不应整页回欢迎页而应保留左文件管理器、右侧显示无文件空状态；另要求盘点前期高级功能继续打磨。
+- **侧栏可读性与可调**：`Config` 新增 `sidebar_opacity`（默认 0.82，范围 0.35–1.0，支持 `%`，`glass_tuning` 单测扩展）；`App::sidebar_alpha`（OS 亚克力生效时 ×0.90）；侧栏表面改用该不透明度 + 轻量模糊（≥0.985 时不模糊），设置外观新增“侧栏不透明度”滑块 `set-sidebar-opacity`（关键词含侧栏/对比度/不透明度/透明度）并纳入恢复默认与样例配置。
+- **菜单液态玻璃光波与对比度**：`glass_sheen` 新增 `conic_gradient` 旋涡状光波焦散层（与左上径向高光、斜向光带、底部强调色焦散叠加），浅色主题高光系数 ×0.72 避免过曝/压字；菜单/路径弹层/模态/设置/查找卡片底色不透明度略升（0.70/0.72/0.66/0.68）提升文字对比度。
+- **小地图点击/拖动**：`minimap` 增加 `on_drag`（Down/Move 均响应）；`minimap_seek` 按比例求目标行（1:1 与 200 行文件对应 0..199 行），`unfold_for_line` + 移动光标到行首，按 `k.ty.mono.line_px()` 计算居中滚动偏移并 `tx.scroll_to_y("editor/scroll-scroll-area/scroll", off)`、聚焦编辑器、清空 note；冒烟新增点击跳转（行 101）与拖动（行 1[45]x）两条，并核对 gutter `active-line` 位于视口内确认真正滚动。
+- **关闭最后标签空状态**：`views/mod.rs` 将 `welcome` 拆为仅初始 `welcome_blank()` 的 `start_page`；当 `docs.is_empty()` 且非开始页时保留侧栏（若 sidebar_open）与标签行（含侧栏开关/新建/分栏按钮），右侧编辑器区显示 `editor::empty_editor`（`editor-empty`：文件图标徽章、“没有打开的文件”、提示与 `empty-new`/`empty-open-file`/`empty-goto-file` 三个按钮；i18n `empty.*` 各 3 条）。冒烟更新关闭最后标签与空状态新建两条，开始页空工作区用例保持通过。
+- **高级功能盘点与顺手修复**：按 README 已知限制/历史交接梳理后续项（>2 分屏、文件树键盘导航与右键菜单、代码片段、Sticky Scroll、跨文件替换 diff 预览、Vim 细化、Git 提交图/历史分页、LSP 保存格式化等）。本批先修一个入口缺口：`App::expand_tree_to` 在 `open`/`open_preview`/`reveal_in_explorer` 自动展开目标文件所有父目录并高亮，修复快速打开/跳转深层嵌套文件时资源管理器看不到选中项；新增冒烟 `quick opening a nested file expands and reveals it in the explorer` PASS。
+- **验证**：core 58/app 12/ui 11 单测 PASS；新增/更新冒烟（空状态 2、小地图 2、toast 3、嵌套揭示 1、恢复默认含 sidebar_opacity）全部通过；`tests/layout.py` 6/6；截图复核浅色主题侧栏（高对比、低磨砂）、菜单光波高光与空状态布局正常。文档同步 README/ARCHITECTURE/windows-verification §16/NOTES。
+
+### 第四十三批：进阶功能补齐（文件树键盘/右键、LSP 保存格式化、替换预览、Git 历史过滤分页、Vim Y）
+
+- 用户要求按盘点计划继续“全部升级”，逐项补前面已知限制中的高阶能力。
+- **资源管理器键盘导航与右键菜单**：`tree-scroll` 滚动容器 `focusable(true).focus_within_flat().on_key(tree_key)`；`visible_tree_rows` 复用 `collect_entries`/过滤结果，↑/↓ 移动 `tree_sel` 并 `tx.scroll_into_view("tree-{dir|file}-{rel}")`，←/→ 折叠/展开或回父目录，Enter 打开文件并固定/切换目录，Space 预览；`tree_row` 与过滤列表行加 `on_secondary_press` 记录 `App.tree_menu: Option<TreeMenu{path,x,y,is_dir}>`，`tree_menu_overlay` 用 `rune_kit::Menu` 在指针位置弹出：文件=打开/在资源管理器中显示/重命名/删除/复制路径，目录=新建文件/新建文件夹/重命名/删除/复制路径/刷新；i18n `tree.*` 5 条；`dismiss_overlay` 清理。冒烟 3 条（右键菜单项、复制路径 toast、键盘 Down+Enter 打开 notes）PASS。
+- **保存时优先 LSP 格式化**：重构 `App::save_path` → `try_lsp_format_for_save`（有支持 `documentFormattingProvider` 的活动服务器时发 `textDocument/formatting`，置 `pending_format_save`/`pending_format_since` 并延后写盘）→ `save_path_inner(path, allow_external_format)`；`lsp_ops` 格式化响应处理在应用文本编辑后若 `pending_format_save` 则调用 `save_path_inner(path, false)` 并 toast “已格式化并保存”；`poll` 若 3 秒未收到响应则 `fallback_pending_format_save` 走外部格式化/普通保存并用 `tx.wake_after` 定时；删除无用的旧 `pending_format_save` 分支；i18n `msg.formatted_saved`、更新设置描述。冒烟：fake LSP 下 `format on save defers to the language server before writing`（beta.rs 磁盘含 `// formatted`）PASS；外部 rustfmt 回退用例保持 PASS。
+- **跨文件替换预览**：`search_ops` 新增 `ReplacePreviewRow/ReplacePreview` 与 `build_replace_preview`（按文件读取、`find_all_replacements` 后按行分组求 `before/after`，上限 120 行/40 文件，统计全部匹配）；`search_view` 替换行新增“预览”按钮 `search-preview-replace`；`replace_preview_view` 浮层展示按文件分组 `- 旧行` / `+ 新行`、汇总数量，提供 `replace-preview-apply`（调用 `replace_in_project`）与 `replace-preview-cancel`；`floating_layer` 优先级、`dismiss_overlay` 与 Esc 关闭；i18n 5 条。冒烟 2 条（应用后文件更新并关闭预览、取消后文件不变）待/已 PASS。
+- **Git 提交历史过滤与分页**：worker 一次取 60 条（原 8）；`App.git_log_filter: TextEdit`、`git_log_limit: usize`（初始 8）；侧栏历史头部显示 `shown/total`、过滤输入框 `git-log-filter`、无匹配提示、“显示更多”按钮 `git-log-more`（每次 +20）；i18n `git.log_*` 3 条。冒烟 `git commit history filter narrows the log` PASS。
+- **Vim 细节**：新增 `Y`（复制整行，等价 `yy`，写剪贴板/寄存器并记 repeat）；修复行级 `p` 粘贴位置——在行尾换行之后插入（文件末尾无换行时自动补前导换行），更新光标到粘贴行首；冒烟新增 `vim Y yanks the current line and p pastes it below`，原有 5 条 Vim 冒烟全过。
+- **设置页性能**：本机字体列表（本机 250+ 字体，此前在“全部”分类一次性构建 120 行×3 控件）改为默认折叠（`App.fonts_expanded`，`font-local-toggle` 展开后最多 80 条），修复 `feel.py overlays` 打开设置时 update 峰值 61–110ms 超预算的问题（折叠后峰值 22.4ms，四项 feel 场景全过）。
+- **仍未做（记录在 README 已知限制）**：多于两栏分屏、代码片段、Sticky Scroll、Git 按行暂存/提交图、Vim 宏/寄存器/块可视化、LSP 更多能力细化。
+- **最终验证**：单测 111 条全过；`layout.py` 6/6；`feel.py` 4/4 达标；本轮新增冒烟（右键菜单、复制路径、树键盘、LSP 保存格式化、外部格式化回退、替换预览应用/取消/原替换、Git 历史过滤、Vim Y、toast 3、空状态 2、小地图 2、嵌套揭示、字体设置、恢复默认）均 PASS；无头截图复核侧栏/菜单/空状态/波浪高光效果。
+
+### 第四十四批：内置代码片段、三窗格分屏与 v0.5.0 发布准备
+
+- **代码片段（snippets.rs）**：新增模块内置 Rust/Python/JS/TS/C/C++/Go/Shell/Markdown 常用模板（fn/main/for/if/match/test/def/class/log/table/todo/code 等），`\u{1}` 标记最终光标位置、续行继承当前行缩进；`App::expand_snippet_at_caret` 在 `keys::editor_key` 中拦截无修饰 Tab（非 Vim 或 Vim Insert 且 `snippets = true`），未命中时返回 false 保持普通缩进；Config 新增 `snippets`（默认 true）；设置编辑器行为新增 `set-snippets` 开关；单测 2 条 + 冒烟 `typing a snippet prefix and Tab expands a template` PASS。
+- **三窗格分屏**：`App.split_extra: Option<usize>`；`open_split` 在两窗格时再拆一次添加第三窗格（active 的下一未显示标签）；`close`/`move_tab` 同步维护索引；`pane_header_slot` 为第三窗格提供 `pane-header-2`/`split-close-2`，`split_divider_named` 提供 `split-divider-2`，`editor_doc` 第三窗格键 `editor-3`；左右/上下布局均支持三窗格；冒烟 `splitting twice opens a third pane with its own header`（3 个编辑器、双标题/分隔条）与既有 3 条分屏用例全 PASS。
+- **版本**：Cargo.toml/Cargo.lock 升至 **0.5.0**；`.release-trigger`、`release-portable.yml`（VERSION 0.5.0、发布说明新增 0.5.0 全部特性并更新测试数为 113 单测 / 171 冒烟）、README 状态与已知限制同步。
+

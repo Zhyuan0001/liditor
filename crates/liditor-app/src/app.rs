@@ -233,6 +233,9 @@ pub(crate) struct App {
     pub docs: Vec<Doc>,
     pub active: usize,
     pub split: Option<usize>,
+    /// Optional third pane showing another buffer (active + split + split_extra side by side or
+    /// stacked); `open_split` adds it when two panes are already visible.
+    pub split_extra: Option<usize>,
     /// Direction of the split editor (right / down) and its fraction of the pane.
     pub split_axis: SplitAxis,
     pub split_frac: f32,
@@ -254,10 +257,18 @@ pub(crate) struct App {
     pub font_primary_input: TextEdit,
     pub font_fallback_input: TextEdit,
     pub git_program_input: TextEdit,
+    pub bg_image_input: TextEdit,
+    /// Image cache for the user wallpaper (`background = "image"`), created in `setup`.
+    pub bg_cache: Option<rune::ImageCache>,
+    /// Loaded wallpaper: `(path, handle)`; the handle decodes on Rune's image worker.
+    pub bg_image: Option<(String, rune::Image)>,
     pub lsp_key_input: TextEdit,
     pub lsp_cmd_input: TextEdit,
     pub lsp_form_error: String,
     pub local_fonts: Vec<String>,
+    /// Whether the long local-font picker in Settings is expanded (collapsed by default keeps
+    /// the All-settings page light: 100+ font rows otherwise shaped on every open).
+    pub fonts_expanded: bool,
     /// Receives the local font families discovered on a background thread in `setup`; empty
     /// until the first poll after they arrive.
     pub local_fonts_rx: Option<std::sync::mpsc::Receiver<Vec<String>>>,
@@ -304,6 +315,8 @@ pub(crate) struct App {
     pub find: Option<Find>,
     pub find_history: Vec<String>,
     pub search: Option<Search>,
+    /// Diff-like preview of a project-wide replace before it is applied.
+    pub replace_preview: Option<crate::search_ops::ReplacePreview>,
     pub goto: Option<TextEdit>,
     pub ex: Option<TextEdit>,
     pub save_as: Option<TextEdit>,
@@ -313,6 +326,10 @@ pub(crate) struct App {
     pub close_armed: Option<usize>,
     pub closed_tabs: Vec<ClosedTab>,
     pub note: String,
+    /// Last note text seen by the poll timer (to detect new toasts) and when the current toast
+    /// expires. Notes float as a bottom toast instead of living in the status bar.
+    pub note_seen: String,
+    pub note_until: f64,
 
     // Settings/state mirrored from config and session
     pub config: Config,
@@ -374,6 +391,8 @@ pub(crate) struct App {
     pub folds_requested_uri: Option<String>,
     pub pending_completion_item: Option<usize>,
     pub pending_format_save: bool,
+    /// When the deferred LSP format-on-save request was sent, for the fallback timeout.
+    pub pending_format_since: Option<std::time::Instant>,
     pub pending_focus: Option<String>,
     pub pending_font: Option<usize>,
     pub pending_peek: bool,
@@ -381,6 +400,9 @@ pub(crate) struct App {
     pub recent_workspaces: Vec<PathBuf>,
     pub git: crate::git::GitStatus,
     pub git_log: Vec<(String, String, String)>,
+    /// Commit-history filter text and how many rows are shown (pagination step 20).
+    pub git_log_filter: TextEdit,
+    pub git_log_limit: usize,
     pub git_worker: Option<crate::git_worker::GitWorker>,
     pub git_status_inflight: bool,
     pub git_blame_inflight: bool,
@@ -391,6 +413,8 @@ pub(crate) struct App {
     pub git_prompt: bool,
     pub git_discard: Option<GitDiscard>,
     pub tab_drag: Option<TabDrag>,
+    /// Right-click context menu on an explorer row.
+    pub tree_menu: Option<TreeMenu>,
     pub blame: Option<String>,
     pub blame_key: Option<(PathBuf, u32)>,
     pub blame_at: f64,
@@ -417,6 +441,14 @@ pub(crate) struct App {
     pub last_fingerprint: String,
     pub last_edit_at: f64,
     pub pending_command: Option<String>,
+}
+
+/// Explorer right-click menu anchor and target.
+pub(crate) struct TreeMenu {
+    pub path: PathBuf,
+    pub x: f32,
+    pub y: f32,
+    pub is_dir: bool,
 }
 
 /// Category filter for the settings panel.
@@ -604,6 +636,95 @@ impl App {
             self.glass_degraded = false;
         }
         self.persist("glass_effects", if self.config.glass_effects { "true" } else { "false" });
+    }
+
+    /// Scale a base glass fill alpha by the user's `glass_tint` tuning (1.0 at the default).
+    pub(crate) fn glass_alpha(&self, base: f32) -> f32 {
+        let scale = (self.config.glass_tint / liditor_core::config::GLASS_TINT_DEFAULT).clamp(0.25, 2.2);
+        (base * scale).clamp(0.03, 0.98)
+    }
+
+    /// Fill alpha for a glass surface; while the OS window backdrop is active the tint drops so
+    /// the blurred desktop colours show through the app window.
+    pub(crate) fn glass_fill_alpha(&self, base: f32) -> f32 {
+        if self.os_glass.get() {
+            self.glass_alpha(base * 0.78)
+        } else {
+            self.glass_alpha(base)
+        }
+    }
+
+    /// Backdrop blur sigma (points) for a surface: `factor` keeps the original hierarchy between
+    /// bars (1.35), panels/menus (1.5) and dialogs (1.55–1.7) while `glass_blur` sets the scale.
+    pub(crate) fn glass_sigma(&self, factor: f32) -> f32 {
+        (self.config.glass_blur * factor / 1.5).clamp(0.0, 64.0)
+    }
+
+    /// Strength of the liquid-glass specular sheen, rim and inner shadow.
+    pub(crate) fn glass_highlight_k(&self) -> f32 {
+        self.config.glass_highlight.clamp(0.0, 1.5)
+    }
+
+    /// Sidebar / file-manager surface opacity: readable by default, lower for a frostier side
+    /// panel, and slightly lighter while the OS window backdrop supplies its own blur.
+    pub(crate) fn sidebar_alpha(&self) -> f32 {
+        let a = self.config.sidebar_opacity.clamp(0.35, 1.0);
+        if self.os_glass.get() { (a * 0.90).clamp(0.35, 0.97) } else { a }
+    }
+
+    /// Editor column fill alpha: more translucent when a custom background is behind it.
+    pub(crate) fn editor_glass_alpha(&self) -> f32 {
+        use liditor_core::config::BackgroundStyle;
+        let base = match self.config.background {
+            BackgroundStyle::Solid => 0.80,
+            BackgroundStyle::Image => 0.40,
+            _ => 0.54,
+        };
+        self.glass_fill_alpha(base)
+    }
+
+    /// Resolve `(re)load` the wallpaper image for the current `background_image` config.
+    pub(crate) fn reload_background_image(&mut self) {
+        let want = self.config.background_image.clone().filter(|p| !p.trim().is_empty());
+        if let Some((cur, _)) = &self.bg_image {
+            if Some(cur) == want.as_ref() {
+                return;
+            }
+        }
+        self.bg_image = None;
+        if let (Some(cache), Some(path)) = (self.bg_cache.as_ref(), want) {
+            let img = cache.file_scaled(&path, 2560.0, 1.0);
+            self.bg_image = Some((path, img));
+        }
+    }
+
+    /// Restore every glass/background tuning value (but keep the on/off switches and backdrop).
+    pub(crate) fn reset_glass_defaults(&mut self) {
+        use liditor_core::config::*;
+        let background = BackgroundStyle::Aurora;
+        {
+            let c = &mut self.config;
+            c.glass_blur = GLASS_BLUR_DEFAULT;
+            c.glass_tint = GLASS_TINT_DEFAULT;
+            c.glass_highlight = GLASS_HIGHLIGHT_DEFAULT;
+            c.glass_ambient = GLASS_AMBIENT_DEFAULT;
+            c.background = background;
+            c.background_image = None;
+            c.background_dim = BACKGROUND_DIM_DEFAULT;
+            c.sidebar_opacity = SIDEBAR_OPACITY_DEFAULT;
+        }
+        self.persist("glass_blur", &format!("{GLASS_BLUR_DEFAULT:.1}"));
+        self.persist("glass_tint", &format!("{GLASS_TINT_DEFAULT:.2}"));
+        self.persist("glass_highlight", &format!("{GLASS_HIGHLIGHT_DEFAULT:.2}"));
+        self.persist("glass_ambient", &format!("{GLASS_AMBIENT_DEFAULT:.2}"));
+        self.persist("background", background.name());
+        self.persist("background_image", "");
+        self.persist("background_dim", &format!("{BACKGROUND_DIM_DEFAULT:.2}"));
+        self.persist("sidebar_opacity", &format!("{SIDEBAR_OPACITY_DEFAULT:.2}"));
+        self.bg_image = None;
+        let mut e = TextEdit::new(String::new());
+        e.set_single_line(true);
+        self.bg_image_input = e;
     }
 
     /// Set the Markdown layout mode, remember it as the last preview layout and persist it.
@@ -884,6 +1005,7 @@ impl App {
             self.cancel_project_search();
             self.search = None;
         }
+        self.replace_preview = None;
         self.goto = None;
         self.ex = None;
         self.save_as = None;
@@ -896,6 +1018,7 @@ impl App {
         self.code_actions = None;
         self.locations = None;
         self.peek = None;
+        self.tree_menu = None;
         self.branches = None;
         self.history = None;
         self.palette = None;
@@ -905,10 +1028,9 @@ impl App {
         self.request_focus("editor");
     }
 
-    /// Open the explorer on `path`'s folder, expanding every ancestor so the entry is visible.
-    pub(crate) fn reveal_in_explorer(&mut self, path: &std::path::Path) {
-        self.sidebar_tab = crate::views::sidebar::SidebarTab::Explorer;
-        self.sidebar_open = true;
+    /// Expand every folder on the way from the workspace root to `path`, so opening a nested
+    /// file (quick open, dialog, status path, location jump) reveals its row in the explorer.
+    pub(crate) fn expand_tree_to(&mut self, path: &std::path::Path) {
         let mut dir = path.parent();
         while let Some(d) = dir {
             if !d.starts_with(&self.root) {
@@ -920,6 +1042,13 @@ impl App {
             }
             dir = d.parent();
         }
+    }
+
+    /// Open the explorer on `path`'s folder, expanding every ancestor so the entry is visible.
+    pub(crate) fn reveal_in_explorer(&mut self, path: &std::path::Path) {
+        self.sidebar_tab = crate::views::sidebar::SidebarTab::Explorer;
+        self.sidebar_open = true;
+        self.expand_tree_to(path);
         self.tree_sel = Some(path.to_path_buf());
         self.path_menu = false;
     }
@@ -990,6 +1119,7 @@ pub(crate) fn init() -> App {
         docs: Vec::new(),
         active: 0,
         split: None,
+        split_extra: None,
         split_axis: SplitAxis::Right,
         split_frac: 0.5,
         tree_expanded: HashSet::from([root.clone()]),
@@ -1027,6 +1157,13 @@ pub(crate) fn init() -> App {
             e.set_single_line(true);
             e
         },
+        bg_image_input: {
+            let mut e = TextEdit::new(config.background_image.clone().unwrap_or_default());
+            e.set_single_line(true);
+            e
+        },
+        bg_cache: None,
+        bg_image: None,
         lsp_key_input: {
             let mut e = TextEdit::new(String::new());
             e.set_single_line(true);
@@ -1039,6 +1176,7 @@ pub(crate) fn init() -> App {
         },
         lsp_form_error: String::new(),
         local_fonts: Vec::new(),
+        fonts_expanded: false,
         local_fonts_rx: None,
         help_open: false,
         key_map_open: false,
@@ -1068,6 +1206,7 @@ pub(crate) fn init() -> App {
         find: None,
         find_history: Vec::new(),
         search: None,
+        replace_preview: None,
         goto: None,
         ex: None,
         save_as: None,
@@ -1077,6 +1216,8 @@ pub(crate) fn init() -> App {
         close_armed: None,
         closed_tabs: Vec::new(),
         note: String::new(),
+        note_seen: String::new(),
+        note_until: 0.0,
         theme: config.theme,
         color_mode: config.color_mode,
         theme_light: config.theme_light,
@@ -1126,6 +1267,7 @@ pub(crate) fn init() -> App {
         folds_requested_uri: None,
         pending_completion_item: None,
         pending_format_save: false,
+        pending_format_since: None,
         pending_focus: None,
         pending_font: Some(config.font),
         pending_peek: false,
@@ -1133,6 +1275,12 @@ pub(crate) fn init() -> App {
         recent_workspaces: Vec::new(),
         git: crate::git::GitStatus::default(),
         git_log: Vec::new(),
+        git_log_filter: {
+            let mut e = TextEdit::new(String::new());
+            e.set_single_line(true);
+            e
+        },
+        git_log_limit: 8,
         git_worker: Some(crate::git_worker::spawn()),
         git_status_inflight: false,
         git_blame_inflight: false,
@@ -1147,6 +1295,7 @@ pub(crate) fn init() -> App {
         git_prompt: false,
         git_discard: None,
         tab_drag: None,
+        tree_menu: None,
         blame: None,
         blame_key: None,
         blame_at: -10.0,
@@ -1224,6 +1373,8 @@ pub(crate) fn setup(s: &mut App, wake: Waker) {
             w();
         }
     });
+    s.bg_cache = Some(rune::ImageCache::new(wake.clone()));
+    s.reload_background_image();
     s.wake = Some(wake);
     s.ensure_lsp();
 }
@@ -1252,6 +1403,7 @@ impl App {
         let idx = self.docs.len() - 1;
         self.active = idx;
         self.palette = None;
+        self.expand_tree_to(path);
         self.tree_sel = Some(path.to_path_buf());
         if self.docs[idx].read_only {
             self.note = self.t("msg.read_only_non_utf8").to_string();
@@ -1280,6 +1432,7 @@ impl App {
     pub(crate) fn open_preview(&mut self, path: &Path) {
         if let Some(i) = self.docs.iter().position(|d| d.path.as_deref() == Some(path)) {
             self.activate(i);
+            self.expand_tree_to(path);
             self.tree_sel = Some(path.to_path_buf());
             return;
         }
@@ -1363,6 +1516,50 @@ impl App {
     /// an external formatter (rustfmt, ruff/black, gofmt, prettier, clang-format) runs first;
     /// a missing or unsupported formatter never blocks the save.
     pub(crate) fn save_path(&mut self, path: PathBuf) {
+        if self.config.format_on_save
+            && self.docs.get(self.active).is_some_and(|d| d.path.is_some() && d.dirty)
+            && self.try_lsp_format_for_save()
+        {
+            return;
+        }
+        self.save_path_inner(path, true);
+    }
+
+    /// Ask the active language server to format before saving. Returns true when the save is
+    /// deferred until the `textDocument/formatting` response arrives; false lets the caller run
+    /// the external formatter (or plain save) immediately. A poll timeout falls back if the
+    /// server never answers.
+    fn try_lsp_format_for_save(&mut self) -> bool {
+        self.sync_active_document();
+        let tab_size = self.config.tab_width.max(1) as u32;
+        let Some((uri, _, _)) = self.active_position() else { return false };
+        let Some(c) = self.lsp_for_active_mut() else { return false };
+        if !c.caps.document_formatting {
+            return false;
+        }
+        c.formatting(&uri, tab_size, true);
+        self.pending_format_save = true;
+        self.pending_format_since = Some(std::time::Instant::now());
+        self.note = self.t("lsp.requesting").to_string();
+        true
+    }
+
+    /// Fallback when a deferred LSP format-on-save reply never arrives: run the external
+    /// formatter and write the file now.
+    pub(crate) fn fallback_pending_format_save(&mut self) {
+        self.pending_format_save = false;
+        self.pending_format_since = None;
+        if let Some(path) = self.docs.get(self.active).and_then(|d| d.path.clone()) {
+            self.save_path_inner(path, true);
+        }
+    }
+
+    /// Write the active buffer to `path`, honouring its EOL, BOM and encoding, then adopt the
+    /// path and name so Save As turns an untitled buffer into a real file. With `format_on_save`,
+    /// `allow_external_format` runs the external formatter (rustfmt, ruff/black, gofmt, prettier,
+    /// clang-format) first when no language server handled the formatting; a missing or
+    /// unsupported formatter never blocks the save.
+    pub(crate) fn save_path_inner(&mut self, path: PathBuf, allow_external_format: bool) {
         let (_, eol, bom, encoding, read_only) = match self.docs.get(self.active) {
             Some(doc) => (doc.edit.text.clone(), doc.eol, doc.bom, doc.encoding, doc.read_only),
             None => return,
@@ -1371,7 +1568,8 @@ impl App {
             self.note = self.t("msg.read_only_refuse").to_string();
             return;
         }
-        if self.config.format_on_save
+        if allow_external_format
+            && self.config.format_on_save
             && self.docs[self.active].path.is_some()
             && self.docs[self.active].dirty
         {
@@ -1428,10 +1626,6 @@ impl App {
         if path.starts_with(liditor_core::theme_file::themes_dir()) {
             self.reload_custom_themes();
         }
-        if self.pending_format_save {
-            self.pending_format_save = false;
-            self.format_document();
-        }
     }
 
     pub(crate) fn close(&mut self, i: usize) {
@@ -1459,10 +1653,17 @@ impl App {
             self.active = self.docs.len().saturating_sub(1);
         }
         if self.split == Some(i) {
-            self.split = None;
+            self.split = self.split_extra.take();
         } else if let Some(sp) = self.split {
             if sp > i {
                 self.split = Some(sp - 1);
+            }
+        }
+        if self.split_extra == Some(i) {
+            self.split_extra = None;
+        } else if let Some(ex) = self.split_extra {
+            if ex > i {
+                self.split_extra = Some(ex - 1);
             }
         }
         self.after_activate();
@@ -1491,6 +1692,9 @@ impl App {
         self.active = map(self.active);
         if let Some(sp) = self.split {
             self.split = Some(map(sp));
+        }
+        if let Some(ex) = self.split_extra {
+            self.split_extra = Some(map(ex));
         }
         if self.preview_doc < n {
             self.preview_doc = map(self.preview_doc);
@@ -1604,6 +1808,7 @@ impl App {
         let md = cfg.markdown_mode;
         Self::set_input_text(&mut self.font_primary_input, cfg.font_primary.as_deref().unwrap_or(""));
         Self::set_input_text(&mut self.font_fallback_input, cfg.font_fallback.as_deref().unwrap_or(""));
+        Self::set_input_text(&mut self.bg_image_input, cfg.background_image.as_deref().unwrap_or(""));
         let aa = cfg.font_smoothing.as_deref().map(aa_from_name).unwrap_or(0);
         if aa != self.aa {
             self.aa = aa;
@@ -1622,6 +1827,7 @@ impl App {
         self.vim = cfg.vim;
         self.vim_mode = if cfg.vim { crate::vim_ops::VimMode::Normal } else { crate::vim_ops::VimMode::Insert };
         self.config = cfg;
+        self.reload_background_image();
         self.sync_resolved();
         self.refresh_theme_cache();
         if self.md_mode != md {
@@ -1705,6 +1911,14 @@ impl App {
     pub(crate) fn open_split(&mut self, axis: SplitAxis) {
         self.split_axis = axis;
         if self.split.is_some() {
+            if self.split_extra.is_none() {
+                let other = (0..self.docs.len()).find(|i| *i != self.active && Some(*i) != self.split);
+                if let Some(i) = other {
+                    self.split_extra = Some(i);
+                    self.note = "split: three panes".into();
+                    return;
+                }
+            }
             let msg = if axis == SplitAxis::Right { "split: side by side" } else { "split: top and bottom" };
             self.note = msg.into();
             return;
@@ -1723,6 +1937,7 @@ impl App {
 
     pub(crate) fn close_split(&mut self) {
         self.split = None;
+        self.split_extra = None;
         self.note = "split closed".into();
     }
 }
@@ -1890,6 +2105,33 @@ pub(crate) fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     mark!("git");
     changed |= s.refresh_folds();
     changed |= s.poll_search();
+    // Deferred LSP format-on-save: if the server does not answer in time, fall back to the
+    // external formatter (or a plain save) so Ctrl+S always reaches the disk.
+    if s.pending_format_save {
+        let elapsed = s.pending_format_since.map(|i| i.elapsed().as_millis() as u64).unwrap_or(0);
+        if elapsed >= 3000 {
+            s.fallback_pending_format_save();
+            changed = true;
+        } else {
+            tx.wake_after(std::time::Duration::from_millis(3000 - elapsed));
+        }
+    }
+    // Transient notes are shown as a floating toast and dismiss themselves after a short read
+    // time. Any code path that assigns `note` is picked up here; the wake schedules one poll at
+    // expiry even when the window is idle.
+    const NOTE_TTL_SECS: f64 = 3.5;
+    if s.note != s.note_seen {
+        s.note_seen = s.note.clone();
+        if !s.note.is_empty() {
+            s.note_until = t + NOTE_TTL_SECS;
+            tx.wake_after(std::time::Duration::from_secs_f64(NOTE_TTL_SECS));
+            changed = true;
+        }
+    } else if !s.note.is_empty() && t >= s.note_until {
+        s.note.clear();
+        s.note_seen.clear();
+        changed = true;
+    }
     mark!("rest");
     let _ = lap;
     if diag_on {

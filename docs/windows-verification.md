@@ -213,16 +213,19 @@ Use `liditor-0.4.3-windows-x64-portable.zip` on the same C project from the 0.4.
 2. **Close the last tab** — with one tab open press `Ctrl+W` (or ×): the tab closes and the
    Liditor logo + version + `所有标签页已关闭` hint + New File / Open File / Open Folder / Quick
    Open / Command Palette appear; `Ctrl+N` or 新建文件 opens a fresh editor.
-3. **Tooltips** — rest the mouse ~0.5 s on the explorer toolbar icons, activity-rail icons,
-   sidebar collapse, gear, new-tab, split buttons, tab ×, Markdown view buttons and the find
+3. **Tooltips** — rest the mouse ~0.5 s on the explorer toolbar icons, the sidebar toggle in
+   the tab row, gear, new-tab, split buttons, tab ×, Markdown view buttons and the find
    bar ↑/↓/×: a Rune tooltip appears with the action name and shortcut where one exists.
 4. **Tabs and Markdown guard** — tabs sit flush against the left edge of the editor column with
    no rounded capsule/gap; the active tab shows a 2pt accent strip on top. With
    `markdown_mode = "preview"`, open a `.c` file: it shows in the normal code editor without
    Markdown view icons; a `.md` file still gets the four view buttons in the tab bar.
-5. **Sidebar switch** — the top-left corner now holds only the Liditor logo + menus. Collapse the
-   sidebar with the button at the right end of the explorer tab header (or `Ctrl+B`): only the
-   far-left activity rail remains; click its Explorer/Outline/Git icons to reopen.
+5. **Sidebar switch** — the top-left corner holds only the Liditor logo + menus. The toggle sits
+   at the left end of the tab row, on the same line as the file tabs (or press `Ctrl+B`): with
+   the sidebar open the left side shows compact underlined tabs (资源管理器 / 大纲 / Git); after
+   collapsing, nothing remains on the left (no activity rail, no sidebar, no resize handle) and
+   the editor spans the full window; clicking the same tab-row toggle brings the previous panel
+   back.
 6. **Settings** — `Ctrl+,` opens a two-pane dialog: search focused on the left, category list
    (全部/外观/编辑器/Markdown/Git 与 LSP/键位) under it, section cards on the right. Search
    `vsync`: 外观 shows `垂直同步（跟随显示器刷新率）` (toggle `vsync` in config.toml; on = follow
@@ -252,7 +255,7 @@ modern style.
    it). Right below it the new `窗口亚克力背景（Windows 11）` toggle should be `开` and, once the
    window is focused, the row under 磨砂 shows `窗口亚克力背景：已生效`.
 2. **What you should see** — the window background is translucent and blurred: desktop wallpaper
-   and windows behind Liditor show through the top bar, activity rail, sidebar, tab bar, status
+   and windows behind Liditor show through the top bar, sidebar, tab bar, status
    bar and the editor (blurred by Windows Desktop Acrylic), with coloured aurora glow bleeding
    through. Open a menu, the path popover, `Ctrl+F`, `Ctrl+,` and `Shift+F12` references: each
    floating panel is clearly see-through, blurs the code behind it and has a bright top sheen and
@@ -303,6 +306,38 @@ Use `liditor-0.4.5-windows-x64-portable.zip` on Windows 11 with Git for Windows 
      `--compile-commands-dir`.
 4. **Persistence** — close and relaunch Liditor: both pages show the saved values from
    `config.toml`, and editing this file by hand preserves other tables/comments.
+
+## 14. 液态玻璃与背景个性化检查（约 5 分钟）
+
+1. **外部磨砂** — 用 Windows 11 便携包启动（设置 → 外观 → 玻璃与背景，磨砂与“窗口亚克力背景”均开），把窗口叠在彩色桌面/其他窗口上：应能看到桌面颜色被模糊透出，顶栏/侧栏/编辑区/菜单均半透明；关掉“窗口亚克力背景”应即时恢复不透明界面内玻璃（无需重启）。
+2. **液态玻璃菜单/弹窗** — 先选背景“图片”并填入一张彩色 PNG/JPG/SVG 绝对路径（或选“日落/海洋”），打开任意菜单、`Ctrl+,` 设置、`Ctrl+P` 命令面板、查找条：面板应透出背后背景的颜色并被模糊，带顶部高光、渐变描边与柔和强调色光晕；切换深浅主题都应有玻璃感。
+3. **参数可调** — 拖动“玻璃模糊强度”“玻璃着色浓度”“液态高光与边缘”“背景光晕强度”“背景压暗”滑块：界面即时变化，`config.toml` 对应写入 `glass_blur` / `glass_tint` / `glass_highlight` / `glass_ambient` / `background_dim`；切换背景卡片写入 `background`；清空图片路径或点“恢复默认玻璃参数”恢复默认（`background = "aurora"`、`glass_blur = "28.0"`、`glass_tint = "0.50"` 等）。
+4. **持久化与回退** — 重启后保留所选背景与参数；`glass_effects = false` 或 `background = "solid"` 时保持原主题外观、无模糊与背景层；CPU/软件渲染时自动回退为平面风格（设置显示“已自动降级”）。
+5. **已知边界** — 系统关闭“透明效果”、节能模式、高对比度或远程桌面时 Windows 自身会停用亚克力，此时界面回退为不透明面板属于系统行为。
+
+## 15. Winc 式侧栏布局检查（约 2 分钟）
+
+1. 打开任意工作区：左侧不应再有 VS Code 式竖排活动栏；侧栏直接贴左，顶部只有三个紧凑下划线标签（资源管理器 / 大纲 / Git），无巨大的按钮底块、无侧栏内收起键。
+2. 编辑区标签行最左侧有一个侧栏按钮（与文件名同一行）：点击（或 `Ctrl+B`）收起侧栏，左侧树/标签/拖柄全部消失且不会残留半透明残影，编辑区铺满整窗；再次点击同一按钮恢复上次的侧栏标签。
+3. 打开设置或查找条、切换 Markdown 视图：标签行里的侧栏按钮与标签位置保持稳定不跳动；拖动侧栏右边缘可继续调宽并写入 `sidebar_width`。
+4. 大纲与 Git 标签仍可切换侧栏内容；状态栏分支芯片与命令面板“源代码管理/打开大纲”会自动展开侧栏并切到对应页。
+
+## 16. 细节打磨检查（约 4 分钟）
+
+1. **浮动 toast** — 打开命令面板搜索“关于”并回车（或 `Ctrl+S` 保存、格式化文档、在设置里恢复默认）：提示不再出现在状态栏，而是屏幕底部居中的玻璃胶囊（带强调色圆点），几秒后自动消失；点击 toast 可立即关闭；状态栏左侧只保留错误/警告计数、Git 分支与路径芯片。
+2. **左侧可读性与磨砂调节** — 设置 → 外观 → 玻璃与背景：新增“侧栏不透明度”滑块（默认 82%）。在彩色背景/图片下打开侧栏，文件树文字应清晰；把滑块拉到 40%–50% 侧栏更通透更磨砂，拉到 100% 变成纯色面板，`config.toml` 写入 `sidebar_opacity`。
+3. **菜单液态玻璃** — 打开任意菜单或命令面板：除顶部高光与渐变描边外应能看到柔和的旋涡状光波高光，文字保持清晰；浅色主题下高光不过曝、对比度良好。
+4. **小地图跳转** — 打开一个长文件（>100 行）并收起侧栏以显示小地图：点击小地图中部，编辑器滚动到大致中段且光标跳到对应行（状态栏行列同步）；按住上下拖动小地图，视口与光标连续跟随。
+5. **关闭最后标签** — 在已打开文件夹时 `Ctrl+W` 关闭全部标签：左侧资源管理器与标签行保留，右侧显示“没有打开的文件”空状态及“新建文件 / 打开文件… / 转到文件”按钮；点“新建文件”直接回到编辑器；在空白工作区首次启动仍显示完整开始页。
+6. **嵌套文件揭示** — 快速打开（`Ctrl+P`）一个深层子目录文件：资源管理器自动展开其所有父目录并高亮该文件行。
+
+## 17. 进阶能力补齐检查（约 4 分钟）
+
+1. **资源管理器键盘与右键** — 点击文件树后按 `↑/↓` 移动选择高亮、`Enter` 打开文件或切换目录、`Space` 以预览标签打开、`→` 展开目录、`←` 折叠目录或回到父目录；右键任意文件/文件夹弹出上下文菜单：文件含打开、在资源管理器中显示、重命名、删除、复制路径；文件夹额外含新建文件/新建文件夹/刷新。
+2. **LSP 保存格式化** — 配置 `format_on_save = true` 并打开由语言服务器支持格式化的文件（如通过 `[lsp]` 配置 rust-analyzer/clangd 等）：保存后内容被服务器格式化并写盘，toast 显示“已格式化并保存”；没有 LSP 或服务器超时（约 3 秒）时回退外部格式化器/普通保存，不会丢失保存。
+3. **项目替换预览** — `Ctrl+Shift+F` 搜索并展开替换，输入替换文本后点“预览”：弹出“替换预览”卡片，按文件列出每处变更的 `- 旧行` / `+ 新行`；点“应用替换”才写盘/修改缓冲区并显示 toast，点“取消”或 `Esc` 不改动任何文件。
+4. **Git 提交历史过滤与分页** — 源代码管理页下方“提交历史”顶部有过滤输入框（按哈希/作者/说明筛选），无匹配时显示“没有匹配的提交”；仓库提交多于 8 条时显示“显示更多”，每次再展开 20 条。
+5. **Vim `Y` 与行粘贴** — Vim Normal 模式下 `Y` 复制当前整行（等价 `yy`），移动后 `p` 应把该行粘贴到当前行下方并保持正确换行（不再与当前行粘连）。
 
 ## Recording results
 

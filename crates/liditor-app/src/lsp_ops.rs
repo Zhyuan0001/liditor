@@ -139,7 +139,7 @@ impl App {
     }
 
     /// Sync the active (and split) document before sending requests.
-    fn sync_active_document(&mut self) {
+    pub(crate) fn sync_active_document(&mut self) {
         let Some(doc) = self.docs.get(self.active) else { return };
         let Some(path) = doc.path.clone() else { return };
         let Some(lang_name) = lang::lang_of_path(&path) else { return };
@@ -333,10 +333,27 @@ impl App {
                 }
             }
             PendingKind::Formatting | PendingKind::RangeFormatting => {
+                let save_after = self.pending_format_save;
+                self.pending_format_save = false;
+                self.pending_format_since = None;
                 let edits = protocol::parse_text_edits(&r.result);
-                if edits.is_empty() {
-                    self.note = self.t("msg.no_changes").to_string();
-                } else if self.apply_text_edits_active(&edits) {
+                let formatted = if edits.is_empty() {
+                    if !save_after {
+                        self.note = self.t("msg.no_changes").to_string();
+                    }
+                    false
+                } else {
+                    self.apply_text_edits_active(&edits)
+                };
+                if save_after {
+                    if let Some(path) = self.docs.get(self.active).and_then(|d| d.path.clone()) {
+                        self.save_path_inner(path, false);
+                        if formatted {
+                            let name = self.docs.get(self.active).map(|d| d.name.clone()).unwrap_or_default();
+                            self.note = format!("{} {name}", self.t("msg.formatted_saved"));
+                        }
+                    }
+                } else if formatted {
                     self.note = self.t("msg.formatted").to_string();
                 }
             }

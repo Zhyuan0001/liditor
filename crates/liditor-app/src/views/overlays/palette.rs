@@ -52,7 +52,9 @@ pub(crate) fn palette_view(s: &App, t: &tok::Theme) -> El {
         PaletteMode::Commands => s.t("palette.placeholder_command"),
         _ => s.t("palette.placeholder_file"),
     };
-    const VISIBLE: usize = 40;
+    // Rows actually built per frame: the list viewport shows ~13 rows and scrolls; building far
+    // more off-screen glass rows made the first palette frame hitch on slower GPUs.
+    const VISIBLE: usize = 24;
     let mut list = col().w_full().gap(2.0);
     match mode {
         PaletteMode::Commands => {

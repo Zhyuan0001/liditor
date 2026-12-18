@@ -32,6 +32,7 @@ mod lsp_ops;
 mod menu;
 mod search_ops;
 mod session_ops;
+mod snippets;
 mod vim_ops;
 mod views;
 
@@ -64,13 +65,16 @@ fn main() {
     #[cfg(target_os = "windows")]
     let backdrop_off = std::env::var("LIDITOR_WINDOW_BACKDROP")
         .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "off" | "0" | "false"));
+    // The window is created transparent whenever modern glass is on so the Acrylic backdrop can
+    // be switched on/off live from Settings; without a backdrop the view paints its own opaque
+    // root, so nothing changes visually.
     #[cfg(target_os = "windows")]
-    let app = if cfg.style == liditor_core::config::StyleChoice::Modern && cfg.glass_effects && cfg.window_backdrop && !backdrop_off {
+    let app = if cfg.style == liditor_core::config::StyleChoice::Modern && cfg.glass_effects {
+        let backdrop = if cfg.window_backdrop && !backdrop_off { rune::WindowBackdrop::Acrylic } else { rune::WindowBackdrop::None };
         if diag::enabled() {
-            diag::log("window transparent=true backdrop=Acrylic");
+            diag::log(format!("window transparent=true backdrop={backdrop:?}"));
         }
-        app.window_options(rune::WindowOptions { transparent: true, ..Default::default() })
-            .window_backdrop(rune::WindowBackdrop::Acrylic)
+        app.window_options(rune::WindowOptions { transparent: true, ..Default::default() }).window_backdrop(backdrop)
     } else {
         app
     };

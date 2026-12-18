@@ -186,6 +186,9 @@ pub(crate) fn on_key(s: &mut App, e: &KeyEvent, tx: &mut Tx) -> bool {
         }
         // Overlays whose inputs usually handle Escape themselves also close from anywhere
         // (e.g. after clicking a button inside the project search panel).
+        if s.replace_preview.take().is_some() {
+            return true;
+        }
         if s.search.is_some() {
             s.cancel_project_search();
             s.search = None;
@@ -562,6 +565,17 @@ pub(crate) fn editor_key(s: &mut App, e: &KeyEvent, tx: &mut Tx) -> bool {
             }
             _ => {}
         }
+    }
+    if matches!(e.key, Key::Tab)
+        && !e.mods.ctrl
+        && !e.mods.cmd
+        && !e.mods.alt
+        && !e.mods.logo
+        && s.config.snippets
+        && (!s.vim || s.vim_mode == VimMode::Insert)
+        && s.expand_snippet_at_caret()
+    {
+        return true;
     }
     if !s.vim {
         return false;

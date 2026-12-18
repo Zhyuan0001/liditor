@@ -108,7 +108,7 @@ def run_session(binary, root):
     return _tree(binary, ["--size", "600x420", "--at", "1.2",
                           "--tree", os.path.join(root, "t2.json")], env)
 
-def run(binary, root, events, at, lsp=False, zh=False, config=False, config_text=None, reset_config=True, theme=None, workspace=None):
+def run(binary, root, events, at, lsp=False, zh=False, config=False, config_text=None, reset_config=True, theme=None, workspace=None, extra_env=None):
     script = os.path.join(root, "script.json")
     tree = os.path.join(root, "tree.json")
     with open(script, "w", encoding="utf-8") as f:
@@ -133,6 +133,8 @@ def run(binary, root, events, at, lsp=False, zh=False, config=False, config_text
                 f.write("# defaults (zh, night)\n")
     if not lsp:
         env["LIDITOR_LSP"] = "off"
+    if extra_env:
+        env.update(extra_env)
     cmd = [binary, "--size", "600x420", "--script", script, "--at", str(at), "--tree", tree]
     if theme:
         cmd += ["--theme", theme]
@@ -330,6 +332,40 @@ CASES = [
         "lacks": ["toggle theme", "toggle word wrap"],
     },
     {
+        # The palette is a glass card over the page: while it faded in (Rune's default 0.3 s
+        # enter transition) `backdrop_blur` could not see the page behind it, so the card showed
+        # ghosted page text and re-blurred every frame. It must mount whole on the first frame.
+        "name": "command palette mounts whole without an enter fade",
+        "events": [key("p", 0.25, cmd=True, shift=True)],
+        "at": 0.34,
+        "zh": True,
+        "has": ['"key": "palette-panel"', "98 个结果", "关于 Liditor"],
+        "lacks": ['"moving": true'],
+    },
+    {
+        # Transient notices (about/save/LSP/settings) float as a glass pill toast above the status
+        # bar instead of being crammed inline into the status row.
+        "name": "about notice floats as a toast instead of sitting in the status bar",
+        "events": [key("p", 0.2, cmd=True, shift=True), typed("关于", 0.45), key("Enter", 0.8)],
+        "at": 1.2,
+        "zh": True,
+        "has": ['"key": "note-toast"', '"role": "status"', "MIT 许可，本地优先，无遥测"],
+    },
+    {
+        "name": "clicking the floating toast dismisses it",
+        "events": [key("p", 0.2, cmd=True, shift=True), typed("关于", 0.45), key("Enter", 0.8), click("note-toast", 1.15)],
+        "at": 1.6,
+        "zh": True,
+        "lacks": ['"key": "note-toast"', "本地优先，无遥测"],
+    },
+    {
+        "name": "floating toast notices auto-dismiss after a few seconds",
+        "events": [key("p", 0.2, cmd=True, shift=True), typed("关于", 0.45), key("Enter", 0.8)],
+        "at": 4.7,
+        "zh": True,
+        "lacks": ['"key": "note-toast"', "本地优先，无遥测"],
+    },
+    {
         "name": "regex find matches what a literal search misses",
         "events": [*open_by_palette("notes"), key("f", 0.9, cmd=True), typed("r\\w+e", 1.1),
                    click("find-regex", 1.5)],
@@ -376,6 +412,21 @@ CASES = [
         "value_lacks": ["rune appears"],
     },
     {
+        "name": "vim Y yanks the current line and p pastes it below",
+        "events": [*open_by_palette("yvim", 0.2), typed("Yjp", 0.95)],
+        "at": 1.5,
+        "cfg": "vim = true\n",
+        "extra": {"yvim.txt": "first line\nsecond line\n"},
+        "value_has": ["second line\nfirst line"],
+    },
+    {
+        "name": "typing a snippet prefix and Tab expands a template",
+        "events": [*open_by_palette("snip", 0.2), typed("fn", 0.95), key("Tab", 1.25), typed("work", 1.55)],
+        "at": 2.1,
+        "extra": {"snip.rs": "\n"},
+        "value_has": ["fn name() {", "work"],
+    },
+    {
         "name": "split shows a second tab side by side",
         "events": [*open_by_palette("be"), key("\\", 0.9, cmd=True)],
         "at": 1.4,
@@ -387,6 +438,14 @@ CASES = [
         "events": [*open_by_palette("be"), key("\\", 0.9, cmd=True), key("\\", 1.2, cmd=True)],
         "at": 1.7,
         "count": [["multiline-text-input", 1]],
+    },
+    {
+        "name": "splitting twice opens a third pane with its own header",
+        "events": [*open_by_palette("be", 0.2), *open_by_palette("notes", 0.7), click("split-right-btn", 1.25), click("split-right-btn", 1.65)],
+        "at": 2.1,
+        "zh": True,
+        "has": ['"key": "pane-header"', '"key": "pane-header-2"', '"key": "split-divider"', '"key": "split-divider-2"', "alpha.md", "beta.rs", "notes.txt"],
+        "count": [["multiline-text-input", 3]],
     },
     {
         # `Alt+Up/Down` move the line; without the editor's own handler Rune reads them as
@@ -659,6 +718,44 @@ CASES = [
         "has": ["已替换", "个文件已更新"],
     },
     {
+        "name": "project replace preview lists changed lines before applying",
+        "events": [
+            *open_by_palette("be"),
+            key("f", 0.95, cmd=True, shift=True),
+            typed("rune", 1.2),
+            key("Tab", 1.8),
+            typed("*.rs", 2.0),
+            click("search-toggle-replace", 2.6),
+            typed("RUNE", 3.0),
+            click("search-preview-replace", 3.7),
+            click("replace-preview-apply", 4.6),
+        ],
+        "at": 5.3,
+        "zh": True,
+        "value_has": ["let RUNE = 1"],
+        "has": ["已替换", "个文件已更新"],
+        "lacks": ['"key": "replace-preview-panel"'],
+    },
+    {
+        "name": "project replace preview cancel leaves files untouched",
+        "events": [
+            *open_by_palette("be"),
+            key("f", 0.95, cmd=True, shift=True),
+            typed("rune", 1.2),
+            key("Tab", 1.8),
+            typed("*.rs", 2.0),
+            click("search-toggle-replace", 2.6),
+            typed("RUNE", 3.0),
+            click("search-preview-replace", 3.7),
+            click("replace-preview-cancel", 4.5),
+        ],
+        "at": 5.2,
+        "zh": True,
+        "value_has": ["let rune = 1"],
+        "value_lacks": ["let RUNE = 1"],
+        "lacks": ['"key": "replace-preview-panel"'],
+    },
+    {
         "name": "project search exclude glob hides every hit",
         "events": [
             key("f", 0.2, cmd=True, shift=True),
@@ -735,6 +832,15 @@ CASES = [
         "has": ["已格式化"],
     },
     {
+        "name": "format on save defers to the language server before writing",
+        "events": [*open_by_palette("be", 0.2), click("editor", 1.0), typed(" ", 1.2), key("s", 2.4, cmd=True)],
+        "at": 3.5,
+        "lsp": True,
+        "cfg": 'lang = "zh"\nformat_on_save = true\n[lsp]\nrust = "{py} {fake} --tag=rs --log={root}/rs.log"\n',
+        "log_has": [("beta.rs", "// formatted")],
+        "has": ["已格式化并保存"],
+    },
+    {
         "name": "LSP signature help shows the signature overlay",
         "events": [*open_by_palette("be"), key(" ", 1.0, cmd=True, shift=True)],
         "at": 2.4,
@@ -793,6 +899,15 @@ CASES = [
         "at": 4.3,
         "git": True,
         "has": ["已提交: smoke commit"],
+    },
+    {
+        "name": "git commit history filter narrows the log",
+        "git": True,
+        "zh": True,
+        "events": [click("side-tab-scm", 0.3), click("git-log-filter", 1.2), typed("zzz", 1.45)],
+        "at": 2.2,
+        "lacks": ['"key": "git-log-0"'],
+        "has": ['"key": "git-log-filter"', "没有匹配的提交"],
     },
     {
         "name": "git change marks show in the gutter",
@@ -1174,6 +1289,73 @@ CASES = [
         "has": ["磨砂玻璃与氛围特效: 关"],
     },
     {
+        "name": "glass background presets and controls show in settings",
+        "events": [
+            key("p", 0.2, cmd=True, shift=True),
+            typed("搜索设置", 0.45),
+            key("Enter", 0.85),
+            typed("玻璃", 1.2),
+            click("set-bg-ocean", 1.8),
+        ],
+        "at": 2.4,
+        "config_written": ['background = "ocean"'],
+        "has": [
+            '"key": "set-bg-aurora"', '"key": "set-bg-sunset"', '"key": "set-bg-ocean"',
+            '"key": "set-bg-solid"', '"key": "set-bg-image"', '"key": "set-background-image"',
+            '"key": "set-bg-dim"', '"key": "set-glass-ambient"', '"key": "set-glass-reset"',
+            '"key": "set-window-backdrop"',
+        ],
+    },
+    {
+        "name": "glass background image path input persists and switches mode",
+        "events": [
+            key("p", 0.2, cmd=True, shift=True),
+            typed("搜索设置", 0.45),
+            key("Enter", 0.85),
+            typed("背景图片", 1.2),
+            {"t": 1.8, "type": "wheel", "key": "settings-scroll", "dy": -320},
+            click("set-background-image", 2.2),
+            typed("/tmp/bg.png", 2.45),
+        ],
+        "at": 3.1,
+        "config_written": ['background_image = "/tmp/bg.png"', 'background = "image"'],
+        "has": ['"key": "set-background-image"', '"key": "set-bg-image"'],
+    },
+    {
+        "name": "glass tuning sliders drag and persist with glass forced",
+        "env": {"LIDITOR_GLASS": "force"},
+        "events": [
+            key("p", 0.2, cmd=True, shift=True),
+            typed("搜索设置", 0.45),
+            key("Enter", 0.85),
+            typed("玻璃", 1.15),
+            {"t": 1.55, "type": "drag", "key": "set-glass-blur", "dx": 40, "dur": 0.2},
+            {"t": 2.1, "type": "drag", "key": "set-glass-tint", "dx": -30, "dur": 0.2},
+        ],
+        "at": 2.75,
+        "config_written": ['glass_blur = "', 'glass_tint = "'],
+        "config_lacks": ['glass_blur = "28.0"', 'glass_tint = "0.50"'],
+        "has": [
+            '"key": "set-glass-blur"', '"key": "set-glass-tint"', '"key": "set-glass-highlight"',
+            '"key": "set-glass-reset"', '"key": "set-window-backdrop"',
+        ],
+    },
+    {
+        "name": "glass background image path and reset persist defaults",
+        "cfg": 'lang = "zh"\nbackground = "image"\nbackground_image = "/tmp/none.png"\nglass_blur = 44\nglass_tint = 0.8\nsidebar_opacity = 0.4\n',
+        "events": [
+            key("p", 0.2, cmd=True, shift=True),
+            typed("搜索设置", 0.45),
+            key("Enter", 0.85),
+            typed("恢复", 1.2),
+            click("set-glass-reset", 1.8),
+        ],
+        "at": 2.4,
+        "config_written": ['background = "aurora"', 'background_image = ""', 'glass_blur = "28.0"', 'glass_tint = "0.50"', 'sidebar_opacity = "0.82"'],
+        "config_lacks": ['glass_blur = "44"', 'glass_tint = "0.8"', 'sidebar_opacity = "0.4"'],
+        "has": ['"key": "set-glass-reset"', "已恢复默认玻璃参数"],
+    },
+    {
         "name": "surface style chips switch to classic and persist",
         "events": [click("settings-toggle", 0.2), click("set-style-classic", 0.6)],
         "at": 1.4,
@@ -1212,6 +1394,34 @@ CASES = [
         "at": 0.95,
         "extra": {"pkg/util.rs": "pub fn util() {}\n"},
         "has": ['"key": "palette-count"', "1 个结果", "pkg/util.rs"],
+    },
+    {
+        "name": "quick opening a nested file expands and reveals it in the explorer",
+        "events": [*open_by_palette("util", 0.2)],
+        "at": 1.0,
+        "extra": {"pkg/util.rs": "pub fn util() {}\n"},
+        "has": ['"key": "tree-file-pkg/util.rs"', '"key": "tree-dir-pkg"', '"key": "tab-0"'],
+    },
+    {
+        "name": "right-clicking an explorer file opens its context menu",
+        "events": [secondary_click("tree-file-beta.rs", 0.35)],
+        "at": 0.9,
+        "has": ['"key": "tree-ctx-open"', '"key": "tree-ctx-reveal"', '"key": "tree-ctx-rename"', '"key": "tree-ctx-delete"', '"key": "tree-ctx-copy-path"'],
+    },
+    {
+        "name": "explorer context menu copies the row path",
+        "events": [secondary_click("tree-file-beta.rs", 0.35), click("tree-ctx-copy-path", 0.85)],
+        "at": 1.35,
+        "zh": True,
+        "has": ['"key": "note-toast"', "复制路径"],
+        "lacks": ['"key": "tree-ctx-open"'],
+    },
+    {
+        "name": "explorer keyboard navigation moves selection and opens with Enter",
+        "events": [click("tree-file-beta.rs", 0.3), key("Down", 0.75), key("Enter", 1.15)],
+        "at": 1.7,
+        "zh": True,
+        "has": ['"key": "tab-0"', '"key": "tab-1"', "notes.txt", '"key": "tab-bar"'],
     },
     {
         "name": "theme preview cards include new themes and persist",
@@ -1387,17 +1597,20 @@ CASES = [
         "count": [['"role": "tab"', 2]],
     },
     {
-        "name": "sidebar collapse button hides the explorer leaving the activity rail",
+        # Winc layout: the sidebar toggle sits in the tab row, and collapsing leaves no left
+        # chrome at all (no VS Code activity rail, no sidebar tabs).
+        "name": "tab-row sidebar toggle hides the explorer with no rail left",
         "events": [click("sidebar-toggle", 0.3)],
         "at": 0.9,
-        "lacks": ['"key": "tree-scroll"', '"key": "sidebar"', '"key": "sidebar-toggle"'],
-        "has": ['"key": "tab-bar"', '"key": "rail-explorer"', '"key": "tab-0"'],
+        "lacks": ['"key": "tree-scroll"', '"key": "sidebar"', '"key": "activity-rail"', '"key": "rail-explorer"', '"key": "side-tab-explorer"'],
+        "has": ['"key": "tab-bar"', '"key": "sidebar-toggle"', '"key": "tab-0"'],
     },
     {
-        "name": "activity rail reopens the explorer after it was collapsed",
-        "events": [click("sidebar-toggle", 0.3), click("rail-explorer", 0.8)],
+        "name": "tab-row sidebar toggle reopens the explorer after it was collapsed",
+        "events": [click("sidebar-toggle", 0.3), click("sidebar-toggle", 0.8)],
         "at": 1.3,
-        "has": ['"key": "tab-bar"', '"key": "rail-explorer"', '"key": "sidebar"', '"key": "tree-scroll"', '"key": "sidebar-toggle"'],
+        "has": ['"key": "tab-bar"', '"key": "sidebar-toggle"', '"key": "sidebar"', '"key": "tree-scroll"', '"key": "side-tab-explorer"', '"key": "side-tab-outline"', '"key": "side-tab-scm"'],
+        "lacks": ['"key": "activity-rail"', '"key": "rail-explorer"'],
     },
     {
         "name": "command palette shows bilingual command subtitles",
@@ -1480,18 +1693,42 @@ CASES = [
         "has": ['"key": "set-zoom-reset"', "110%"],
     },
     {
-        "name": "closing the last tab shows the empty Liditor surface",
+        # Closing the last tab in an open workspace keeps the explorer and the tab row; only the
+        # right editor pane shows an empty state (not the full-window start page).
+        "name": "closing the last tab keeps the explorer and shows the editor empty state",
         "events": [*open_by_palette("beta", 0.2), key("w", 1.1, cmd=True), key("w", 1.6, cmd=True)],
         "at": 2.2,
-        "lacks": ['"key": "tab-0"', '"key": "tab-bar"', '"key": "sidebar"'],
-        "has": ['"key": "welcome-panel"', '"key": "welcome-new"', '"key": "welcome-open-file"', '"key": "welcome-open-folder"', "所有标签页已关闭"],
+        "zh": True,
+        "lacks": ['"key": "tab-0"', '"key": "welcome-panel"'],
+        "has": ['"key": "sidebar"', '"key": "tree-scroll"', '"key": "side-tab-explorer"', '"key": "tab-bar"', '"key": "sidebar-toggle"', '"key": "editor-empty"', '"key": "empty-new"', '"key": "empty-open-file"', '"key": "empty-goto-file"', "没有打开的文件"],
     },
     {
-        "name": "new file from the empty surface opens an editor tab",
-        "events": [*open_by_palette("beta", 0.2), key("w", 1.1, cmd=True), key("w", 1.6, cmd=True), click("welcome-new", 2.2)],
+        "name": "new file from the empty editor pane opens an editor tab",
+        "events": [*open_by_palette("beta", 0.2), key("w", 1.1, cmd=True), key("w", 1.6, cmd=True), click("empty-new", 2.2)],
         "at": 2.8,
         "has": ['"key": "tab-0"', '"key": "tab-bar"', '"key": "editor"'],
-        "lacks": ['"key": "welcome-panel"'],
+        "lacks": ['"key": "welcome-panel"', '"key": "editor-empty"'],
+    },
+    {
+        # The minimap is a navigation control: clicking it jumps to the proportional line and
+        # centres the editor on it (the file is 200 lines; the centre click lands near line 101).
+        "name": "clicking the minimap jumps to the proportional line",
+        "extra": {"big.rs": "".join(f"pub fn item_{i:03}(v: i32) -> i32 {{ v + {i} }}\n" for i in range(200))},
+        "events": [*open_by_palette("big", 0.2), click("sidebar-toggle", 1.0), click("minimap", 1.45)],
+        "at": 2.0,
+        "zh": True,
+        "has": ['"key": "minimap"'],
+        "matches": [r"行 10[01]，列 1"],
+    },
+    {
+        "name": "dragging the minimap scrolls the editor continuously",
+        "extra": {"big.rs": "".join(f"pub fn item_{i:03}(v: i32) -> i32 {{ v + {i} }}\n" for i in range(200))},
+        "events": [*open_by_palette("big", 0.2), click("sidebar-toggle", 1.0),
+                   {"t": 1.35, "type": "drag", "key": "minimap", "dy": 80, "dur": 0.3}],
+        "at": 2.1,
+        "zh": True,
+        "has": ['"key": "minimap"'],
+        "matches": [r"行 1[45]\d，列 1"],
     },
     {
         "name": "C sources stay in the code editor even when Markdown mode is preview",
@@ -1705,6 +1942,7 @@ def main():
                     tree = run(binary, root, case["events"], case["at"], lsp=case.get("lsp", False),
                                zh=case.get("zh", False), config=case.get("config", False),
                                config_text=case.get("cfg"), theme=case.get("theme", "dark"),
+                               extra_env=case.get("env"),
                                workspace=empty_ws)
                     if case.get("config_written") or case.get("config_lacks"):
                         cfg_text = open(os.path.join(root, "config.toml"), encoding="utf-8").read()

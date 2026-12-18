@@ -228,6 +228,56 @@ impl StyleChoice {
     }
 }
 
+/// App background behind the glass panels: layered colour presets, a theme-only solid, or a
+/// user image (wallpaper) read from `background_image`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BackgroundStyle {
+    Aurora,
+    Sunset,
+    Ocean,
+    Solid,
+    Image,
+}
+
+impl BackgroundStyle {
+    pub const ALL: [BackgroundStyle; 5] = [BackgroundStyle::Aurora, BackgroundStyle::Sunset, BackgroundStyle::Ocean, BackgroundStyle::Solid, BackgroundStyle::Image];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            BackgroundStyle::Aurora => "aurora",
+            BackgroundStyle::Sunset => "sunset",
+            BackgroundStyle::Ocean => "ocean",
+            BackgroundStyle::Solid => "solid",
+            BackgroundStyle::Image => "image",
+        }
+    }
+
+    pub fn parse(s: &str) -> BackgroundStyle {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "sunset" | "dusk" | "warm" => BackgroundStyle::Sunset,
+            "ocean" | "sea" | "blue" => BackgroundStyle::Ocean,
+            "solid" | "none" | "plain" => BackgroundStyle::Solid,
+            "image" | "picture" | "photo" | "wallpaper" => BackgroundStyle::Image,
+            _ => BackgroundStyle::Aurora,
+        }
+    }
+}
+
+/// Default glass tuning values, shared by the config defaults and the settings reset button.
+pub const GLASS_BLUR_DEFAULT: f32 = 28.0;
+pub const GLASS_TINT_DEFAULT: f32 = 0.50;
+pub const GLASS_HIGHLIGHT_DEFAULT: f32 = 0.65;
+pub const GLASS_AMBIENT_DEFAULT: f32 = 1.0;
+pub const BACKGROUND_DIM_DEFAULT: f32 = 0.18;
+pub const GLASS_BLUR_RANGE: (f32, f32) = (4.0, 56.0);
+pub const GLASS_TINT_RANGE: (f32, f32) = (0.22, 0.92);
+pub const GLASS_HIGHLIGHT_RANGE: (f32, f32) = (0.0, 1.2);
+pub const GLASS_AMBIENT_RANGE: (f32, f32) = (0.0, 1.5);
+pub const BACKGROUND_DIM_RANGE: (f32, f32) = (0.0, 0.8);
+/// Opacity of the sidebar / file-manager surface: higher keeps text crisp, lower is frostier.
+pub const SIDEBAR_OPACITY_DEFAULT: f32 = 0.82;
+pub const SIDEBAR_OPACITY_RANGE: (f32, f32) = (0.35, 1.0);
+
 /// How a Markdown document is shown: source only, rendered preview only, live stacked editing
 /// (source above, preview below in one column), or side-by-side split.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -329,6 +379,8 @@ pub struct Config {
     /// Git for Windows on Windows).
     pub git_program: Option<String>,
     pub lsp_enabled: bool,
+    /// Expand built-in code snippets (prefix + Tab) in the editor.
+    pub snippets: bool,
     /// Frosted-glass panels, ambient gradients and other modern surface effects.
     pub glass_effects: bool,
     /// Present frames in sync with the display refresh (on) or without waiting for vblank (off,
@@ -338,6 +390,22 @@ pub struct Config {
     /// backdrop behind the app so the frosted glass also blurs the desktop/windows behind it.
     /// Read at startup; unsupported systems fall back to the opaque in-app glass.
     pub window_backdrop: bool,
+    /// Gaussian sigma (points) of the in-app liquid glass backdrop blur (panels and menus).
+    pub glass_blur: f32,
+    /// Opacity of glass panel fills: lower is clearer, higher is more tinted/frosted.
+    pub glass_tint: f32,
+    /// Specular highlight, rim light and inset depth strength on menus, dialogs and cards.
+    pub glass_highlight: f32,
+    /// Strength of the ambient background colour blobs (aurora / sunset / ocean).
+    pub glass_ambient: f32,
+    /// In-app background behind the glass panels.
+    pub background: BackgroundStyle,
+    /// Wallpaper path used when `background = "image"`.
+    pub background_image: Option<String>,
+    /// How much the background is dimmed toward the theme background (0 = vivid, 1 = hidden).
+    pub background_dim: f32,
+    /// Sidebar fill opacity: 1.0 is an opaque readable panel, lower shows more background frost.
+    pub sidebar_opacity: f32,
     /// Custom accent colour as `#RRGGBB`; `None` keeps the theme's own accent.
     pub accent: Option<String>,
     /// Colored file-type badges in the explorer and tabs.
@@ -393,11 +461,20 @@ impl Default for Config {
             git_gutter_marks: true,
             git_program: None,
             lsp_enabled: true,
+            snippets: true,
             // On by default everywhere: glass is gated per frame on the active renderer
             // (`glass_on`), so software/WARP machines fall back to flat surfaces automatically.
             glass_effects: true,
             vsync: true,
             window_backdrop: true,
+            glass_blur: GLASS_BLUR_DEFAULT,
+            glass_tint: GLASS_TINT_DEFAULT,
+            glass_highlight: GLASS_HIGHLIGHT_DEFAULT,
+            glass_ambient: GLASS_AMBIENT_DEFAULT,
+            background: BackgroundStyle::Aurora,
+            background_image: None,
+            background_dim: BACKGROUND_DIM_DEFAULT,
+            sidebar_opacity: SIDEBAR_OPACITY_DEFAULT,
             accent: None,
             file_icons: true,
             font_smoothing: None,
@@ -570,9 +647,45 @@ impl Config {
                         .then(|| v.to_string());
                 }
                 ("", "lsp_enabled") => c.lsp_enabled = parse_bool(val, true),
+                ("", "snippets") => c.snippets = parse_bool(val, true),
                 ("", "glass_effects") => c.glass_effects = parse_bool(val, true),
                 ("", "vsync") => c.vsync = parse_bool(val, true),
                 ("", "window_backdrop") => c.window_backdrop = parse_bool(val, true),
+                ("", "glass_blur") => {
+                    if let Some(v) = parse_f32(val) {
+                        c.glass_blur = v.clamp(GLASS_BLUR_RANGE.0, GLASS_BLUR_RANGE.1);
+                    }
+                }
+                ("", "glass_tint") => {
+                    if let Some(v) = parse_f32(val) {
+                        c.glass_tint = v.clamp(GLASS_TINT_RANGE.0, GLASS_TINT_RANGE.1);
+                    }
+                }
+                ("", "glass_highlight") => {
+                    if let Some(v) = parse_f32(val) {
+                        c.glass_highlight = v.clamp(GLASS_HIGHLIGHT_RANGE.0, GLASS_HIGHLIGHT_RANGE.1);
+                    }
+                }
+                ("", "glass_ambient") => {
+                    if let Some(v) = parse_f32(val) {
+                        c.glass_ambient = v.clamp(GLASS_AMBIENT_RANGE.0, GLASS_AMBIENT_RANGE.1);
+                    }
+                }
+                ("", "background") => c.background = BackgroundStyle::parse(val),
+                ("", "background_image") => {
+                    let v = val.trim();
+                    c.background_image = (!v.is_empty() && !v.eq_ignore_ascii_case("none") && !v.eq_ignore_ascii_case("default")).then(|| v.to_string());
+                }
+                ("", "background_dim") => {
+                    if let Some(v) = parse_f32(val) {
+                        c.background_dim = v.clamp(BACKGROUND_DIM_RANGE.0, BACKGROUND_DIM_RANGE.1);
+                    }
+                }
+                ("", "sidebar_opacity") => {
+                    if let Some(v) = parse_f32(val) {
+                        c.sidebar_opacity = v.clamp(SIDEBAR_OPACITY_RANGE.0, SIDEBAR_OPACITY_RANGE.1);
+                    }
+                }
                 ("", "accent") => {
                     c.accent = (!val.is_empty() && !val.eq_ignore_ascii_case("default")).then(|| val.to_string());
                 }
@@ -730,6 +843,16 @@ fn parse_bool(v: &str, default: bool) -> bool {
     }
 }
 
+/// Parse a decimal config value, also accepting a trailing `%` (for 0..1 ratios).
+fn parse_f32(raw: &str) -> Option<f32> {
+    let v = raw.trim();
+    if let Some(p) = v.strip_suffix('%') {
+        p.trim().parse::<f32>().ok().map(|n| n / 100.0)
+    } else {
+        v.parse::<f32>().ok()
+    }
+}
+
 /// Save a file's text with the session base directory derived from a session path.
 pub fn sibling_backups_dir(session_file: &Path) -> PathBuf {
     session_file.parent().unwrap_or(Path::new(".")).join("backups")
@@ -739,7 +862,7 @@ pub fn sibling_backups_dir(session_file: &Path) -> PathBuf {
 /// and every table (`[keys]`, `[lsp]`, …). A missing key is appended at the end of the
 /// top-level section (or at the end of the file when there are no tables before it).
 pub fn set_top_level(raw: &str, key: &str, value: &str) -> String {
-    let rendered = format!("{key} = \"{value}\"");
+    let rendered = format!("{key} = {}", quote_toml_value(value));
     let mut out = String::new();
     let mut section = String::new();
     let mut found = false;
@@ -1155,6 +1278,36 @@ lua = "off"
         let c = Config::parse("font = \"system\" # trailing\ntheme = \"mirage\"\n");
         assert_eq!(c.theme, ThemeChoice::Mirage);
         assert_eq!(c.font, 0);
+    }
+
+    #[test]
+    fn glass_tuning_and_background_parse_and_clamp() {
+        let d = Config::default();
+        assert_eq!(d.glass_blur, GLASS_BLUR_DEFAULT);
+        assert_eq!(d.background, BackgroundStyle::Aurora);
+        assert_eq!(d.glass_tint, GLASS_TINT_DEFAULT);
+        let c = Config::parse("glass_blur = 40\nglass_tint = 70%\nglass_highlight = 0.9\nglass_ambient = 1.3\nbackground = \"ocean\"\nbackground_dim = 0.4\nbackground_image = 'C:\\pics\\bg.png'\n");
+        assert_eq!(c.glass_blur, 40.0);
+        assert!((c.glass_tint - 0.70).abs() < 1e-6);
+        assert_eq!(c.glass_highlight, 0.9);
+        assert_eq!(c.glass_ambient, 1.3);
+        assert_eq!(c.background, BackgroundStyle::Ocean);
+        assert_eq!(c.background_dim, 0.4);
+        assert_eq!(c.background_image.as_deref(), Some("C:\\pics\\bg.png"));
+        let clamped = Config::parse("glass_blur = 999\nglass_tint = 0.01\nbackground_dim = 5\nglass_ambient = -2\nbackground = \"image\"\nbackground_image = default\n");
+        assert_eq!(clamped.glass_blur, GLASS_BLUR_RANGE.1);
+        assert_eq!(clamped.glass_tint, GLASS_TINT_RANGE.0);
+        assert_eq!(clamped.background_dim, BACKGROUND_DIM_RANGE.1);
+        assert_eq!(clamped.glass_ambient, GLASS_AMBIENT_RANGE.0);
+        assert_eq!(clamped.background, BackgroundStyle::Image);
+        assert_eq!(clamped.background_image, None);
+        assert_eq!(BackgroundStyle::parse("solid"), BackgroundStyle::Solid);
+        assert_eq!(BackgroundStyle::parse("wallpaper"), BackgroundStyle::Image);
+        let side = Config::parse("sidebar_opacity = 70%\n");
+        assert!((side.sidebar_opacity - 0.70).abs() < 1e-6);
+        assert_eq!(Config::parse("sidebar_opacity = 2\n").sidebar_opacity, SIDEBAR_OPACITY_RANGE.1);
+        assert_eq!(Config::parse("sidebar_opacity = 0.1\n").sidebar_opacity, SIDEBAR_OPACITY_RANGE.0);
+        assert_eq!(d.sidebar_opacity, SIDEBAR_OPACITY_DEFAULT);
     }
 
     #[test]
