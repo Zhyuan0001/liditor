@@ -339,7 +339,7 @@ CASES = [
         "events": [key("p", 0.25, cmd=True, shift=True)],
         "at": 0.34,
         "zh": True,
-        "has": ['"key": "palette-panel"', "98 个结果", "关于 Liditor"],
+        "has": ['"key": "palette-panel"', "100 个结果", "关于 Liditor"],
         "lacks": ['"moving": true'],
     },
     {
