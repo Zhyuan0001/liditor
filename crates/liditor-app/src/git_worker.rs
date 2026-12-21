@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use crate::git::{
-    DiffHunk, GitBranch, GitStatus, apply_cached_patch, blame_line, commit, commit_patch, diff_line_marks, diff_versions,
+    DiffHunk, GitBranch, GitLogEntry, GitStatus, apply_cached_patch, blame_line, commit, commit_patch, diff_line_marks, diff_versions,
     discard_paths, file_hunks, list_branches, log_entries, read_status, stage_all, stage_paths, switch_branch,
     unstage_all, unstage_paths, worktree_text,
 };
@@ -23,14 +23,14 @@ pub(crate) enum GitRequest {
     Diff { root: PathBuf, rel: PathBuf, staged: bool },
     DiffAll { root: PathBuf, entries: Vec<(PathBuf, bool, bool)> },
     CommitPatch { root: PathBuf, hash: String, subject: String },
-    StageHunk { root: PathBuf, rel: PathBuf, patch: String },
+    StageHunk { root: PathBuf, rel: PathBuf, patch: String, lines: bool },
     Branches { root: PathBuf },
     SwitchBranch { root: PathBuf, name: String },
 }
 
 #[derive(Debug)]
 pub(crate) enum GitEvent {
-    Status { status: GitStatus, log: Vec<(String, String, String)> },
+    Status { status: GitStatus, log: Vec<GitLogEntry> },
     Blame { rel: PathBuf, line: u32, text: Option<String> },
     Marks { rel: PathBuf, marks: Vec<(u32, u8)> },
     Stage { staged_section: bool, result: Result<(), String> },
@@ -41,7 +41,7 @@ pub(crate) enum GitEvent {
     Diff { rel: PathBuf, staged: bool, old: String, new: String, hunks: Vec<DiffHunk> },
     DiffAll(Vec<(String, String, String)>),
     CommitPatch { hash: String, subject: String, patch: String },
-    StageHunk { rel: PathBuf, result: Result<(), String> },
+    StageHunk { rel: PathBuf, result: Result<(), String>, lines: bool },
     Branches(Vec<GitBranch>),
     Switched { name: String, result: Result<(), String> },
 }
@@ -115,9 +115,9 @@ fn worker(rx: Receiver<GitRequest>, tx: Sender<GitEvent>) {
                 let patch = commit_patch(&root, &hash);
                 GitEvent::CommitPatch { hash, subject, patch }
             }
-            GitRequest::StageHunk { root, rel, patch } => {
+            GitRequest::StageHunk { root, rel, patch, lines } => {
                 let result = apply_cached_patch(&root, &patch);
-                GitEvent::StageHunk { rel, result }
+                GitEvent::StageHunk { rel, result, lines }
             }
             GitRequest::Branches { root } => GitEvent::Branches(list_branches(&root)),
             GitRequest::SwitchBranch { root, name } => {

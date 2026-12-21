@@ -516,3 +516,31 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 - **测试**：`clangd_translates_vscode_cpp_properties_into_compile_commands` 单测（JSONC 注释+尾逗号、`${workspaceFolder}/inc`、`drivers/**` 递归到 `drivers/sub`、defines、forcedInclude、c11、xc32-gcc 的 `--query-driver`）PASS；原有 clangd build 目录探测单测保持 PASS。
 - **版本/发布**：Cargo.toml/Cargo.lock/README/release-portable.yml 0.5.2（单测 114 / 冒烟 173），`.release-trigger` 触发便携包发布。
 
+
+### 第四十七批：许可证迁移准备（MIT → MITNC-1.0，随 0.5.2 之后版本生效）
+
+- 起因：Anthropic 于 12-18 公告限制公众用户用 Claude 做 LLM 预训练研究、内部研究模型却豁免；社区 12-19 发布 MITNC-1.0（MIT + NO Claude，`https://github.com/the-shop/mitnc`），在 MIT 宽松条款上排除 Anthropic, PBC 及其关联方、代其行事的员工/承包商/代理，以及其拥有或控制的爬虫/训练评测管线/产品/内部研究模型，并保留文本与数据挖掘权（欧盟 DSM 指令第 4 条第 3 款）。属 source-available，非 OSI 开源。
+- **改动**：`LICENSE` 替换为 MITNC-1.0 原文（版权行改为 `Copyright (c) 2026 Zhyuan0001 and editor-lite contributors`，SPDX `LicenseRef-MITNC-1.0`）；根 `Cargo.toml` 的 `license = "MIT"` 改为 `license-file = "LICENSE"`，五个子 crate 改 `license-file.workspace = true`（`cargo metadata` 验证均解析到根 `LICENSE`）；README 顶部加 MITNC-1.0 徽章、底部「许可」改为完整说明（注明 v0.5.2 及更早版本仍为 MIT，已授予授权不追溯撤销）；`scripts/package-portable.{sh,ps1}` 便携包 README 的许可行更新；i18n `msg.about` 改为「MITNC-1.0 许可，本地优先，无遥测」/「MITNC-1.0 licensed, local-first, no telemetry」，冒烟断言同步。
+- **版本策略**：版本号暂保持 0.5.2，不重新发布；许可变更随下一版本发布。私有课程文档（docs/ 下被忽略的 md/docx）未改动。
+
+### 第四十八批：语法高亮修复（括号着色、主题映射、自定义主题语法色、token 归类）
+
+- **彩虹括号不再染字符串/注释/正则**：`decorations::bracket_color_spans` 增加 `lang: Option<&str>` 参数，复用 `rune_kit::syntax::highlight` 的 token，跳过 `Syntax::String/Comment/Regex` 覆盖的字节（不再受 Rune 额外 span 覆盖字符串字色影响）；只扫描词法器覆盖的前 128 KiB（`syntax_covered_len`，截到行尾）。`views/editor.rs` 传入 `d.lang`，`DecorCache` 增加 `lang` 字段参与缓存键。
+- **SyntaxTheme 映射补全（theme.rs）**：`syntax_from_palette` 补上缺失的 `Regex→string`、`Inserted→success`、`Deleted→error`、`Parameter→variable`，并给 `Heading` 加粗（`with_weight(700)`）；10 套主题全部映射到 palette 角色。
+- **自定义主题 `[syntax]` 生效**：`palette_from_custom` 之前只读 `[colors]`，`[syntax]`（含新建模板与 VS Code 导入生成的关键字/字符串/注释等）被忽略；现按 `keyword/control/string/number/comment/function/type_/variable/constant` 覆盖 palette，随后 `syntax_from_palette` 生效。
+- **Rune token 归类（新补丁 0007）**：`patches/rune/0007-syntax-token-kind-mapping.patch` 修改 `rune-kit/src/syntax.rs` 的 `KINDS`：`boolean`/`label`/`variable.special` → `Keyword`，`namespace`/`variant` → `Type`，`string.escape`/`string.special` → `String`，`constant` → `Attribute`（主题 `constant` 角色），不再一律归入 `Number`；`patches/rune/README.md` 与 `apply-rune-patches.sh` 流程同步（已验证脚本重新应用）。
+- **确认**：Rune 内建 Markdown 词法器已对围栏代码块做嵌套语言高亮（`fn main() { let x = (1); }` 在 markdown 中切出 Keyword/Function/Number），无需额外改动。
+- **测试**：新增单测 `brackets_inside_strings_comments_and_regexes_are_skipped`、`brackets_in_other_languages_skip_strings_and_comments`、`rune_token_kinds_use_consistent_roles`（liditor-editor 18 条）与 `syntax_roles_use_theme_colours`（覆盖全部 10 主题与全部 17 种 Syntax）、自定义主题 `[syntax]` 断言（liditor-ui 11 条）全部通过；冒烟回归（主题循环/自定义主题/新建主题模板/Markdown 预览）与本地截图复核。
+
+### 第四十九批：Sticky Scroll、Git 按行暂存与提交图、Vim 块可视化、LSP 智能扩选
+
+- **Sticky Scroll**：`liditor-editor/src/folding.rs` 新增 `model_line_at_display`（折叠后显示行→模型行）与 `scope_chain`（`start < top <= end` 的嵌套作用域链，最多 max 条）；`App.editor_scroll: Rc<Cell<f32>>` 由 `editor_doc` 的 `on_vertical_scroll` 共享更新（仅 active 窗格），`poll` 中比较 `sticky_headers` 变化才触发重建；`editor::sticky_scroll` 用 `pin(0,0)` 覆盖在 `editor_col` 顶部（≥512KB 跳过、空列表/分屏/预览隐藏），每行 `sticky-line-{i}` 点击 `goto_line_col` 跳回标题行。单测 2 条（作用域链、折叠映射）。
+- **Git 按行暂存**：`DiffHunk` 增加 `old_start`/`tail`/`lines: Vec<HunkLine{tag,text,selected}>`，`parse_file_hunks` 解析 `@@` 头与每行；`partial_hunk_patch` 只保留勾选变更（未选删除→上下文、未选新增→省略）并重算计数与 `@@ -old +old` 头；`git_stage_hunk_lines` 复用 worker `StageHunk{lines:true}` → `apply_cached_patch`；差异视图 hunk 行新增“按行”按钮 (`hunk-lines-{i}`)，展开 `hunk-lines-panel` 勾选行（`hunk-line-{i}-{ci}`）与“暂存所选行”(`hunk-stage-lines-{i}`)，事件成功后 `diff_line_open=None` 并刷新 Diff；i18n 4 条。单测：真实仓库中在同一 hunk 只暂存 alpha→ALPHA 后索引保留 beta，再暂存其余行。
+- **Git 提交图**：`log_entries` 改用 `%h%x1f%H%x1f%P%x1f%an%x1f%s`，`parse_log` 计算 lane 图返回 `GitLogEntry{hash,author,subject,graph: Vec<GraphCell>}`（●、│、合并 ╮/╭，按 lane 着色）；侧栏历史每行前缀按 cell 渲染彩色单宽字形；过滤/分页/点击 patch 标签保持。单测改为线性 + 合并图断言；`git_log` 类型同步为 `Vec<GitLogEntry>`。
+- **Vim 块可视化**：`VimMode::VisualBlock`（状态栏 `V-BLOCK`）；`Ctrl+V` 进入/退出，`vim_block_bounds`/`vim_block_ranges` 按字符列计算矩形；`editor_doc` 以 accent 0.28 背景绘制块选区；`d`/`x`/`y`/`c` 走 `vim_block_yank_delete`（yank 逐行以 `\n` 连接、寄存器/系统剪贴板、从下往上删除），`I`/`A` 走 `vim_block_insert_start` 进入 Insert 并记录 `BlockInsert`，Esc 时 `vim_block_insert_finish` 把首行输入文本复制到其余行同一列（`c` 删除后同样按块插入复制）；`vim_move_to` 在块模式保持折叠光标；新增 3 条冒烟（块删除、I 左插入、A 右插入）。
+- **LSP 智能扩选/缩选**：命令 `expand selection` / `shrink selection`（`Shift+Alt+Right/Left`，`editor_key` 优先拦截）；`expand_selection` 在服务器支持 `selectionRange` 时发请求并在 `PendingKind::SelectionRange` 中选择包含当前选区且严格更大的最近节点、记录 `selection_history`；本地回退 `local_expand_selection` 为 单词→行→文档，`local_shrink_selection` 回退单词或塌缩；文档切换清理历史；fake LSP 增加 `selectionRangeProvider` 与嵌套范围响应；新增 3 条冒烟（两次扩展 `(9)`、缩回 `(2)`、无 LSP 回退 `(2)`）。
+- **测试**：单测 120 条全过（editor 20、ui 11、app 16、core 58、lsp 15）；新增冒烟 9 条（Sticky 2、Vim 块 3、Git 按行 1、LSP 选区 3）全部通过，相关 Git 历史/差异冒烟回归通过；README 功能与已知限制同步。
+
+### 第五十批：v0.6.0 发布准备
+
+- 版本升级：`Cargo.toml` 与 `Cargo.lock`（5 个 liditor crate）→ **0.6.0**；`.release-trigger`、`release-portable.yml`（VERSION 0.6.0、发布说明新增 0.6.0 许可变更/语法高亮/Sticky Scroll/Git 按行暂存与提交图/Vim 块/LSP 智能选区、测试数 120 单测/182 冒烟、Rune 补丁 0001–0007、已知限制）同步；README 状态、功能/已知限制标题与许可段落（自 0.6.0 起 MITNC-1.0，0.5.2 及更早仍为 MIT）更新。

@@ -849,10 +849,10 @@ fn source_control(s: &App, t: &tok::Theme) -> El {
     let mut history = col().w_full().gap(1.0).padding(4.0);
     if !s.git_log.is_empty() {
         let q = s.git_log_filter.text.trim().to_lowercase();
-        let filtered: Vec<&(String, String, String)> = s
+        let filtered: Vec<&crate::git::GitLogEntry> = s
             .git_log
             .iter()
-            .filter(|(h, a, subj)| q.is_empty() || format!("{h} {a} {subj}").to_lowercase().contains(&q))
+            .filter(|e| q.is_empty() || format!("{} {} {}", e.hash, e.author, e.subject).to_lowercase().contains(&q))
             .collect();
         let limit = s.git_log_limit.max(8);
         let head = row()
@@ -881,10 +881,20 @@ fn source_control(s: &App, t: &tok::Theme) -> El {
         if filtered.is_empty() {
             history = history.child(text(s.t("git.log_none")).font(type_::SECTION).color(t.text_secondary).padding(6.0));
         }
-        for (i, (hash, author, subject)) in filtered.iter().take(limit).enumerate() {
-            let h = hash.clone();
-            let subj = subject.clone();
-            let full = format!("{subject} — {author}");
+        let lane_colors = [p.accent, p.control, p.type_, p.success, p.warning];
+        for (i, entry) in filtered.iter().take(limit).enumerate() {
+            let h = entry.hash.clone();
+            let subj = entry.subject.clone();
+            let full = format!("{} — {}", entry.subject, entry.author);
+            let mut graph = row().items_center().gap(0.0).h(18.0);
+            if entry.graph.is_empty() {
+                graph = graph.child(text("●").font(type_::MONO_CAPTION).color(p.accent));
+            } else {
+                for cell in &entry.graph {
+                    let col = lane_colors[cell.lane % lane_colors.len()];
+                    graph = graph.child(text(cell.glyph.to_string()).font(type_::MONO_CAPTION).color(col));
+                }
+            }
             history = history.child(
                 row()
                     .key(format!("git-log-{i}"))
@@ -898,7 +908,8 @@ fn source_control(s: &App, t: &tok::Theme) -> El {
                     .radius(4.0)
                     .fill(t.card)
                     .hover_fill(t.control_off)
-                    .child(text(hash.clone()).font(type_::MONO_CAPTION).color(p.accent))
+                    .child(graph)
+                    .child(text(h.clone()).font(type_::MONO_CAPTION).color(p.accent))
                     .child(text(&full).font(type_::LABEL).color(t.text).grow(1.0))
                     .on_press(move |s: &mut App| s.open_commit_patch(&h, &subj)),
             );

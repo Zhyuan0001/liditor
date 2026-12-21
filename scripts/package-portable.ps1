@@ -57,7 +57,7 @@ Portable data: settings, themes and session live in the data\ folder beside lidi
            user profile while data\ exists; delete it to use %USERPROFILE% instead.
 
 Docs and source: https://github.com/Zhyuan0001/liditor
-Licence: MIT, see LICENSE.txt
+Licence: MITNC-1.0 (MIT + NO Claude, source-available), see LICENSE.txt
 "@ | Set-Content -Encoding utf8 "$root/README.txt"
 
 Compress-Archive -Path "$root/*" -DestinationPath "dist/$name.zip" -Force

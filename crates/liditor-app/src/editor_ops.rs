@@ -449,6 +449,19 @@ impl App {
         }
     }
 
+    /// Enclosing fold headers to pin at the top of the editor for the current scroll offset.
+    pub(crate) fn sticky_scope_lines(&self) -> Vec<u32> {
+        let Some(d) = self.docs.get(self.active) else { return Vec::new() };
+        if d.edit.text.len() > 512 * 1024 || d.folds.is_empty() {
+            return Vec::new();
+        }
+        let line_h = self.kit().ty.mono.line_px().max(1.0);
+        let off = self.editor_scroll.get().max(0.0);
+        let display = ((off - 2.0).max(0.0) / line_h).floor() as usize;
+        let model = folding::model_line_at_display(&d.folds, &d.fold_state, display);
+        folding::scope_chain(&d.folds, model, 3)
+    }
+
     /// The chain of outline symbols containing the caret line, outermost first. Used by the
     /// breadcrumbs bar.
     pub(crate) fn symbol_trail(&self) -> Vec<String> {

@@ -14,7 +14,7 @@ permissions:
 env:
   RUNE_REV: f118ed6f0aa1920ee2f3f773f9ad4f600658bff9
   RUNE_REPO: https://github.com/anomalyco/rune.git
-  VERSION: "0.5.2"
+  VERSION: "0.6.0"
   CARGO_TERM_COLOR: always
 
 jobs:
@@ -107,9 +107,36 @@ jobs:
           name: Liditor ${{ env.VERSION }} — portable
           prerelease: false
           body: |
-            Liditor 0.5.2 — a native lightweight code editor between Notepad4 and VS Code/Zed,
+            Liditor 0.6.0 — a native lightweight code editor between Notepad4 and VS Code/Zed,
             without plugins: Rust + Rune, one binary, no Electron, no WebView, no telemetry,
             Chinese UI by default (English live-switchable).
+
+            Licence: starting with 0.6.0 Liditor is released under the MIT + NO CLAUDE License
+            (MITNC-1.0, SPDX LicenseRef-MITNC-1.0): MIT-style permissions for everyone except
+            Anthropic, PBC, its affiliates, agents acting for it, and its crawlers, training /
+            evaluation pipelines, products and internal research models, with an express
+            reservation of text-and-data-mining rights. It is source-available, not OSI open
+            source; releases up to 0.5.2 remain MIT.
+
+            New in 0.6.0:
+            - Syntax highlighting fixes: rainbow brackets now skip string, comment and regex
+              tokens (from Rune's lexer) instead of colouring brackets inside literals; the
+              theme maps all 17 Syntax kinds (Regex, Inserted, Deleted, Parameter and bold
+              Markdown headings included); custom theme `[syntax]` roles now actually apply;
+              Rune patch 0007 groups boolean/escape/namespace/variant/constant tokens with
+              sensible roles rather than all as numbers.
+            - Sticky Scroll: while scrolling, enclosing scope headers (nested fold chain, up to
+              3 lines, folded lines skipped) stay pinned at the top of the editor; click a
+              pinned row to jump back to its header.
+            - Git line staging and commit graph: expand "Lines" on an unstaged diff hunk, tick
+              individual + / - lines and stage just those (partial patches via git apply
+              --cached); commit history rows show a coloured lane graph (merges open new lanes).
+            - Vim block visual mode: Ctrl+V rectangular selection with highlight, d / y / c / x
+              on the block, and I / A block insert (typed text replicated on every line; c
+              deletes the block then replicates the replacement).
+            - LSP smart expand / shrink selection: Shift+Alt+Right / Shift+Alt+Left uses
+              textDocument/selectionRange when the server supports it, falling back to
+              word -> line -> document without a server, with history for shrinking.
 
             Also in 0.5.2 — clangd reads VS Code / MPLAB projects: when a workspace has no
             compile_commands.json / compile_flags.txt but has `.vscode/c_cpp_properties.json`,
@@ -262,16 +289,18 @@ jobs:
               preview cards, colour-mode chips, tab-width stepper, keybinding recorder and
               persisted config.
 
-            Testing: 114 unit tests across the workspace, 173 headless smoke cases (fast subset
+            Testing: 120 unit tests across the workspace, 182 headless smoke cases (fast subset
             plus live pyright/LSP cases), layout-stability checks (`tests/layout.py`, 6/6),
             frame-log feel budgets (`tests/feel.py`, 4/4) and a real desktop GUI pass on the
-            packaged Linux portable binary. Rune patches 0001-0006 are applied from
+            packaged Linux portable binary. Rune patches 0001-0007 are applied from
             `patches/rune/` in CI.
 
-            Known limits: typing in one very large buffer (>300 KB) is slow because Rune lays
-            out the whole text on each edit; Git staging is hunk-level (no line staging yet);
-            Windows builds are made and linked in CI but this release still needs the manual
-            checklist in `docs/windows-verification.md` on a physical Windows machine.
+            Known limits: syntax highlighting and rainbow brackets cover the first 128 KiB
+            (cut at a line end); typing in one very large buffer (>300 KB) is slow because Rune
+            lays out the whole text on each edit; Git has line staging but no per-line unstage
+            yet; LSP inlay hints are not implemented; Windows builds are made and linked in CI
+            but this release still needs the manual checklist in `docs/windows-verification.md`
+            on a physical Windows machine.
 
             - **Windows x64** — `liditor-${{ env.VERSION }}-windows-x64-portable.zip`.
               Extract and run `liditor.exe`. Static MSVC runtime, Direct3D 12 (WARP without a GPU).

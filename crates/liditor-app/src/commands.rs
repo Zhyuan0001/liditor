@@ -129,6 +129,8 @@ impl App {
             "duplicate line" => self.duplicate_current_line(),
             "delete line" => self.delete_current_line(),
             "select line" => self.select_current_line(),
+            "expand selection" => self.expand_selection(true),
+            "shrink selection" => self.expand_selection(false),
             "move line up" => {
                 self.move_current_line(-1);
             }
@@ -279,6 +281,7 @@ impl App {
                 self.vim_count = 0;
                 self.vim_pending = None;
                 self.vim_op = None;
+                self.vim_block_insert = None;
                 self.note = self.t(if self.vim { "msg.vim_on" } else { "msg.vim_off" }).to_string();
             }
             "toggle split" => self.toggle_split(),

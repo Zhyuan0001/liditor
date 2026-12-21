@@ -88,6 +88,7 @@ def main():
                     "referencesProvider": True,
                     "documentSymbolProvider": True,
                     "foldingRangeProvider": True,
+                    "selectionRangeProvider": True,
                     "documentFormattingProvider": True,
                     "signatureHelpProvider": {"triggerCharacters": ["(", ","]},
                     "renameProvider": {"prepareProvider": True},
@@ -125,6 +126,14 @@ def main():
                 }]})
             elif method == "textDocument/foldingRange":
                 send({"jsonrpc": "2.0", "id": mid, "result": [{"startLine": 1, "endLine": 3, "kind": "region"}]})
+            elif method == "textDocument/selectionRange":
+                send({"jsonrpc": "2.0", "id": mid, "result": [{
+                    "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 2}},
+                    "parent": {
+                        "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 9}},
+                        "parent": {"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 26}}},
+                    },
+                }]})
             elif method == "textDocument/formatting":
                 send({"jsonrpc": "2.0", "id": mid, "result": [{
                     "range": {"start": {"line": 0, "character": 0}, "end": {"line": 999, "character": 0}},

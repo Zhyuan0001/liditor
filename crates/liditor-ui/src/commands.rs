@@ -55,6 +55,8 @@ pub const COMMANDS: &[CommandDef] = &[
     cmd!("duplicate line", "edit", "Shift+Alt+Down"),
     cmd!("delete line", "edit", "Ctrl+Shift+K"),
     cmd!("select line", "edit", "Ctrl+L"),
+    cmd!("expand selection", "edit", "Shift+Alt+Right"),
+    cmd!("shrink selection", "edit", "Shift+Alt+Left"),
     cmd!("move line up", "edit", "Alt+Up"),
     cmd!("move line down", "edit", "Alt+Down"),
     cmd!("select next occurrence", "edit", "Ctrl+D"),

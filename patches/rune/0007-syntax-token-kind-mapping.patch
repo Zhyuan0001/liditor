@@ -1,0 +1,70 @@
+diff --git a/crates/rune-kit/src/syntax.rs b/crates/rune-kit/src/syntax.rs
+index 929d64a7b..7ea976e71 100644
+--- a/crates/rune-kit/src/syntax.rs
++++ b/crates/rune-kit/src/syntax.rs
+@@ -67,7 +67,7 @@ pub enum Syntax {
+     Keyword,
+     /// String and character literals, and literal text.
+     String,
+-    /// Numbers, booleans and other constants, escapes, labels and namespaces.
++    /// Numbers.
+     Number,
+     /// Comments.
+     Comment,
+@@ -95,7 +95,7 @@ pub enum Syntax {
+     Operator,
+     /// Regular expression literals.
+     Regex,
+-    /// Markup attributes and CSS classes.
++    /// Markup attributes, CSS classes and named constants.
+     Attribute,
+     /// Variables.
+     Variable,
+@@ -214,9 +214,9 @@ const KINDS: &[(&str, Option<Syntax>)] = {
+     use Syntax::*;
+     &[
+         ("attribute", Some(Attribute)),
+-        ("boolean", Some(Number)),
++        ("boolean", Some(Keyword)),
+         ("comment", Some(Comment)),
+-        ("constant", Some(Number)),
++        ("constant", Some(Attribute)),
+         ("constructor", Some(Type)),
+         ("diff.minus", Some(Deleted)),
+         ("diff.plus", Some(Inserted)),
+@@ -227,10 +227,10 @@ const KINDS: &[(&str, Option<Syntax>)] = {
+         ("hint", Some(Comment)),
+         ("keyword", Some(Keyword)),
+         ("keyword.operator", Some(Operator)),
+-        ("label", Some(Number)),
++        ("label", Some(Keyword)),
+         ("link_text", Some(Link)),
+         ("link_uri", Some(Keyword)),
+-        ("namespace", Some(Number)),
++        ("namespace", Some(Type)),
+         ("number", Some(Number)),
+         ("operator", Some(Operator)),
+         ("predictive", Some(Comment)),
+@@ -244,9 +244,9 @@ const KINDS: &[(&str, Option<Syntax>)] = {
+         ("selector.id", Some(Function)),
+         ("selector.pseudo", Some(Operator)),
+         ("string", Some(String)),
+-        ("string.escape", Some(Number)),
++        ("string.escape", Some(String)),
+         ("string.regex", Some(Regex)),
+-        ("string.special", Some(Number)),
++        ("string.special", Some(String)),
+         ("tag", Some(Keyword)),
+         ("tag.component.jsx", Some(Type)),
+         ("text", None),
+@@ -255,8 +255,8 @@ const KINDS: &[(&str, Option<Syntax>)] = {
+         ("type", Some(Type)),
+         ("variable", Some(Variable)),
+         ("variable.parameter", Some(Parameter)),
+-        ("variable.special", Some(Number)),
+-        ("variant", Some(Number)),
++        ("variable.special", Some(Keyword)),
++        ("variant", Some(Type)),
+     ]
+ };
+ 

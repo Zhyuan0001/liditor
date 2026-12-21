@@ -12,6 +12,7 @@ Liditor 以路径依赖使用同级 `../rune` 检出。对 Rune 的最小改动�
 | `0004-x11-self-drawn-titlebar.patch` | X11 上带 `App::titlebar` 的窗口默认也使用 Rune 自绘窗口框架：去掉窗口管理器装饰，由 Rune 绘制标题栏按钮与边缘缩放带，`.window_drag()` 拖动/双击最大化可用；`RUNE_LINUX_FRAME=0` 可保留原生框架。Wayland 逻辑不变。 |
 | `0005-code-editor-seamless-gutter.patch` | `rune-kit::CodeEditor` 的 gutter 去掉独立底色 `layer_01` 与右侧竖分隔线，行号区与编辑区同底色、无接缝（VS Code/Winc 风格）；活动行高亮仍覆盖两侧。 |
 | `0006-code-editor-scroll-offset-callback.patch` | `rune-kit::CodeEditor` 新增 `on_vertical_scroll(|offset, max, viewport|)`：把内部滚动视口的位置通过 `on_scroll_offset` 报告给应用（用于编辑器右侧小地图的视口指示器，不触发 view 重建）。 |
+| `0007-syntax-token-kind-mapping.patch` | 修正 `rune-kit::syntax` 的 token→`Syntax` 映射：`boolean`/`label`/`variable.special` 归入 `Keyword`，`namespace`/`variant` 归入 `Type`，`string.escape`/`string.special` 留在 `String`，`constant` 归入 `Attribute`（主题的 `constant` 角色），不再一律当作 `Number`；Liditor 的 `SyntaxTheme` 映射随之使用这些角色。 |
 
 同步应用：
 

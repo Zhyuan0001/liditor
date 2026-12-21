@@ -243,6 +243,11 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
                 true
             })
             .child(main)
+            .child(if !start_page && s.split.is_none() && s.split_extra.is_none() && matches!(md_mode, MarkdownMode::Source) {
+                editor::sticky_scroll(s, &t)
+            } else {
+                col().w(0.0).h(0.0)
+            })
             .child(editor::lsp_overlay(s, &t, caret_anchor, editor_w, area_h))
             .child(if s.problems_open { overlays::problems_panel(s, &t) } else { col().w_full().h(0.0) })
             .child({

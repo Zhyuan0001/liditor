@@ -3,7 +3,7 @@ name = "liditor-app"
 description = "Liditor: a native lightweight code editor drawn by Rune"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 repository.workspace = true
 publish = false
 

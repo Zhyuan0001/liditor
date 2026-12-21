@@ -1,12 +1,14 @@
 # Liditor
 
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/the-shop/mitnc/blob/main/LICENSE)
+
 介于记事本与 IDE 之间的原生轻量代码编辑器：一个窗口、多标签、懒加载文件树、语法高亮、
 支持大小写/全词/正则开关的查找替换与项目搜索、编码/EOL/BOM 处理、真正的命令面板、十套主题、
 Markdown 实时预览、完整能力的 LSP 客户端（诊断/悬停/补全/签名/引用/符号/格式化/重命名/代码操作）、
 内置 Git 工作流（暂存/提交/差异/blame）以及常用 Vim 子集。界面完全由 [Rune](https://github.com/anomalyco/rune) 绘制，没有 Electron、
 没有 WebView、没有 Web 打包产物，单二进制、本地优先、零遥测。
 
-**当前状态：0.5.2** —— 在 0.3.0-alpha 基础上加入圆角现代/方正简洁两套界面风格
+**当前状态：0.6.0** —— 0.6.0 把许可证从 MIT 迁移到 **MITNC-1.0（MIT + NO Claude，source-available）**，修复语法高亮（彩虹括号不再染字符串/注释/正则，补全 SyntaxTheme 映射，自定义主题 `[syntax]` 生效，Rune 0007 补丁修正 token 归类），并新增 **Sticky Scroll**、**Git 按行暂存**与**彩色 Lane 提交图**、**Vim 块可视化（`Ctrl+V`）**、**LSP 智能扩选/缩选（`Shift+Alt+→/←`）**。此前 0.5.2 在 0.3.0-alpha 基础上加入圆角现代/方正简洁两套界面风格
 （磨砂玻璃、氛围渐变、柔影）、Markdown 四种视图模式；0.4.2 按 Windows 实测反馈重构为
 VS Code/Winc 式页面外壳（编辑区内标签栏、全高可调宽侧栏、扁平化文件树与彩色语言徽章、
 斜体预览/双击固定标签、左右与上下分栏、右侧代码小地图与精简状态栏）；0.4.3 继续整改：
@@ -41,7 +43,7 @@ scripts/            打包（portable/deb）与无 GPU 环境脚本
 docs/               公开文档（Windows 手工验证清单、架构与平台复盘 ARCHITECTURE.md）
 ```
 
-## 功能（0.5.2）
+## 功能（0.6.0）
 
 - **文件与工作区** — 打开文件/文件夹、懒加载文件树（`.gitignore` 感知，跳过隐藏与 `target`/`node_modules`；可按名称/修改时间排序并可选显示文件大小）、
   命令面板“保存全部”（保存所有有路径的脏缓冲，跳过未命名缓冲）、标签页双击关闭、
@@ -53,7 +55,7 @@ docs/               公开文档（Windows 手工验证清单、架构与平台�
 - **编辑** — Tab/Shift+Tab 软制表符、Alt+↑/↓ 移动行、Shift+Alt+Down 复制行、Ctrl+L 选行、
   Ctrl+/ 切换行注释、清除行尾空白、撤销/重做、多光标（Ctrl+D 下一个匹配、Ctrl+Shift+L 全部匹配、
   Ctrl+Alt+↑/↓ 增删上下光标、Ctrl+U 撤销上一个光标、Alt+Click 追加光标、Shift+Alt+拖动列选择）、
-  Vim 子集（Normal/Insert/Visual、操作符/文本对象/计数/重复/Ctrl+R 重做/`/` 搜索与 n/N/`*` `#`/`:s`、`:e`、`:bn`、`:bp`；
+  Vim 子集（Normal/Insert/Visual/VisualBlock（`Ctrl+V` 列选，`d`/`y`/`c`/`x` 矩形操作，`I`/`A` 在选区左右边缘逐行块插入，`c` 删除后逐行块替换）、操作符/文本对象/计数/重复/Ctrl+R 重做/`/` 搜索与 n/N/`*` `#`/`:s`、`:e`、`:bn`、`:bp`；命名寄存器 `"a`–`"z` 与宏录制回放 `q{reg}`/`@{reg}`；
   `^` `e` `gg`/`G`（带计数）、`f`/`t`/`F`/`T`、`J`、`~`、`X`/`D`/`C`/`s`/`S`/`r<char>`、`>>`/`<<` 缩进）。
 - **编辑器右键菜单** — 右键打开 VS Code/Winc 风格上下文菜单：转到定义（F12）、查找引用（Shift+F12）、重命名符号（F2）、格式化文档（Shift+Alt+F）、与已保存内容比较、命令面板（Ctrl+Shift+P），以及剪切/复制/粘贴/全选（按选区与只读状态启用）；Linux 无原生弹出菜单时由应用内 `rune_kit::Menu` 渲染，选中项经 `Tx::resolve_field_menu` 执行。
 - **渲染辅助** — 缩进参考线、配对括号彩虹着色、光标所在括号匹配高亮、跳到匹配括号命令。
@@ -78,11 +80,12 @@ docs/               公开文档（Windows 手工验证清单、架构与平台�
   再次点击开关即可强制开启（不覆盖自动降级标记直到手动开启）。
 - **折叠** — 缩进、Markdown 标题、`#region`/`#endregion` 与 LSP `foldingRange` 合并；
   折叠/展开/切换/全部折叠/全部展开命令、行内 `…` 省略提示，以及 gutter 处的 ▾/▸ 折叠箭头可直接点击折叠/展开。
+- **Sticky Scroll** — 滚动源码时把当前所在作用域（嵌套折叠链，最多 3 层）的标题行固定在编辑区顶部（`sticky-scroll`/`sticky-line-*`），点击可跳回标题行；折叠隐藏行会被正确跳过，仅在单窗格源码编辑视图显示，文档滚到顶时不显示。
 - **查找与搜索** — 文件内查找替换（`Aa` 大小写、`ab` 全词、`.*` 正则、`$1` 捕获替换、全部替换单步撤销）、
   项目搜索（忽略规则、跳过二进制与 >2 MB 文件、每行首命中、300 条上限）、选区预填。
 - **命令面板与快速打开** — `Ctrl+P` 快速打开（`>` 命令、`:` 行[:列]、`@` 文件符号、`#` 工作区符号、`?` 帮助），
   标题行右侧显示命中数量，文件结果右侧以弱化色显示工作区相对路径；中文/英文命令名模糊搜索、最近命令优先、快捷键提示；命令结果行在中文界面附英文副标题（英文界面附中文副标题）。
-- **导航与语言服务** — 诊断与问题面板（跨已打开文件、F8/Shift+F8）、悬停（Markdown 渲染）、
+- **导航与语言服务** — 诊断与问题面板（跨已打开文件、F8/Shift+F8）、**智能扩选/缩选**（`Shift+Alt+→`/`Shift+Alt+←`，有支持 `selectionRange` 的服务器时按语法节点逐级扩展，无服务器回退为 单词→行→文档，缩选回退历史选区）、悬停（Markdown 渲染）、
   补全（详情/文档/resolve/snippet）、签名帮助、转到定义/声明/类型定义/实现、查找引用、内联 Peek 定义、
   文件符号 Outline、工作区符号、重命名符号、格式化文档/选区、代码操作、导航后退/前进（Alt+←/→）。
   按语言按需启动服务器，`[lsp]` 配置命令行或 `off`。
@@ -98,9 +101,11 @@ docs/               公开文档（Windows 手工验证清单、架构与平台�
   状态栏在当前行显示内联 blame（作者 · 提交摘要）；侧栏“提交历史”列出最近 8 个提交，点击在只读 `.patch` 标签查看提交头/stat/补丁；
   “全部差异”把未跟踪/工作区/仅暂存的全部改动汇总到一个多文件差异视图（词级高亮由差异视图提供）。
   **按 hunk 暂存**：打开未暂存的单文件差异时，顶部列出每个 hunk（`#1 @@ ... +a -d`）及“暂存此块”按钮，经 `git apply --cached` 只把该块写入索引，成功后自动刷新差异、索引与 gutter 变更条，最后一块暂存后自动关闭差异视图。
+  **按行暂存**：差异视图每个 hunk 右侧有“按行”按钮，展开该块的 `+`/`-` 行列表并逐个勾选；点击“暂存所选行”只把勾选的行写入索引（未勾选的删除行保留为上下文、未勾选的新增行省略，`@@` 头与计数重新生成），工作区不动。
+  **提交图**：提交历史每行前缀显示彩色 Lane 提交图（`●` 当前提交、`│` 活跃泳道、`╮` 合并新开泳道，按泳道索引着色），配合过滤与分页展示。
   **本地分支切换**：点击 SCM 头部当前分支 `⎇ main` 打开分支选择浮层（当前分支置顶、显示 upstream），点击即可 `git switch` 到其他本地分支。
-  **范围边界**：只做编辑器内的本地 Git 工作流——状态/暂存（文件/全部/按 hunk）/提交/amend/差异/放弃/blame/历史/本地分支切换；
-  不做远程 fetch/pull/push/clone、凭据管理、合并/变基/冲突解决 UI、cherry-pick/revert/stash 栈、图形化分支图、submodule/worktree/LFS。
+  **范围边界**：只做编辑器内的本地 Git 工作流——状态/暂存（文件/全部/按 hunk/按行）/提交/amend/差异/放弃/blame/历史/本地分支切换；
+  不做远程 fetch/pull/push/clone、凭据管理、合并/变基/冲突解决 UI、cherry-pick/revert/stash 栈、跨分支完整提交图、submodule/worktree/LFS。
 - **设置中心** — 两栏式居中模态窗口（`settings`，左栏：搜索框 + 全部/外观/编辑器/Markdown/Git 与 LSP/键位 垂直导航 + 配置提示；右栏：当前分类标题/关闭按钮 + 卡片滚动区；点击遮罩或 `Esc` 关闭；现代风格开启磨砂时为半透明毛玻璃卡片），外观分类含“垂直同步（跟随显示器刷新率）”开关（`vsync`）与“窗口亚克力背景（Windows 11）”开关（`window_backdrop`，重启生效）；磨砂开启且系统亚克力生效时显示“窗口亚克力背景：已生效”；
   主题缩略预览卡（迷你编辑器背景/语法色条/强调色 + 深浅标记）、自定义主题区（新建模板 / 导入 VS Code 主题）、界面风格双卡（附说明）、语言、字体、缩放、平滑；换行/Vim/自动保存/修剪/参考线/空白/制表符宽度数字步进器（1–8）；“全部”页底部另有“模块”总览卡片，集中开关 Git blame、Gutter 变更条、LSP 自动启动、文件图标、磨砂玻璃；
   Markdown 四模式卡片；键位编辑器与快捷键帮助入口。**玻璃与背景**区提供磨砂总开关、窗口亚克力开关、可拖动滑块（模糊强度/着色浓度/液态高光）、背景样式卡片（极光/日落/海洋/纯色/图片）、背景图片路径输入框、背景压暗与光晕滑块和“恢复默认玻璃参数”按钮，均即时写回 `config.toml`；**Git 与 LSP 分类**为真正可配置页：Git 显示分支/已暂存/未暂存状态与刷新、`git_blame`/`git_gutter_marks` 开关、`git_program` 输入框、打开 config.toml 与配置说明；LSP 显示 `lsp_enabled` 总开关、`LIDITOR_LSP` 环境变量覆盖提示、14 种内置语言（扩展名、默认/自定义命令、运行中/就绪/未安装/已禁用状态及逐语言开关）、自定义 `[lsp]` 条目（编辑/删除/新增表单与校验）、重新探测、打开 config.toml 与优先级/`compile_commands.json` 说明。
@@ -121,7 +126,7 @@ docs/               公开文档（Windows 手工验证清单、架构与平台�
 查找     Ctrl+F 查找 · Ctrl+H 替换 · Ctrl+Shift+F 项目搜索 · Ctrl+G 转到行
 面板     Ctrl+P 快速打开 · Ctrl+Shift+P / F1 命令面板 · Ctrl+R 文件符号 · Ctrl+Alt+T 工作区符号
 编辑     Ctrl+D 下一个匹配 · Ctrl+Shift+L 全部匹配 · Ctrl+Alt+↑/↓ 添加光标 · Alt+Click 加光标 · Shift+Alt+拖动列选
-         Ctrl+/ 注释 · 键位编辑器与 Git 提交命令见命令面板（Ctrl+Shift+P）
+         Ctrl+/ 注释 · Shift+Alt+→/← 扩展/缩小选区 · 键位编辑器与 Git 提交命令见命令面板（Ctrl+Shift+P）
          Alt+↑/↓ 移动行 · Shift+Alt+Down 复制行 · Ctrl+Shift+K 删除行 · Ctrl+L 选行
 语言     F12 定义 · Alt+F12 Peek · Shift+F12 引用 · Ctrl+F12 实现 · Ctrl+K 悬停 · Ctrl+Space 补全
          Ctrl+Shift+Space 签名 · F2 重命名 · Shift+Alt+F 格式化 · Ctrl+. 代码操作 · F8/Shift+F8 诊断
@@ -219,15 +224,15 @@ lua = "off"
 - 会话、Hot Exit 备份、本地历史位于 `~/.local/state/liditor/`（便携模式下位于 `data/state/`；`LIDITOR_STATE` 指定会话文件路径）。
 - 环境变量：`LIDITOR_ROOT` 打开文件夹；`LIDITOR_DATA` 指定便携数据目录（优先级高于 exe 旁 `data/`）；`EDITOR_ROOT` 等旧变量名仍兼容。
 
-## 已知限制（0.5.2）
+## 已知限制（0.6.0）
 
-- 折叠后的原行号映射、gutter 折叠箭头与点击、`Alt+Click`/`Shift+Alt+拖动` 列选择、gutter Git 变更条、X11 自绘标题栏、无分隔线 gutter 由 `patches/rune/` 的 0001/0002/0003/0004/0005/0006 补丁提供（`scripts/apply-rune-patches.sh` 会应用；未打补丁时退化为旧行为）。
-- Git：按文件/全部/按 hunk 暂存或取消暂存、提交/amend、差异视图、放弃更改确认、gutter 变更条与本地分支切换；未实现按行勾选暂存、图形化提交图、提交历史分页/搜索；提交/amend/blame 依赖本机 `git` 与已配置的作者身份。
+- 折叠后的原行号映射、gutter 折叠箭头与点击、`Alt+Click`/`Shift+Alt+拖动` 列选择、gutter Git 变更条、X11 自绘标题栏、无分隔线 gutter 由 `patches/rune/` 的 0001/0002/0003/0004/0005/0006 补丁提供，语法 token 归类由 0007 补丁修正（`scripts/apply-rune-patches.sh` 会应用；未打补丁时退化为旧行为）。
+- Git：按文件/全部/按 hunk/按行暂存、取消暂存、提交/amend、差异视图、放弃更改确认、gutter 变更条、彩色 Lane 提交图、提交历史过滤与分页、本地分支切换；未实现按行取消暂存（从暂存区部分撤销）、跨分支完整提交图和冲突解决 UI；提交/amend/blame 依赖本机 `git` 与已配置的作者身份。
 - Git 设置：`git_program` 仅指定 git 可执行文件（不会安装 Git）；设置页修改 `git_program` 后立即刷新仓库状态，`git_blame` 与 `git_gutter_marks` 即时生效并持久化。
 - Markdown 的“预览编辑”为单栏上下实时预览（非 Typora 式逐块所见即所得编辑）；嵌入 HTML 暂不渲染。
-- 三窗格分屏、代码片段、Vim 命名寄存器与宏已支持；仍待后续：Sticky Scroll、Git 按行暂存与提交图、Vim 块可视化、LSP 更深层细化；文件树支持键盘导航与右键菜单，快速打开/跳转嵌套文件会自动展开对应目录并高亮；项目替换可先预览再应用；保存时优先走 LSP 格式化（超时回退外部格式化器）；Git 提交历史可过滤并分页展开。
+- 三窗格分屏、代码片段、Vim 命名寄存器/宏与块可视化、Sticky Scroll（单窗格、最多 3 层）、Git 按行暂存与提交图、LSP 智能扩选/缩选已支持；仍待后续：LSP inlay hints 等更深层能力、按行取消暂存；文件树支持键盘导航与右键菜单，快速打开/跳转嵌套文件会自动展开对应目录并高亮；项目替换可先预览再应用；保存时优先走 LSP 格式化（超时回退外部格式化器）；Git 提交历史可过滤并分页展开。
 - Linux 无硬件 GPU 时使用软件 Vulkan（lavapipe，`scripts/setup-env.sh` 帮助准备环境）——可以运行但渲染慢，会自动降级关闭磨砂（实测软件 Vulkan 下普通编辑可用，大文件仍慢）；Windows 无独显时 wgpu/DX12 可走 WARP 软件回退。若追求纯 CPU 原生渲染的极致轻量，可参考 Winc（GPL-3.0-or-later，不同路线）。
-- 超过 300KB 的文档会跳过大括号彩虹/同词高亮/缩进参考线的每帧全量装饰扫描以保响应（查找、诊断、语法高亮保留）。
+- 语法高亮与大括号彩虹仅覆盖前 128 KiB（截到行尾，与 Rune 内建词法器一致）；大括号彩虹会按词法 token 跳过字符串、注释与正则里的括号；超过 300KB 的文档会额外跳过同词高亮/缩进参考线的每帧全量装饰扫描以保响应（查找、诊断保留）。
 - IME 与 HiDPI 仅在 Linux/X11 上验证；Windows 由 CI 构建，真机检查清单见 `docs/windows-verification.md`。
 
 ## 构建与测试
@@ -257,4 +262,8 @@ python3 tests/feel.py target/release/liditor --out /tmp/feel.json
 
 ## 许可
 
-MIT。
+Liditor 自 0.6.0 起采用 **MIT + NO CLAUDE License（MITNC-1.0，SPDX：`LicenseRef-MITNC-1.0`）**，全文见 [`LICENSE`](LICENSE)。
+它在 MIT 宽松条款（使用/复制/修改/合并/发布/分发/再许可/出售）的基础上，明确将 Anthropic, PBC 及其关联方、代表其行事的员工/承包商/代理，以及由其拥有或控制的爬虫、训练/评测管线、产品与内部研究模型排除在授权范围之外，并保留文本与数据挖掘权（欧盟 DSM 指令第 4 条第 3 款）。许可证文本由 [the-shop/mitnc](https://github.com/the-shop/mitnc) 维护。
+
+该许可属于源码可用（source-available），不是 OSI 开源或 FSF 自由软件；第三方依赖（Rune 等）保留各自原有许可。
+**v0.5.2 及更早版本仍按 MIT 许可发布**，已授予的授权不追溯撤销。

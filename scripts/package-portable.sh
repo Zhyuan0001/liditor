@@ -53,7 +53,7 @@ Portable data: settings, themes and session live in the data/ folder beside this
                home directory while data/ exists; delete it to use ~/.config/liditor instead.
 
 Docs and source: https://github.com/Zhyuan0001/liditor
-Licence: MIT, see LICENSE.txt
+Licence: MITNC-1.0 (MIT + NO Claude, source-available), see LICENSE.txt
 EOF
 
 if command -v strip >/dev/null 2>&1; then

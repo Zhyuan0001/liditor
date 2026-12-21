@@ -455,6 +455,11 @@ pub fn syntax_from_palette(p: &Palette, k: &Kit) -> SyntaxTheme {
         .with(Syntax::Link, p.accent)
         .with(Syntax::Operator, p.muted)
         .with(Syntax::Punctuation, p.muted)
+        .with(Syntax::Regex, p.string)
+        .with(Syntax::Inserted, p.success)
+        .with(Syntax::Deleted, p.error)
+        .with(Syntax::Parameter, p.variable)
+        .with_weight(Syntax::Heading, 700.0)
 }
 
 /// Accent swatches offered in Settings (label key, hex).
@@ -506,6 +511,23 @@ pub fn palette_from_custom(t: &CustomTheme, accent: Option<&str>) -> Palette {
         warning => "warning",
         info => "info",
         success => "success",
+    );
+    let syn = |key: &str| t.syntax_color(key).and_then(|v| hex(v.trim()));
+    macro_rules! apply_syntax {
+        ($($field:ident => $key:literal),* $(,)?) => {
+            $(if let Some(c) = syn($key) { p.$field = c; })*
+        };
+    }
+    apply_syntax!(
+        keyword => "keyword",
+        control => "control",
+        string => "string",
+        number => "number",
+        comment => "comment",
+        function => "function",
+        type_ => "type_",
+        variable => "variable",
+        constant => "constant",
     );
     if let Some(c) = accent.and_then(|value| hex(value.trim())) {
         p.accent = c;
@@ -644,11 +666,29 @@ mod tests {
 
     #[test]
     fn syntax_roles_use_theme_colours() {
-        let p = palette(ThemeChoice::Mirage);
-        let st = syntax_theme(ThemeChoice::Mirage);
-        assert_eq!(st.color(Syntax::Keyword), p.keyword);
-        assert_eq!(st.color(Syntax::String), p.string);
-        assert_eq!(st.color(Syntax::Type), p.type_);
+        for t in ThemeChoice::ALL {
+            let p = palette(t);
+            let st = syntax_theme(t);
+            assert_eq!(st.color(Syntax::Keyword), p.keyword);
+            assert_eq!(st.color(Syntax::String), p.string);
+            assert_eq!(st.color(Syntax::Number), p.number);
+            assert_eq!(st.color(Syntax::Comment), p.comment);
+            assert_eq!(st.color(Syntax::Type), p.type_);
+            assert_eq!(st.color(Syntax::Function), p.function);
+            assert_eq!(st.color(Syntax::Variable), p.variable);
+            assert_eq!(st.color(Syntax::Property), p.control);
+            assert_eq!(st.color(Syntax::Attribute), p.constant);
+            assert_eq!(st.color(Syntax::Heading), p.accent);
+            assert_eq!(st.color(Syntax::Link), p.accent);
+            assert_eq!(st.color(Syntax::Operator), p.muted);
+            assert_eq!(st.color(Syntax::Punctuation), p.muted);
+            assert_eq!(st.color(Syntax::Regex), p.string);
+            assert_eq!(st.color(Syntax::Inserted), p.success);
+            assert_eq!(st.color(Syntax::Deleted), p.error);
+            assert_eq!(st.color(Syntax::Parameter), p.variable);
+            assert_eq!(st.weight(Syntax::Heading), Some(700.0));
+            assert_eq!(st.weight(Syntax::Keyword), None);
+        }
     }
 
     #[test]
@@ -674,12 +714,26 @@ mod tests {
         colors.insert("accent".to_string(), "#FF00AA".to_string());
         let mut syntax = std::collections::BTreeMap::new();
         syntax.insert("keyword".to_string(), "#112233".to_string());
+        syntax.insert("comment".to_string(), "#445566".to_string());
+        syntax.insert("type_".to_string(), "#778899".to_string());
+        syntax.insert("constant".to_string(), "#AABBCC".to_string());
         let theme = CustomTheme { id: "aurora".into(), name: "Aurora".into(), dark: true, colors, syntax };
         let p = palette_from_custom(&theme, None);
         assert!(p.bg.hex().starts_with("#123456"));
         assert!(p.text.hex().starts_with("#f0f0f0"));
         assert!(p.accent.hex().starts_with("#ff00aa"));
         assert_eq!(p.surface.hex(), palette(ThemeChoice::Night).surface.hex());
+        // `[syntax]` roles from the theme file override the base palette too.
+        assert!(p.keyword.hex().starts_with("#112233"));
+        assert!(p.comment.hex().starts_with("#445566"));
+        assert!(p.type_.hex().starts_with("#778899"));
+        assert!(p.constant.hex().starts_with("#aabbcc"));
+        assert_eq!(p.string.hex(), palette(ThemeChoice::Night).string.hex());
+        let st = syntax_from_palette(&p, &kit_from_palette(&p));
+        assert_eq!(st.color(Syntax::Keyword), p.keyword);
+        assert_eq!(st.color(Syntax::Comment), p.comment);
+        assert_eq!(st.color(Syntax::Type), p.type_);
+        assert_eq!(st.color(Syntax::Attribute), p.constant);
         let tok = tokens_from_palette(&p);
         assert!(tok.bg.hex().starts_with("#123456"));
         assert!(palette_from_custom(&theme, Some("#00FF00")).accent.hex().starts_with("#00ff00"));

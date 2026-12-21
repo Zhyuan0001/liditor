@@ -349,7 +349,7 @@ CASES = [
         "events": [key("p", 0.2, cmd=True, shift=True), typed("关于", 0.45), key("Enter", 0.8)],
         "at": 1.2,
         "zh": True,
-        "has": ['"key": "note-toast"', '"role": "status"', "MIT 许可，本地优先，无遥测"],
+        "has": ['"key": "note-toast"', '"role": "status"', "MITNC-1.0 许可，本地优先，无遥测"],
     },
     {
         "name": "clicking the floating toast dismisses it",
@@ -435,6 +435,31 @@ CASES = [
         "extra": {"macro.txt": "one\ntwo\nthree\n"},
         "value_has": ["three"],
         "value_lacks": ["two", "one"],
+    },
+    {
+        "name": "vim block visual Ctrl+V deletes a rectangular selection",
+        "events": [*open_by_palette("block", 0.2), key("v", 0.95, ctrl=True), typed("jll", 1.25), typed("d", 1.7)],
+        "at": 2.2,
+        "cfg": "vim = true\n",
+        "extra": {"block.txt": "alpha\nbeta\ngamma\n"},
+        "value_has": ["ha\na\ngamma"],
+        "has": ["NORMAL"],
+    },
+    {
+        "name": "vim block visual I inserts at the left edge of every line",
+        "events": [*open_by_palette("iblock", 0.2), key("v", 0.95, ctrl=True), typed("jjI", 1.3), typed("// ", 1.75), key("Escape", 2.2)],
+        "at": 2.7,
+        "cfg": "vim = true\n",
+        "extra": {"iblock.txt": "aa\nbb\ncc\n"},
+        "value_has": ["// aa\n// bb\n// cc"],
+    },
+    {
+        "name": "vim block visual A appends after the right edge of every line",
+        "events": [*open_by_palette("ablock", 0.2), key("v", 0.95, ctrl=True), typed("jjA", 1.3), typed("!", 1.75), key("Escape", 2.1)],
+        "at": 2.6,
+        "cfg": "vim = true\n",
+        "extra": {"ablock.txt": "aa\nbb\ncc\n"},
+        "value_has": ["a!a\nb!b\nc!c"],
     },
     {
         "name": "typing a snippet prefix and Tab expands a template",
@@ -874,12 +899,63 @@ CASES = [
         "has": ['"key": "palette-panel"', "main", "beta.rs:1"],
     },
     {
+        "name": "LSP smart expand and shrink selection use selectionRange",
+        "events": [
+            *open_by_palette("be"),
+            key("Right", 1.0, shift=True, alt=True),
+            key("Right", 1.5, shift=True, alt=True),
+        ],
+        "at": 2.4,
+        "lsp": True,
+        "cfg": '[lsp]\nrust = "{py} {fake} --tag=rs --log={root}/rs.log"\n',
+        "has": ["(9)"],
+    },
+    {
+        "name": "LSP shrink selection steps back through expanded ranges",
+        "events": [
+            *open_by_palette("be"),
+            key("Right", 1.0, shift=True, alt=True),
+            key("Right", 1.5, shift=True, alt=True),
+            key("Left", 2.0, shift=True, alt=True),
+        ],
+        "at": 2.9,
+        "lsp": True,
+        "cfg": '[lsp]\nrust = "{py} {fake} --tag=rs --log={root}/rs.log"\n',
+        "has": ["(2)"],
+    },
+    {
+        "name": "smart selection falls back locally without a language server",
+        "events": [
+            *open_by_palette("be"),
+            key("Right", 1.0, shift=True, alt=True),
+        ],
+        "at": 1.8,
+        "has": ["(2)"],
+    },
+    {
         "name": "LSP document symbols fill the outline",
         "events": [*open_by_palette("be"), click("side-tab-outline", 1.4)],
         "at": 2.8,
         "lsp": True,
         "cfg": '[lsp]\nrust = "{py} {fake} --tag=rs --log={root}/rs.log"\n',
         "has": ['"key": "outline-item-0"', "main"],
+    },
+    {
+        "name": "sticky scroll pins the enclosing function header while scrolled",
+        "events": [
+            *open_by_palette("sticky", 0.2),
+            {"t": 1.1, "type": "wheel", "key": "editor", "dy": -160},
+        ],
+        "at": 1.9,
+        "extra": {"sticky.rs": "fn outer() {\n" + "".join(f"    let v{i} = {i};\n" for i in range(22)) + "}\n"},
+        "has": ['"key": "sticky-scroll"', '"key": "sticky-line-0"', "fn outer() {"],
+    },
+    {
+        "name": "sticky scroll stays hidden at the top of the file",
+        "events": [*open_by_palette("sticky", 0.2)],
+        "at": 1.4,
+        "extra": {"sticky.rs": "fn outer() {\n" + "".join(f"    let v{i} = {i};\n" for i in range(22)) + "}\n"},
+        "lacks": ['"key": "sticky-scroll"', '"key": "sticky-line-0"'],
     },
     {
         "name": "source control lists git changes and branch",
@@ -954,6 +1030,23 @@ CASES = [
         "git_index_has": ["# Alpha Changed"],
         "has": ["已暂存所选块", "hunk-stage-0"],
         "lacks": ["hunk-stage-1"],
+    },
+    {
+        "name": "diff view stages selected lines within a hunk",
+        "events": [
+            click("side-tab-scm", 0.3),
+            click("git-diff-0", 1.0),
+            click("hunk-lines-0", 1.9),
+            click("hunk-line-0-0", 2.4),
+            click("hunk-stage-lines-0", 3.0),
+        ],
+        "at": 4.6,
+        "git": True,
+        "git_lines": True,
+        "git_index_has": ["# Alpha", "# Zeta One"],
+        "git_index_lacks": ["# Zeta Two"],
+        "has": ["已暂存所选行", "hunk-lines-0"],
+        "lacks": ['"key": "hunk-lines-panel"'],
     },
     {
         "name": "branch picker switches to another local branch",
@@ -1930,6 +2023,11 @@ def main():
                     text = open(alpha, encoding="utf-8").read()
                     with open(alpha, "w", encoding="utf-8") as f:
                         f.write(text.replace("# Alpha", "# Alpha Changed", 1))
+                if case.get("git_lines"):
+                    alpha = os.path.join(root, "alpha.md")
+                    text = open(alpha, encoding="utf-8").read()
+                    with open(alpha, "w", encoding="utf-8") as f:
+                        f.write(text.replace("# Alpha", "# Alpha\n# Zeta One\n# Zeta Two", 1))
                 with open(os.path.join(root, "alpha.md"), "a", encoding="utf-8") as f:
                     f.write("\nchanged\n")
                 with open(os.path.join(root, "new.txt"), "w", encoding="utf-8") as f:
@@ -2000,6 +2098,9 @@ def main():
                 for needle in case.get("git_index_has", []):
                     idx = subprocess.run(["git", "-C", root, "show", ":alpha.md"], capture_output=True, text=True).stdout
                     assert needle in idx, f"index missing {needle!r}: {idx!r}"
+                for needle in case.get("git_index_lacks", []):
+                    idx = subprocess.run(["git", "-C", root, "show", ":alpha.md"], capture_output=True, text=True).stdout
+                    assert needle not in idx, f"index should not contain {needle!r}: {idx!r}"
                 if "wrote" in case:
                     needle = case["wrote"]
                     assert any(

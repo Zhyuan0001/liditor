@@ -59,6 +59,7 @@ pub(crate) struct DecorCache {
     pub doc: usize,
     pub text: String,
     pub colors: [rune::Color; 3],
+    pub lang: Option<&'static str>,
     pub guide_color: rune::Color,
     pub tab_width: usize,
     pub indent_guides: bool,
@@ -75,6 +76,7 @@ impl DecorCache {
             doc: usize::MAX,
             text: String::new(),
             colors: [rune::Color::WHITE; 3],
+            lang: None,
             guide_color: rune::Color::WHITE,
             tab_width: 0,
             indent_guides: false,
@@ -304,6 +306,10 @@ pub(crate) struct App {
     /// Live bindings updated by the editor's scroll callback for the minimap viewport indicator.
     pub minimap_offset: rune::Live<[f32; 2]>,
     pub minimap_height_frac: rune::Live<f32>,
+    /// Vertical scroll offset (points) of the active code editor, shared with its scroll callback.
+    pub editor_scroll: std::rc::Rc<std::cell::Cell<f32>>,
+    /// Fold-header model lines currently pinned by sticky scroll.
+    pub sticky_headers: std::cell::RefCell<Vec<u32>>,
     pub preview_text: String,
     pub preview_blocks: Vec<String>,
     pub preview_doc: usize,
@@ -382,6 +388,8 @@ pub(crate) struct App {
     pub vim_macro_buf: Vec<rune::Key>,
     pub vim_macros: std::collections::HashMap<char, Vec<rune::Key>>,
     pub vim_anchor: Option<usize>,
+    /// Pending block insert/change started from a visual-block `I`/`A`/`c`.
+    pub vim_block_insert: Option<crate::vim_ops::BlockInsert>,
     pub vim_search: Option<String>,
 
     // LSP
@@ -411,9 +419,13 @@ pub(crate) struct App {
     pub pending_font: Option<usize>,
     pub pending_peek: bool,
     pub pending_rename_pos: Option<(String, u32, u32)>,
+    /// Previous selections saved by smart expand (`Shift+Alt+Right`) for `Shrink Selection`.
+    pub selection_history: Vec<(usize, usize)>,
+    /// In-flight `textDocument/selectionRange` request: `(doc_index, sel_start, sel_end)`.
+    pub pending_selection: Option<(usize, usize, usize)>,
     pub recent_workspaces: Vec<PathBuf>,
     pub git: crate::git::GitStatus,
-    pub git_log: Vec<(String, String, String)>,
+    pub git_log: Vec<crate::git::GitLogEntry>,
     /// Commit-history filter text and how many rows are shown (pagination step 20).
     pub git_log_filter: TextEdit,
     pub git_log_limit: usize,
@@ -438,6 +450,8 @@ pub(crate) struct App {
     pub diff_title: String,
     /// Unstaged hunks of the single file currently shown in the diff view.
     pub diff_hunks: Vec<crate::git::DiffHunk>,
+    /// Hunk index whose per-line picker is expanded in the diff view.
+    pub diff_line_open: Option<usize>,
     /// `(relative path, staged)` of the single-file diff on screen, when any.
     pub diff_file: Option<(PathBuf, bool)>,
     /// Local branches shown in the branch picker overlay while it is open.
@@ -1208,6 +1222,8 @@ pub(crate) fn init() -> App {
         path_menu: false,
         minimap_offset: rune::Live::new([0.0, 0.0]),
         minimap_height_frac: rune::Live::new(1.0),
+        editor_scroll: std::rc::Rc::new(std::cell::Cell::new(0.0)),
+        sticky_headers: std::cell::RefCell::new(Vec::new()),
         preview_text: String::new(),
         preview_blocks: Vec::new(),
         preview_doc: usize::MAX,
@@ -1269,6 +1285,7 @@ pub(crate) fn init() -> App {
         vim_macro_buf: Vec::new(),
         vim_macros: std::collections::HashMap::new(),
         vim_anchor: None,
+        vim_block_insert: None,
         vim_search: None,
         lsp: Vec::new(),
         lsp_tried: Vec::new(),
@@ -1295,6 +1312,8 @@ pub(crate) fn init() -> App {
         pending_font: Some(config.font),
         pending_peek: false,
         pending_rename_pos: None,
+        selection_history: Vec::new(),
+        pending_selection: None,
         recent_workspaces: Vec::new(),
         git: crate::git::GitStatus::default(),
         git_log: Vec::new(),
@@ -1327,6 +1346,7 @@ pub(crate) fn init() -> App {
         git_marks_at: -10.0,
         diff_title: String::new(),
         diff_hunks: Vec::new(),
+        diff_line_open: None,
         diff_file: None,
         branches: None,
         workspace_symbols: Vec::new(),
@@ -1445,6 +1465,8 @@ impl App {
     }
 
     pub(crate) fn after_activate(&mut self) {
+        self.selection_history.clear();
+        self.pending_selection = None;
         self.sync_preview();
         self.refresh_outline();
         self.ensure_lsp();
@@ -2127,6 +2149,14 @@ pub(crate) fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     changed |= s.poll_git(t);
     mark!("git");
     changed |= s.refresh_folds();
+    {
+        let sticky = s.sticky_scope_lines();
+        let mut seen = s.sticky_headers.borrow_mut();
+        if *seen != sticky {
+            *seen = sticky;
+            changed = true;
+        }
+    }
     changed |= s.poll_search();
     // Deferred LSP format-on-save: if the server does not answer in time, fall back to the
     // external formatter (or a plain save) so Ctrl+S always reaches the disk.

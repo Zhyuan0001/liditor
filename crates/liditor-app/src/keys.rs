@@ -543,6 +543,20 @@ pub(crate) fn on_key(s: &mut App, e: &KeyEvent, tx: &mut Tx) -> bool {
 
 /// Keys delivered to the focused code editor before Rune's built-in text-field motions.
 pub(crate) fn editor_key(s: &mut App, e: &KeyEvent, tx: &mut Tx) -> bool {
+    // Smart selection expansion / shrinking (LSP selectionRange with a local fallback).
+    if e.mods.shift && e.mods.alt && !e.mods.ctrl && !e.mods.cmd && !e.mods.logo {
+        match e.key {
+            Key::Right => {
+                s.expand_selection(true);
+                return true;
+            }
+            Key::Left => {
+                s.expand_selection(false);
+                return true;
+            }
+            _ => {}
+        }
+    }
     // The text field reads Alt+Left/Right as word/line moves; our navigation and line moves
     // must win while the editor is focused.
     if e.mods.alt && !e.mods.shift && !e.mods.ctrl && !e.mods.cmd && !e.mods.logo {

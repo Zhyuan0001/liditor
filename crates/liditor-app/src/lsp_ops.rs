@@ -332,6 +332,36 @@ impl App {
                     self.apply_workspace_edit(&edit);
                 }
             }
+            PendingKind::SelectionRange => {
+                let Some((doc_idx, lo, hi)) = self.pending_selection.take() else { return };
+                if doc_idx != self.active {
+                    return;
+                }
+                let node = protocol::parse_selection_ranges(&r.result);
+                let ranges: Vec<(usize, usize)> = {
+                    let Some(d) = self.docs.get(self.active) else { return };
+                    let text = &d.edit.text;
+                    let starts = line_starts(text);
+                    let mut out = Vec::new();
+                    let mut cur = node.as_ref();
+                    while let Some(n) = cur {
+                        let a = pos_byte(text, &starts, n.range.start.line, n.range.start.character);
+                        let b = pos_byte(text, &starts, n.range.end.line, n.range.end.character);
+                        out.push((a.min(b), a.max(b)));
+                        cur = n.parent.as_deref();
+                    }
+                    out
+                };
+                let next = ranges.into_iter().find(|&(a, b)| a <= lo && hi <= b && (a < lo || b > hi));
+                if let Some((a, b)) = next {
+                    self.selection_history.push((lo, hi));
+                    if let Some(d) = self.docs.get_mut(self.active) {
+                        d.edit.set_selection(a, b);
+                    }
+                } else {
+                    self.local_expand_selection(lo, hi);
+                }
+            }
             PendingKind::Formatting | PendingKind::RangeFormatting => {
                 let save_after = self.pending_format_save;
                 self.pending_format_save = false;
@@ -612,6 +642,89 @@ impl App {
             }
         }
         self.note = self.t("lsp.no_actions").to_string();
+    }
+
+    /// Smart selection: expand asks the language server for `textDocument/selectionRange` when it
+    /// supports it (falling back to word → line → document), shrink walks the saved history back.
+    pub(crate) fn expand_selection(&mut self, expand: bool) {
+        let Some(d) = self.docs.get(self.active) else { return };
+        let (a, b) = d.edit.range();
+        let (lo, hi) = (a.min(b), a.max(b));
+        if !expand {
+            if let Some((a, b)) = self.selection_history.pop() {
+                if let Some(d) = self.docs.get_mut(self.active) {
+                    d.edit.set_selection(a, b);
+                }
+            } else {
+                self.local_shrink_selection(lo, hi);
+            }
+            return;
+        }
+        let req = (|| {
+            let d = self.docs.get(self.active)?;
+            let path = d.path.as_ref()?;
+            let (line, col) = byte_line_col(&d.edit.text, d.edit.focus.min(d.edit.text.len()));
+            let c = self.lsp_for(path)?;
+            if !c.caps.selection_range {
+                return None;
+            }
+            Some((protocol::path_to_uri(path), line, col))
+        })();
+        if let Some((uri, line, col)) = req {
+            if let Some(c) = self.lsp_for_active_mut() {
+                c.selection_range(&uri, &[(line, col)]);
+                self.pending_selection = Some((self.active, lo, hi));
+                return;
+            }
+        }
+        self.local_expand_selection(lo, hi);
+    }
+
+    pub(crate) fn local_expand_selection(&mut self, lo: usize, hi: usize) {
+        let Some(d) = self.docs.get(self.active) else { return };
+        let text = &d.edit.text;
+        let len = text.len();
+        let (lo, hi) = (lo.min(len), hi.min(len));
+        let starts = line_starts(text);
+        let focus = d.edit.focus.min(len);
+        let line_of = |pos: usize| starts.partition_point(|&s| s <= pos).saturating_sub(1);
+        let first_line = line_of(lo);
+        let last_pos = if hi > lo { (hi - 1).min(len.saturating_sub(1)) } else { hi };
+        let last_line = line_of(last_pos);
+        let (ls, _) = liditor_core::text::line_bounds(text, first_line);
+        let (_, le) = liditor_core::text::line_bounds(text, last_line);
+        let mut candidates: Vec<(usize, usize)> = Vec::new();
+        if let Some(w) = liditor_core::text::word_range_at(text, focus) {
+            candidates.push(w);
+        }
+        candidates.push((ls, le));
+        candidates.push((0, len));
+        for (a, b) in candidates {
+            if a <= lo && hi <= b && (a < lo || b > hi) {
+                self.selection_history.push((lo, hi));
+                if let Some(d) = self.docs.get_mut(self.active) {
+                    d.edit.set_selection(a, b);
+                }
+                return;
+            }
+        }
+    }
+
+    pub(crate) fn local_shrink_selection(&mut self, lo: usize, hi: usize) {
+        let Some(d) = self.docs.get(self.active) else { return };
+        let text = &d.edit.text;
+        let len = text.len();
+        let (lo, hi) = (lo.min(len), hi.min(len));
+        if lo == hi {
+            return;
+        }
+        let focus = d.edit.focus.min(len);
+        let word = liditor_core::text::word_range_at(text, focus)
+            .filter(|&(a, b)| a >= lo && b <= hi && (a > lo || b < hi));
+        let (a, b) = word.unwrap_or((focus, focus));
+        if let Some(d) = self.docs.get_mut(self.active) {
+            d.edit.set_selection(a, b);
+        }
     }
 
     pub(crate) fn apply_code_action_at(&mut self, i: usize) {

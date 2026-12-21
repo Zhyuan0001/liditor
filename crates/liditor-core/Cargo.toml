@@ -3,7 +3,7 @@ name = "liditor-core"
 description = "Pure, UI-independent logic for Liditor: text, encoding, search, folding, config and session"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 repository.workspace = true
 publish = false
 

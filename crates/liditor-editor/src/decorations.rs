@@ -122,14 +122,53 @@ pub fn indent_guide_spans(text: &str, tab_width: usize, color: Color, max_lines:
     out
 }
 
+/// Byte length of the prefix Rune's built-in highlighter colours: everything for short text,
+/// or up to the last line end inside the first 128 KiB.
+fn syntax_covered_len(text: &str) -> usize {
+    const MAX_SOURCE: usize = 128 * 1024;
+    if text.len() <= MAX_SOURCE {
+        return text.len();
+    }
+    text.as_bytes()[..MAX_SOURCE].iter().rposition(|&b| b == b'\n').unwrap_or(0)
+}
+
 /// Colour brackets by nesting depth, cycling through `colors` (3 entries). Every matched pair's
-/// two brackets receive the depth colour of the pair; unmatched brackets are left alone. A
-/// deliberately simple scanner: brackets inside strings or comments are coloured as well.
-pub fn bracket_color_spans(text: &str, colors: [Color; 3], max_pairs: usize) -> Vec<Span> {
+/// two brackets receive the depth colour of the pair; unmatched brackets are left alone. Brackets
+/// inside strings, comments and regex literals — as tokenised by Rune's lexer for `lang` — are
+/// skipped so rainbow brackets never break out of a string or comment colour. Only the prefix
+/// the syntax highlighter covers (128 KiB, cut at a line end) is scanned.
+pub fn bracket_color_spans(text: &str, colors: [Color; 3], max_pairs: usize, lang: Option<&str>) -> Vec<Span> {
+    let covered = syntax_covered_len(text);
+    let scan = &text[..covered];
+    let protected: Vec<(usize, usize)> = rune_kit::syntax::highlight(lang, scan)
+        .iter()
+        .filter_map(|(r, paint)| match paint {
+            rune_kit::syntax::Paint::Kind(
+                rune_kit::syntax::Syntax::String | rune_kit::syntax::Syntax::Comment | rune_kit::syntax::Syntax::Regex,
+            ) => Some((r.start, r.end)),
+            _ => None,
+        })
+        .collect();
+    let mut next_protected = 0usize;
+    let bytes = scan.as_bytes();
     let mut stack: Vec<(u8, usize)> = Vec::new();
     let mut out = Vec::new();
     let mut pairs = 0usize;
-    for (i, b) in text.bytes().enumerate() {
+    let mut i = 0usize;
+    while i < bytes.len() {
+        while next_protected < protected.len() && protected[next_protected].1 <= i {
+            next_protected += 1;
+        }
+        if let Some(&(start, end)) = protected.get(next_protected)
+            && start <= i
+            && i < end
+        {
+            i = end;
+            next_protected += 1;
+            continue;
+        }
+        let b = bytes[i];
+        i += 1;
         let open = match b {
             b'(' => Some(b')'),
             b'[' => Some(b']'),
@@ -137,7 +176,7 @@ pub fn bracket_color_spans(text: &str, colors: [Color; 3], max_pairs: usize) -> 
             _ => None,
         };
         if let Some(close) = open {
-            stack.push((close, i));
+            stack.push((close, i - 1));
             continue;
         }
         if matches!(b, b')' | b']' | b'}') {
@@ -147,7 +186,7 @@ pub fn bracket_color_spans(text: &str, colors: [Color; 3], max_pairs: usize) -> 
                 let depth = stack.len();
                 let color = colors[depth % colors.len()];
                 out.push(Span::new(at, at + 1).color(color));
-                out.push(Span::new(i, i + 1).color(color));
+                out.push(Span::new(i - 1, i).color(color));
                 pairs += 1;
                 if pairs >= max_pairs {
                     break;
@@ -250,17 +289,96 @@ mod tests {
     }
 
     #[test]
+    fn rune_token_kinds_use_consistent_roles() {
+        use rune_kit::syntax::{Paint, Syntax};
+        let kind_at = |lang: &str, src: &str, at: usize| {
+            rune_kit::syntax::highlight(Some(lang), src)
+                .iter()
+                .find_map(|(r, p)| match p {
+                    Paint::Kind(k) if r.contains(&at) => Some(*k),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let rust = "fn f() {\n    let ok = true;\n    let c = MAX;\n    let m = std::mem::size_of::<u8>();\n}\n";
+        assert_eq!(kind_at("rust", rust, rust.find("true").unwrap()), Syntax::Keyword);
+        assert_eq!(kind_at("rust", rust, rust.find("MAX").unwrap()), Syntax::Attribute);
+        assert_eq!(kind_at("rust", rust, rust.find("std").unwrap()), Syntax::Type);
+        let py = "x = True\n";
+        assert_eq!(kind_at("python", py, py.find("True").unwrap()), Syntax::Keyword);
+        let js = "let r = /a(b)/; const b = null; const s = \"a\\nb\";";
+        assert_eq!(kind_at("javascript", js, js.find("/a(b)/").unwrap()), Syntax::Regex);
+        assert_eq!(kind_at("javascript", js, js.find("null").unwrap()), Syntax::Attribute);
+        // String escapes stay in the string colour instead of turning into numbers.
+        let esc = js.find("\\n").unwrap();
+        assert_eq!(kind_at("javascript", js, esc), Syntax::String);
+    }
+
+    #[test]
     fn bracket_colours_cycle_by_depth() {
         let text = "f(a, [b])";
         let cols = [c(0.4), c(0.6), c(0.8)];
-        let spans = bracket_color_spans(text, cols, 100);
+        let spans = bracket_color_spans(text, cols, 100, None);
         assert_eq!(spans.len(), 4);
         assert_eq!((spans[0].start, spans[0].end), (5, 6));
         assert_eq!(spans[0].color, Some(cols[1]));
         assert_eq!(spans[1].color, Some(cols[1]));
         assert_eq!(spans[2].color, Some(cols[0]));
         assert_eq!(spans[3].color, Some(cols[0]));
-        assert!(bracket_color_spans("(((", cols, 100).is_empty());
+        assert!(bracket_color_spans("(((", cols, 100, None).is_empty());
+    }
+
+    #[test]
+    fn brackets_inside_strings_comments_and_regexes_are_skipped() {
+        let cols = [c(0.4), c(0.6), c(0.8)];
+        let text = "fn f() {\n    let s = \"call(g(x)) [y]\"; // comment (h(i))\n    /* block [j(k)] */ let v = [a(b)];\n    let r = r\"raw(p(q))\";\n}\n";
+        let spans = bracket_color_spans(text, cols, 100, Some("rust"));
+        let colored: Vec<usize> = spans.iter().map(|s| s.start as usize).collect();
+        for needle in ["\"call(g(x)) [y]\"", "// comment (h(i))", "/* block [j(k)] */", "r\"raw(p(q))\"", "/* block [j(k)] */"] {
+            let start = text.find(needle).unwrap();
+            assert!(
+                colored.iter().all(|&at| at < start || at >= start + needle.len()),
+                "bracket inside {needle:?} was coloured: {colored:?}"
+            );
+        }
+        // Real brackets still pair: f(), the body braces, [a(b)] and (b).
+        assert_eq!(spans.len(), 2 * 4);
+        let v = text.find("[a(b)]").unwrap();
+        for off in [0, 2, 4, 5] {
+            assert!(colored.contains(&(v + off)), "expected offset {off} in [a(b)] to be coloured");
+        }
+        assert!(colored.contains(&(text.find("fn f(").unwrap() + 4)));
+        assert!(colored.contains(&text.find(") {").unwrap()));
+        assert!(colored.contains(&(text.rfind("\n}").unwrap() + 1)));
+    }
+
+    #[test]
+    fn brackets_in_other_languages_skip_strings_and_comments() {
+        let cols = [c(0.4), c(0.6), c(0.8)];
+        let py = "d = {'k': (1, 2)}  # note (ignored)\ns = \"tuple(a, b)\"\n";
+        let spans = bracket_color_spans(py, cols, 100, Some("python"));
+        let colored: Vec<usize> = spans.iter().map(|s| s.start as usize).collect();
+        let comment = py.find("# note").unwrap();
+        let string = py.find("\"tuple").unwrap();
+        assert!(colored.iter().all(|&at| at < comment || at >= py.len()));
+        assert!(colored.iter().all(|&at| at < string || at >= string + "\"tuple(a, b)\"".len()));
+        assert!(colored.contains(&py.find('{').unwrap()));
+        assert!(colored.contains(&py.find('(').unwrap()));
+
+        let js = "const s = `tpl(${f(x)})`; // (ignored)\nconst re = /a(b)c/;";
+        let spans = bracket_color_spans(js, cols, 100, Some("javascript"));
+        let colored: Vec<usize> = spans.iter().map(|s| s.start as usize).collect();
+        let call_open = js.find("f(").unwrap() + 1;
+        let call_close = js.find("x)").unwrap() + 1;
+        assert!(colored.contains(&call_open), "code inside ${{...}} keeps its brackets: {colored:?}");
+        assert!(colored.contains(&call_close));
+        for needle in ["// (ignored)", "/a(b)c/"] {
+            let start = js.find(needle).unwrap();
+            assert!(
+                colored.iter().all(|&at| at < start || at >= start + needle.len()),
+                "bracket inside {needle:?} was coloured: {colored:?}"
+            );
+        }
     }
 
     #[test]

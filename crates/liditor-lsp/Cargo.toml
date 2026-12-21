@@ -3,7 +3,7 @@ name = "liditor-lsp"
 description = "Language Server Protocol transport, client and language registry for Liditor"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 repository.workspace = true
 publish = false
 

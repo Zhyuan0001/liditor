@@ -30,6 +30,7 @@ pub(crate) fn editor_doc(s: &App, idx: usize, k: &Kit, t: &tok::Theme, height: f
         let same_base = cache.doc == idx
             && cache.text == d.edit.text
             && cache.colors == colors
+            && cache.lang == d.lang
             && cache.guide_color == guide_color
             && cache.tab_width == tab_width
             && cache.indent_guides == s.config.indent_guides;
@@ -37,7 +38,7 @@ pub(crate) fn editor_doc(s: &App, idx: usize, k: &Kit, t: &tok::Theme, height: f
             spans.extend(cache.base.iter().cloned());
         } else {
             let mut base = Vec::new();
-            for span in decorations::bracket_color_spans(&d.edit.text, colors, 4000) {
+            for span in decorations::bracket_color_spans(&d.edit.text, colors, 4000, d.lang) {
                 base.push(span);
             }
             if s.config.indent_guides {
@@ -48,6 +49,7 @@ pub(crate) fn editor_doc(s: &App, idx: usize, k: &Kit, t: &tok::Theme, height: f
             cache.doc = idx;
             cache.text = d.edit.text.clone();
             cache.colors = colors;
+            cache.lang = d.lang;
             cache.guide_color = guide_color;
             cache.tab_width = tab_width;
             cache.indent_guides = s.config.indent_guides;
@@ -86,6 +88,11 @@ pub(crate) fn editor_doc(s: &App, idx: usize, k: &Kit, t: &tok::Theme, height: f
             spans.push(span);
         }
     }
+    if s.vim && idx == s.active && s.vim_mode == VimMode::VisualBlock {
+        for (a, b) in s.vim_block_ranges() {
+            spans.push(rune::Span::new(a, b).bg(p.accent.alpha(0.28), 0.0));
+        }
+    }
     let folds: Vec<rune_kit::code_editor::FoldMarker> = d
         .folds
         .iter()
@@ -110,6 +117,7 @@ pub(crate) fn editor_doc(s: &App, idx: usize, k: &Kit, t: &tok::Theme, height: f
     let mm_track_h = ((height - 8.0).min(mm_lines as f32 * 3.0)).max(1.0);
     let mm_off = s.minimap_offset.clone();
     let mm_frac = s.minimap_height_frac.clone();
+    let scroll_share = if idx == s.active { Some(s.editor_scroll.clone()) } else { None };
     let mut e = CodeEditor::new(&d.edit)
         .label(&d.name)
         .language_opt(d.lang.map(str::to_string))
@@ -136,6 +144,9 @@ pub(crate) fn editor_doc(s: &App, idx: usize, k: &Kit, t: &tok::Theme, height: f
         .change_marks(change_marks)
         .on_fold_toggle(move |s: &mut App, line: u32| s.toggle_fold_line(idx, line))
         .on_vertical_scroll(move |off, max, viewport| {
+            if let Some(sc) = &scroll_share {
+                sc.set(off);
+            }
             let total = max + viewport;
             if total > 0.5 {
                 let frac = (viewport / total).clamp(0.02, 1.0);
@@ -201,6 +212,41 @@ pub(crate) fn editor_doc(s: &App, idx: usize, k: &Kit, t: &tok::Theme, height: f
         e = e.w_full();
     }
     e.fill(t.bg)
+}
+
+/// Pinned enclosing scope headers for the active editor, drawn over its top edge while the
+/// header lines have scrolled out of view. Clicking a row jumps to that header line.
+pub(crate) fn sticky_scroll(s: &App, t: &tok::Theme) -> El {
+    let lines: Vec<u32> = s.sticky_headers.borrow().clone();
+    let Some(d) = s.docs.get(s.active) else { return col().w(0.0).h(0.0) };
+    if lines.is_empty() || d.edit.text.len() > 512 * 1024 {
+        return col().w(0.0).h(0.0);
+    }
+    let line_h = s.kit().ty.mono.line_px().max(1.0);
+    let p = s.palette_colors();
+    let mut stack = col().key("sticky-scroll").w_full().shrink().fill(t.bg);
+    for (i, line) in lines.iter().enumerate() {
+        let label = d.edit.text.split('\n').nth(*line as usize).unwrap_or("").trim_end().to_string();
+        let target = *line as usize + 1;
+        stack = stack.child(
+            row()
+                .key(format!("sticky-line-{i}"))
+                .role("button")
+                .label(&label)
+                .w_full()
+                .h(line_h)
+                .items_center()
+                .gap(6.0)
+                .px(12.0)
+                .fill(t.bg)
+                .hover_fill(t.control_off)
+                .child(text("›").font(type_::SECTION).color(p.accent))
+                .child(text(&label).font(type_::MONO_CAPTION).color(t.text).grow(1.0).truncate())
+                .on_press(move |s: &mut App| s.goto_line_col(target, 1)),
+        );
+    }
+    stack = stack.child(el().w_full().h(1.0).fill(p.accent.alpha(0.25)));
+    stack.pin(Some(0.0), Some(0.0), None, None)
 }
 
 /// Right-pane empty state shown when every tab is closed but the workspace (left explorer) stays

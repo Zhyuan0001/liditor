@@ -21,6 +21,15 @@ pub(crate) struct GitFile {
     pub orig: Option<PathBuf>,
 }
 
+/// One line inside a [`DiffHunk`]: `tag` is `' '` (context), `'+'`, `'-'` or `'\\'` for the
+/// `\ No newline at end of file` marker. `selected` drives per-line staging.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct HunkLine {
+    pub tag: char,
+    pub text: String,
+    pub selected: bool,
+}
+
 /// One hunk of a single-file unstaged diff, with the file header already folded into `patch`
 /// so it can be fed straight to `git apply --cached`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,6 +38,28 @@ pub(crate) struct DiffHunk {
     pub adds: usize,
     pub dels: usize,
     pub patch: String,
+    /// 1-based old-file start line from the `@@ -start,count +start,count @@` header.
+    pub old_start: u32,
+    /// Text after the closing `@@` on the hunk header (enclosing function), if any.
+    pub tail: String,
+    /// Every line of the hunk body, in order (used for per-line staging).
+    pub lines: Vec<HunkLine>,
+}
+
+/// One cell of a commit row's lane graph.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct GraphCell {
+    pub glyph: char,
+    pub lane: usize,
+}
+
+/// One commit row in the history list, with its lane graph prefix.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct GitLogEntry {
+    pub hash: String,
+    pub author: String,
+    pub subject: String,
+    pub graph: Vec<GraphCell>,
 }
 
 /// One local branch row in the branch picker.
@@ -353,20 +384,41 @@ pub(crate) fn diff_versions(root: &Path, rel: &Path, staged: bool) -> (String, S
 
 /// Split a single-file `git diff` into hunks; every hunk carries the shared file header so its
 /// patch applies on its own with `git apply --cached`.
+fn parse_hunk_old_start(line: &str) -> u32 {
+    line.strip_prefix("@@ -")
+        .and_then(|rest| rest.split([' ', ',']).next())
+        .and_then(|spec| spec.parse().ok())
+        .unwrap_or(0)
+}
+
+fn parse_hunk_tail(line: &str) -> String {
+    line.strip_prefix("@@")
+        .and_then(|rest| rest.find("@@").map(|i| rest[i + 2..].trim().to_string()))
+        .unwrap_or_default()
+}
+
 pub(crate) fn parse_file_hunks(diff: &str) -> Vec<DiffHunk> {
     let mut header = String::new();
-    let mut raw: Vec<(String, String, usize, usize)> = Vec::new();
+    let mut raw: Vec<(String, String, u32, String, Vec<HunkLine>, usize, usize)> = Vec::new();
     for line in diff.lines() {
         if line.starts_with("@@ ") {
             let summary: String = line.chars().take(36).collect();
-            raw.push((summary, format!("{line}\n"), 0, 0));
+            raw.push((summary, format!("{line}\n"), parse_hunk_old_start(line), parse_hunk_tail(line), Vec::new(), 0, 0));
         } else if let Some(last) = raw.last_mut() {
             last.1.push_str(line);
             last.1.push('\n');
-            if line.starts_with('+') {
-                last.2 += 1;
-            } else if line.starts_with('-') {
-                last.3 += 1;
+            let tag = match line.as_bytes().first() {
+                Some(b'+') => '+',
+                Some(b'-') => '-',
+                Some(b'\\') => '\\',
+                _ => ' ',
+            };
+            let text = if tag == '\\' { line.to_string() } else { line.get(1..).unwrap_or("").to_string() };
+            last.4.push(HunkLine { tag, text, selected: false });
+            if tag == '+' {
+                last.5 += 1;
+            } else if tag == '-' {
+                last.6 += 1;
             }
         } else {
             header.push_str(line);
@@ -374,8 +426,69 @@ pub(crate) fn parse_file_hunks(diff: &str) -> Vec<DiffHunk> {
         }
     }
     raw.into_iter()
-        .map(|(summary, body, adds, dels)| DiffHunk { summary, adds, dels, patch: format!("{header}{body}") })
+        .map(|(summary, body, old_start, tail, lines, adds, dels)| DiffHunk {
+            summary,
+            adds,
+            dels,
+            patch: format!("{header}{body}"),
+            old_start,
+            tail,
+            lines,
+        })
         .collect()
+}
+
+/// Build a patch for `hunk` that stages only the lines whose `selected` flag is set. Unselected
+/// removals stay as context and unselected additions are omitted, so the result applies on the
+/// index with `git apply --cached` and stages exactly the picked lines. `None` when nothing is
+/// selected.
+pub(crate) fn partial_hunk_patch(hunk: &DiffHunk) -> Option<String> {
+    let mut body: Vec<String> = Vec::new();
+    let mut old_count = 0usize;
+    let mut new_count = 0usize;
+    let mut changed = false;
+    for line in &hunk.lines {
+        match line.tag {
+            ' ' => {
+                body.push(format!(" {}", line.text));
+                old_count += 1;
+                new_count += 1;
+            }
+            '-' if line.selected => {
+                body.push(format!("-{}", line.text));
+                old_count += 1;
+                changed = true;
+            }
+            '-' => {
+                body.push(format!(" {}", line.text));
+                old_count += 1;
+                new_count += 1;
+            }
+            '+' if line.selected => {
+                body.push(format!("+{}", line.text));
+                new_count += 1;
+                changed = true;
+            }
+            '+' => {}
+            _ => {}
+        }
+    }
+    if !changed {
+        return None;
+    }
+    let file_header = match hunk.patch.find("@@ ") {
+        Some(pos) => &hunk.patch[..pos],
+        None => "",
+    };
+    let tail = if hunk.tail.is_empty() { String::new() } else { format!(" {}", hunk.tail) };
+    let mut out = String::with_capacity(file_header.len() + hunk.patch.len());
+    out.push_str(file_header);
+    out.push_str(&format!("@@ -{},{old_count} +{},{new_count} @@{tail}\n", hunk.old_start, hunk.old_start));
+    for line in body {
+        out.push_str(&line);
+        out.push('\n');
+    }
+    Some(out)
 }
 
 /// Unstaged hunks of `rel` (`git diff` with 3 lines of context).
@@ -454,25 +567,107 @@ pub(crate) fn diff_line_marks(root: &Path, rel: &Path) -> Vec<(u32, u8)> {
     parse_unified0_marks(&String::from_utf8_lossy(&out.stdout))
 }
 
-/// Parse `git log --pretty=format:%h%x1f%an%x1f%s` output into `(hash, author, subject)` rows.
-pub(crate) fn parse_log(raw: &str) -> Vec<(String, String, String)> {
-    raw.lines()
-        .filter_map(|line| {
-            let mut parts = line.split('\x1f');
-            let hash = parts.next()?.trim().to_string();
-            let author = parts.next()?.trim().to_string();
-            let subject = parts.next().unwrap_or("").trim().to_string();
-            (!hash.is_empty()).then_some((hash, author, subject))
-        })
-        .collect()
+struct RawLogRow {
+    short: String,
+    full: String,
+    parents: Vec<String>,
+    author: String,
+    subject: String,
 }
 
-/// Recent commits on HEAD, newest first.
-pub(crate) fn log_entries(root: &Path, limit: usize) -> Vec<(String, String, String)> {
+/// Parse `git log --pretty=format:%h%x1f%H%x1f%P%x1f%an%x1f%s` output into history rows with a
+/// lane graph: active lanes track the commit each column is waiting for; a commit replaces its
+/// lane with its first parent and opens extra lanes (drawn `╮`) for merge parents.
+pub(crate) fn parse_log(raw: &str) -> Vec<GitLogEntry> {
+    let rows: Vec<RawLogRow> = raw
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.split('\x1f');
+            let short = parts.next()?.trim().to_string();
+            if short.is_empty() {
+                return None;
+            }
+            let full = parts.next().map(str::trim).filter(|s| !s.is_empty()).unwrap_or(&short).to_string();
+            let parents: Vec<String> = parts.next().unwrap_or("").split_whitespace().map(str::to_string).collect();
+            let author = parts.next().unwrap_or("").trim().to_string();
+            let subject = parts.next().unwrap_or("").trim().to_string();
+            Some(RawLogRow { short, full, parents, author, subject })
+        })
+        .collect();
+    let mut lanes: Vec<Option<String>> = Vec::new();
+    let mut out = Vec::with_capacity(rows.len());
+    for row in rows {
+        let col = match lanes.iter().position(|h| h.as_deref() == Some(row.full.as_str())) {
+            Some(c) => c,
+            None => {
+                let c = lanes.iter().position(|h| h.is_none()).unwrap_or(lanes.len());
+                if c == lanes.len() {
+                    lanes.push(None);
+                }
+                lanes[c] = Some(row.full.clone());
+                c
+            }
+        };
+        let mut next = lanes.clone();
+        let mut extra: Vec<usize> = Vec::new();
+        match row.parents.first() {
+            Some(first) => {
+                let already = lanes.iter().enumerate().any(|(i, h)| i != col && h.as_deref() == Some(first.as_str()));
+                next[col] = if already { None } else { Some(first.clone()) };
+            }
+            None => next[col] = None,
+        }
+        for parent in row.parents.iter().skip(1) {
+            if let Some(p) = next.iter().position(|h| h.as_deref() == Some(parent.as_str())) {
+                extra.push(p);
+                continue;
+            }
+            let lane = next
+                .iter()
+                .enumerate()
+                .position(|(i, h)| i >= col && h.is_none())
+                .or_else(|| next.iter().position(|h| h.is_none()))
+                .unwrap_or(next.len());
+            if lane == next.len() {
+                next.push(Some(parent.clone()));
+            } else {
+                next[lane] = Some(parent.clone());
+            }
+            extra.push(lane);
+        }
+        let width = lanes.len().max(next.len()).max(col + 1);
+        let mut cells: Vec<GraphCell> = (0..width)
+            .map(|lane| {
+                let glyph = if lane == col {
+                    '●'
+                } else if extra.contains(&lane) {
+                    if lane < col { '╭' } else { '╮' }
+                } else if lanes.get(lane).is_some_and(|h| h.is_some()) || next.get(lane).is_some_and(|h| h.is_some()) {
+                    '│'
+                } else {
+                    ' '
+                };
+                GraphCell { glyph, lane }
+            })
+            .collect();
+        while cells.last().is_some_and(|c| c.glyph == ' ') {
+            cells.pop();
+        }
+        lanes = next;
+        while lanes.last().is_some_and(|h| h.is_none()) {
+            lanes.pop();
+        }
+        out.push(GitLogEntry { hash: row.short, author: row.author, subject: row.subject, graph: cells });
+    }
+    out
+}
+
+/// Recent commits on HEAD, newest first, with lane graph data for merges.
+pub(crate) fn log_entries(root: &Path, limit: usize) -> Vec<GitLogEntry> {
     let Ok(out) = hidden_command(git_program())
         .arg("-C")
         .arg(root)
-        .args(["log", &format!("-n{limit}"), "--pretty=format:%h%x1f%an%x1f%s"])
+        .args(["log", &format!("-n{limit}"), "--pretty=format:%h%x1f%H%x1f%P%x1f%an%x1f%s"])
         .output()
     else {
         return Vec::new();
@@ -614,15 +809,22 @@ u UU N... 100644 100644 100644 100644 aaa bbb ccc conflict.rs\0";
     }
 
     #[test]
-    fn parses_git_log_rows() {
-        let raw = "abc1234\x1fSmoke\x1finit commit\ndef5678\x1fAlice\x1fadd feature\n";
-        assert_eq!(
-            parse_log(raw),
-            vec![
-                ("abc1234".to_string(), "Smoke".to_string(), "init commit".to_string()),
-                ("def5678".to_string(), "Alice".to_string(), "add feature".to_string()),
-            ]
-        );
+    fn parses_git_log_rows_into_a_lane_graph() {
+        let raw = "def5678\x1fdef5678full\x1fabc1234full\x1fAlice\x1fadd feature\nabc1234\x1fabc1234full\x1f\x1fSmoke\x1finit commit\n";
+        let rows = parse_log(raw);
+        assert_eq!(rows.len(), 2);
+        assert_eq!((rows[0].hash.as_str(), rows[0].author.as_str(), rows[0].subject.as_str()), ("def5678", "Alice", "add feature"));
+        assert_eq!(rows[0].graph, vec![GraphCell { glyph: '●', lane: 0 }]);
+        assert_eq!(rows[1].graph, vec![GraphCell { glyph: '●', lane: 0 }]);
+
+        // Merge commit with two parents opens a second lane, which closes when the second parent shows up.
+        let merge = "mmmmmmm\x1fM\x1fA B\x1fSmoke\x1fmerge\naaaaaaa\x1fA\x1f\x1fSmoke\x1fleft\nbbbbbbb\x1fB\x1f\x1fAlice\x1fright\n";
+        let rows = parse_log(merge);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].graph, vec![GraphCell { glyph: '●', lane: 0 }, GraphCell { glyph: '╮', lane: 1 }]);
+        assert_eq!(rows[1].graph, vec![GraphCell { glyph: '●', lane: 0 }, GraphCell { glyph: '│', lane: 1 }]);
+        assert_eq!(rows[2].graph, vec![GraphCell { glyph: ' ', lane: 0 }, GraphCell { glyph: '●', lane: 1 }]);
+        assert!(parse_log("").is_empty());
     }
 
     #[test]
@@ -757,6 +959,64 @@ u UU N... 100644 100644 100644 100644 aaa bbb ccc conflict.rs\0";
         assert_eq!(worktree_text(&dir, Path::new("a.txt")), modified);
         let st = read_status(&dir);
         assert!(st.files.iter().any(|f| f.path == PathBuf::from("a.txt") && f.staged() && !f.unstaged()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stages_selected_lines_of_a_hunk_in_a_real_repo() {
+        let dir = std::env::temp_dir().join(format!("liditor-git-lines-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let run = |args: &[&str]| {
+            let mut c = Command::new("git");
+            c.arg("-C").arg(&dir).args(args);
+            c.env("GIT_AUTHOR_NAME", "Smoke")
+                .env("GIT_AUTHOR_EMAIL", "smoke@example.com")
+                .env("GIT_COMMITTER_NAME", "Smoke")
+                .env("GIT_COMMITTER_EMAIL", "smoke@example.com");
+            assert!(c.status().unwrap().success(), "git {args:?} failed");
+        };
+        run(&["init", "-q", "-b", "main"]);
+        run(&["config", "user.name", "Smoke"]);
+        run(&["config", "user.email", "smoke@example.com"]);
+        run(&["config", "core.autocrlf", "false"]);
+        std::fs::write(dir.join("a.txt"), "alpha\nbeta\ngamma\ndelta\n").unwrap();
+        assert!(stage_all(&dir).is_ok());
+        run(&["commit", "-qm", "init"]);
+        let modified = "ALPHA\nBETA\ngamma\ndelta\n";
+        std::fs::write(dir.join("a.txt"), modified).unwrap();
+        let hunks = file_hunks(&dir, Path::new("a.txt"));
+        assert_eq!(hunks.len(), 1, "both replacements should share one hunk");
+        assert_eq!(hunks[0].lines.iter().filter(|l| l.tag == '+').count(), 2);
+        assert_eq!(hunks[0].lines.iter().filter(|l| l.tag == '-').count(), 2);
+        // Select only the alpha → ALPHA pair; beta must stay untouched in the index.
+        assert!(partial_hunk_patch(&hunks[0]).is_none(), "nothing selected yields no patch");
+        let mut h = hunks[0].clone();
+        for line in &mut h.lines {
+            if (line.tag == '-' && line.text == "alpha") || (line.tag == '+' && line.text == "ALPHA") {
+                line.selected = true;
+            }
+        }
+        let patch = partial_hunk_patch(&h).unwrap();
+        assert!(patch.contains("@@ -1,4 +1,4 @@"), "patch was: {patch}");
+        assert!(apply_cached_patch(&dir, &patch).is_ok());
+        let idx = index_text(&dir, Path::new("a.txt"));
+        assert!(idx.contains("ALPHA"));
+        assert!(idx.contains("beta\n"));
+        assert!(!idx.contains("BETA"));
+        // Stage the remaining beta → BETA change; the index now matches the worktree.
+        let rest = file_hunks(&dir, Path::new("a.txt"));
+        assert_eq!(rest.len(), 1);
+        let mut h = rest[0].clone();
+        for line in &mut h.lines {
+            if matches!(line.tag, '+' | '-') {
+                line.selected = true;
+            }
+        }
+        let patch = partial_hunk_patch(&h).unwrap();
+        assert!(apply_cached_patch(&dir, &patch).is_ok());
+        assert_eq!(index_text(&dir, Path::new("a.txt")), modified);
+        assert_eq!(worktree_text(&dir, Path::new("a.txt")), modified);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -963,6 +1223,7 @@ impl App {
                         self.diff_open = false;
                         self.diff_file = None;
                         self.diff_hunks.clear();
+                        self.diff_line_open = None;
                     }
                     self.note = self.t("diff.no_change").to_string();
                 } else {
@@ -971,6 +1232,7 @@ impl App {
                     self.diff.set_files(vec![rune_kit::diff::FileDiff::from_texts(rel.to_string_lossy().to_string(), &old, &new)]);
                     self.diff_file = Some((rel, staged));
                     self.diff_hunks = hunks;
+                    self.diff_line_open = None;
                     self.diff_open = true;
                 }
                 true
@@ -987,6 +1249,7 @@ impl App {
                     self.diff.set_files(files);
                     self.diff_file = None;
                     self.diff_hunks.clear();
+                    self.diff_line_open = None;
                     self.diff_open = true;
                 }
                 true
@@ -1011,10 +1274,11 @@ impl App {
                 self.note = format!("{} {hash} {short}", self.t("msg.commit_opened"));
                 true
             }
-            GitEvent::StageHunk { rel, result } => {
+            GitEvent::StageHunk { rel, result, lines } => {
                 match result {
                     Ok(()) => {
-                        self.note = self.t("msg.hunk_staged").to_string();
+                        self.note = self.t(if lines { "msg.lines_staged" } else { "msg.hunk_staged" }).to_string();
+                        self.diff_line_open = None;
                         self.force_git_refresh();
                         if self.diff_open
                             && self
@@ -1104,7 +1368,37 @@ impl App {
         if staged {
             return;
         }
-        self.queue_git(GitRequest::StageHunk { root: self.root.clone(), rel, patch: hunk.patch });
+        self.queue_git(GitRequest::StageHunk { root: self.root.clone(), rel, patch: hunk.patch, lines: false });
+    }
+
+    /// Stage only the lines whose `selected` flag is set in hunk `index` of the open diff.
+    pub(crate) fn git_stage_hunk_lines(&mut self, index: usize) {
+        let Some(hunk) = self.diff_hunks.get(index) else { return };
+        let Some(patch) = partial_hunk_patch(hunk) else {
+            self.note = self.t("diff.pick_none").to_string();
+            return;
+        };
+        let Some((rel, staged)) = self.diff_file.clone() else { return };
+        if staged {
+            return;
+        }
+        self.queue_git(GitRequest::StageHunk { root: self.root.clone(), rel, patch, lines: true });
+    }
+
+    /// Toggle the `changed_idx`-th added/removed line of hunk `hunk_idx` for per-line staging.
+    pub(crate) fn git_toggle_hunk_line(&mut self, hunk_idx: usize, changed_idx: usize) {
+        let Some(hunk) = self.diff_hunks.get_mut(hunk_idx) else { return };
+        let mut seen = 0usize;
+        for line in hunk.lines.iter_mut() {
+            if !matches!(line.tag, '+' | '-') {
+                continue;
+            }
+            if seen == changed_idx {
+                line.selected = !line.selected;
+                return;
+            }
+            seen += 1;
+        }
     }
 
     /// Ask the worker for local branches; the picker overlay opens when the event arrives.

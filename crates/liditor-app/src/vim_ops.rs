@@ -23,6 +23,30 @@ pub(crate) enum VimMode {
     Normal,
     Insert,
     Visual,
+    VisualBlock,
+}
+
+/// Pending block insert/change started from `Ctrl+V` + `I`/`A`/`c`: text typed on the first
+/// line is replicated at `col` (character column) on `start_line..=end_line` when leaving Insert.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct BlockInsert {
+    pub start_line: usize,
+    pub end_line: usize,
+    pub col: usize,
+    pub append: bool,
+    pub ins_at: usize,
+}
+
+/// Byte offset of character column `col` on `line`, clamped to the line end (excluding `\n`).
+fn block_col_byte(text: &str, line: usize, col: usize) -> usize {
+    let (s, e) = line_bounds(text, line);
+    let mut off = s;
+    let mut chars = text[s..e].char_indices();
+    for _ in 0..col {
+        let Some((i, c)) = chars.next() else { return e };
+        off = s + i + c.len_utf8();
+    }
+    off.min(e)
 }
 
 impl App {
@@ -31,7 +55,145 @@ impl App {
             VimMode::Normal => "NORMAL",
             VimMode::Insert => "INSERT",
             VimMode::Visual => "VISUAL",
+            VimMode::VisualBlock => "V-BLOCK",
         }
+    }
+
+    /// Inclusive `(line0, line1, col0, col1)` character-column bounds of the block selection.
+    pub(crate) fn vim_block_bounds(&self) -> Option<(usize, usize, usize, usize)> {
+        let anchor = self.vim_anchor?;
+        let d = self.docs.get(self.active)?;
+        let text = &d.edit.text;
+        let caret = d.edit.focus.min(text.len());
+        let anchor = clamp_char_boundary(text, anchor.min(text.len()));
+        let (la, ba) = self.vim_line_col(anchor);
+        let (lc, bc) = self.vim_line_col(caret);
+        let char_col = |line: usize, byte_col: usize| {
+            let (s, _) = line_bounds(text, line);
+            let end = (s + byte_col).min(text.len());
+            text[s..end].chars().count()
+        };
+        let (ca, cc) = (char_col(la, ba), char_col(lc, bc));
+        Some((la.min(lc), la.max(lc), ca.min(cc), ca.max(cc)))
+    }
+
+    /// Byte ranges selected by the block, one per non-empty line (for background rendering).
+    pub(crate) fn vim_block_ranges(&self) -> Vec<(usize, usize)> {
+        let Some((l0, l1, c0, c1)) = self.vim_block_bounds() else { return Vec::new() };
+        let text = &self.docs[self.active].edit.text;
+        let mut out = Vec::new();
+        for line in l0..=l1 {
+            let (s, e) = line_bounds(text, line);
+            if text[s..e].chars().count() <= c0 {
+                continue;
+            }
+            let a = block_col_byte(text, line, c0);
+            let b = block_col_byte(text, line, c1 + 1);
+            if a < b {
+                out.push((a, b));
+            }
+        }
+        out
+    }
+
+    fn vim_block_yank_delete(&mut self, op: char, tx: &mut Tx) {
+        let Some((l0, l1, c0, c1)) = self.vim_block_bounds() else {
+            self.vim_mode = VimMode::Normal;
+            self.vim_anchor = None;
+            return;
+        };
+        let text = self.docs[self.active].edit.text.clone();
+        let mut parts = Vec::new();
+        let mut ranges = Vec::new();
+        for line in l0..=l1 {
+            let (s, e) = line_bounds(&text, line);
+            if text[s..e].chars().count() <= c0 {
+                parts.push(String::new());
+                continue;
+            }
+            let a = block_col_byte(&text, line, c0);
+            let b = block_col_byte(&text, line, c1 + 1);
+            parts.push(text[a..b].to_string());
+            if a < b {
+                ranges.push((a, b));
+            }
+        }
+        let yanked = parts.join("\n");
+        self.vim_yank = yanked.clone();
+        self.vim_yank_line = false;
+        if let Some(reg) = self.vim_reg.take() {
+            self.vim_regs.insert(reg, (yanked.clone(), false));
+        }
+        if self.config.vim_system_clipboard {
+            tx.copy(yanked);
+        }
+        if op != 'y' {
+            for (a, b) in ranges.into_iter().rev() {
+                let d = &mut self.docs[self.active];
+                d.edit.set_selection(a, b);
+                d.edit.insert("");
+            }
+            self.docs[self.active].folds_dirty = true;
+            self.docs[self.active].dirty = self.docs[self.active].edit.text != self.docs[self.active].saved;
+        }
+        let updated = &self.docs[self.active].edit.text;
+        let pos = block_col_byte(updated, l0, c0).min(updated.len());
+        let d = &mut self.docs[self.active];
+        d.edit.set_selection(pos, pos);
+        if op == 'c' {
+            self.vim_block_insert = Some(BlockInsert { start_line: l0, end_line: l1, col: c0, append: false, ins_at: pos });
+            self.vim_mode = VimMode::Insert;
+        } else {
+            self.vim_mode = VimMode::Normal;
+        }
+        self.vim_anchor = None;
+        self.note = format!("{} {}", self.t("msg.vim_yanked"), l1 - l0 + 1);
+    }
+
+    fn vim_block_insert_start(&mut self, append: bool) {
+        let Some((l0, l1, c0, c1)) = self.vim_block_bounds() else {
+            self.vim_mode = VimMode::Normal;
+            self.vim_anchor = None;
+            return;
+        };
+        let col = if append { c1 + 1 } else { c0 };
+        let text = &self.docs[self.active].edit.text;
+        let pos = block_col_byte(text, l0, col).min(text.len());
+        let d = &mut self.docs[self.active];
+        d.edit.set_selection(pos, pos);
+        self.vim_block_insert = Some(BlockInsert { start_line: l0, end_line: l1, col, append, ins_at: pos });
+        self.vim_anchor = None;
+        self.vim_mode = VimMode::Insert;
+    }
+
+    /// Called on Escape from a block insert/change: replicate the text typed on the first line at
+    /// the block column on every other selected line.
+    fn vim_block_insert_finish(&mut self) {
+        let Some(ins) = self.vim_block_insert.take() else { return };
+        let text = self.docs[self.active].edit.text.clone();
+        let caret = self.docs[self.active].edit.focus.min(text.len());
+        let inserted = if caret > ins.ins_at
+            && text.is_char_boundary(ins.ins_at)
+            && text.is_char_boundary(caret)
+            && !text[ins.ins_at..caret].contains('\n')
+        {
+            text[ins.ins_at..caret].to_string()
+        } else {
+            String::new()
+        };
+        if !inserted.is_empty() && ins.end_line > ins.start_line {
+            for line in (ins.start_line + 1..=ins.end_line).rev() {
+                let cur = &self.docs[self.active].edit.text;
+                let pos = block_col_byte(cur, line, ins.col).min(cur.len());
+                let d = &mut self.docs[self.active];
+                d.edit.set_selection(pos, pos);
+                d.edit.insert(&inserted);
+            }
+        }
+        let d = &mut self.docs[self.active];
+        d.dirty = d.edit.text != d.saved;
+        d.folds_dirty = true;
+        self.vim_anchor = None;
     }
 
     pub(crate) fn vim_line_col(&self, pos: usize) -> (usize, usize) {
@@ -94,8 +256,9 @@ impl App {
 
     pub(crate) fn vim_move_to(&mut self, pos: usize) {
         let visual = self.vim_mode == VimMode::Visual;
+        let block = self.vim_mode == VimMode::VisualBlock;
         self.vim_put(pos, visual);
-        if !visual {
+        if !visual && !block {
             self.vim_anchor = None;
         }
     }
@@ -290,9 +453,10 @@ impl App {
     pub(crate) fn vim_cmd(&mut self, e: &KeyEvent, tx: &mut Tx) -> bool {
         let (k, mods) = (&e.key, e.mods);
         let visual = self.vim_mode == VimMode::Visual;
+        let block = self.vim_mode == VimMode::VisualBlock;
         let count = if self.vim_count == 0 { 1 } else { self.vim_count };
         let plain = !(mods.cmd || mods.ctrl || mods.alt || mods.logo);
-        if plain && !visual {
+        if plain && !visual && !block {
             if self.vim_pending_reg {
                 self.vim_pending_reg = false;
                 if let Key::Text(t) = k {
@@ -361,13 +525,46 @@ impl App {
         if let Key::Escape = k {
             self.vim_count = 0;
             self.vim_pending = None;
-            if visual {
+            if self.vim_mode == VimMode::Insert {
+                if self.vim_block_insert.is_some() {
+                    self.vim_block_insert_finish();
+                }
+                self.vim_mode = VimMode::Normal;
+            } else if visual || block {
                 self.vim_mode = VimMode::Normal;
                 self.vim_anchor = None;
                 let p = self.docs[self.active].edit.focus;
                 self.vim_put(p, false);
             } else {
                 self.vim_mode = VimMode::Normal;
+            }
+            return true;
+        }
+        if mods.ctrl
+            && matches!(k, Key::Text(t) if t.eq_ignore_ascii_case("v"))
+            && !mods.alt
+            && !mods.shift
+            && self.vim_mode != VimMode::Insert
+        {
+            self.vim_count = 0;
+            self.vim_pending = None;
+            self.vim_op = None;
+            let caret = self.docs[self.active].edit.focus;
+            match self.vim_mode {
+                VimMode::VisualBlock => {
+                    self.vim_mode = VimMode::Normal;
+                    self.vim_anchor = None;
+                    self.vim_put(caret, false);
+                }
+                VimMode::Visual => {
+                    self.vim_mode = VimMode::VisualBlock;
+                    self.vim_put(caret, false);
+                }
+                _ => {
+                    self.vim_anchor = Some(caret);
+                    self.vim_mode = VimMode::VisualBlock;
+                    self.vim_put(caret, false);
+                }
             }
             return true;
         }
@@ -608,15 +805,23 @@ impl App {
                 self.vim_mode = VimMode::Insert;
             }
             Key::Text(t) if t == "I" => {
-                let (line, _) = self.vim_line_col(caret);
-                let p = self.vim_line_start(line);
-                self.vim_put(p, false);
-                self.vim_mode = VimMode::Insert;
+                if block {
+                    self.vim_block_insert_start(false);
+                } else {
+                    let (line, _) = self.vim_line_col(caret);
+                    let p = self.vim_line_start(line);
+                    self.vim_put(p, false);
+                    self.vim_mode = VimMode::Insert;
+                }
             }
             Key::Text(t) if t == "A" => {
-                let p = self.vim_line_end(caret);
-                self.vim_put(p, false);
-                self.vim_mode = VimMode::Insert;
+                if block {
+                    self.vim_block_insert_start(true);
+                } else {
+                    let p = self.vim_line_end(caret);
+                    self.vim_put(p, false);
+                    self.vim_mode = VimMode::Insert;
+                }
             }
             Key::Text(t) if t == "o" => {
                 let p = self.vim_line_end(caret);
@@ -815,7 +1020,11 @@ impl App {
                 tx.focus("ex-input", false);
             }
             Key::Text(t) if t == "v" => {
-                if visual {
+                if block {
+                    self.vim_mode = VimMode::Visual;
+                    let caret = self.docs[self.active].edit.focus;
+                    self.vim_move_to(caret);
+                } else if visual {
                     self.vim_mode = VimMode::Normal;
                     self.vim_anchor = None;
                 } else {
@@ -824,16 +1033,22 @@ impl App {
                 }
             }
             Key::Text(t) if t == "x" => {
-                let p = self.docs[self.active].edit.focus;
-                let q = self.vim_step_chars(p, count as isize);
-                self.vim_apply_op('d', p, q, false, tx);
-                self.vim_repeat = Some(VimRepeat::Char('d', count));
+                if block {
+                    self.vim_block_yank_delete('d', tx);
+                } else {
+                    let p = self.docs[self.active].edit.focus;
+                    let q = self.vim_step_chars(p, count as isize);
+                    self.vim_apply_op('d', p, q, false, tx);
+                    self.vim_repeat = Some(VimRepeat::Char('d', count));
+                }
             }
             Key::Text(t) if t == "n" => self.vim_search_step(true, count),
             Key::Text(t) if t == "N" => self.vim_search_step(false, count),
             Key::Text(t) if t == "d" || t == "y" || t == "c" => {
                 let ch = t.chars().next().unwrap();
-                if visual {
+                if block {
+                    self.vim_block_yank_delete(ch, tx);
+                } else if visual {
                     let a = self.vim_anchor.unwrap_or(caret);
                     let (lo, hi) = (a.min(caret), a.max(caret));
                     self.vim_apply_op(ch, lo, hi, false, tx);

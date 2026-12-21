@@ -513,6 +513,22 @@ pub(crate) fn diff_view(s: &App, k: &rune_kit::Kit, t: &tok::Theme) -> El {
                     .child(text(format!("+{} -{}", h.adds, h.dels)).font(type_::SECTION).color(t.text_secondary))
                     .child(
                         el()
+                            .key(format!("hunk-lines-{i}"))
+                            .role("button")
+                            .label(s.t("diff.pick_lines"))
+                            .h(18.0)
+                            .padding(5.0)
+                            .radius(4.0)
+                            .center()
+                            .fill(t.control_off)
+                            .hover_fill(t.hover)
+                            .child(text(s.t("diff.pick_lines")).font(type_::SECTION).color(t.text_secondary))
+                            .on_press(move |s: &mut App| {
+                                s.diff_line_open = if s.diff_line_open == Some(i) { None } else { Some(i) };
+                            }),
+                    )
+                    .child(
+                        el()
                             .key(format!("hunk-stage-{i}"))
                             .role("button")
                             .label(s.t("diff.stage_hunk"))
@@ -528,6 +544,79 @@ pub(crate) fn diff_view(s: &App, k: &rune_kit::Kit, t: &tok::Theme) -> El {
         }
         let h = (s.diff_hunks.len().min(3) as f32) * 24.0 + 6.0;
         root = root.child(col().key("diff-hunks").w_full().h(h).gap(2.0).scroll(ScrollSpec { stick_bottom: false }).child(hlist));
+    }
+    // Per-line staging: click "Lines" on a hunk, toggle the +/- lines, stage the picked subset.
+    if let Some(hi) = s.diff_line_open
+        && s.diff_file.as_ref().is_some_and(|(_, staged)| !staged)
+        && let Some(hunk) = s.diff_hunks.get(hi)
+    {
+        let mut lines_view = col().w_full().gap(2.0);
+        let mut changed = 0usize;
+        let mut selected = 0usize;
+        for line in &hunk.lines {
+            if !matches!(line.tag, '+' | '-') {
+                continue;
+            }
+            let ci = changed;
+            changed += 1;
+            if line.selected {
+                selected += 1;
+            }
+            let tag = line.tag;
+            let content = line.text.clone();
+            let is_sel = line.selected;
+            let tag_col = if tag == '+' { p.success } else { p.error };
+            lines_view = lines_view.child(
+                row()
+                    .key(format!("hunk-line-{hi}-{ci}"))
+                    .role("button")
+                    .label(format!("{tag}{content}"))
+                    .w_full()
+                    .h(20.0)
+                    .items_center()
+                    .gap(6.0)
+                    .padding(6.0)
+                    .radius(3.0)
+                    .fill(if is_sel { p.accent.alpha(0.22) } else { t.card })
+                    .hover_fill(t.control_off)
+                    .child(text(tag.to_string()).font(type_::MONO_CAPTION).color(tag_col))
+                    .child(text(if is_sel { "✓" } else { "○" }).font(type_::SECTION).color(if is_sel { p.accent } else { t.text_secondary }))
+                    .child(text(&content).font(type_::MONO_CAPTION).color(t.text).grow(1.0).truncate())
+                    .on_press(move |s: &mut App| s.git_toggle_hunk_line(hi, ci)),
+            );
+        }
+        if changed > 0 {
+            let panel_h = (changed.min(6) as f32) * 22.0 + 32.0;
+            let head = row()
+                .w_full()
+                .items_center()
+                .gap(6.0)
+                .padding(2.0)
+                .child(text(format!("{} #{}", s.t("diff.lines_title"), hi + 1)).font(type_::SECTION).color(t.text_secondary).grow(1.0))
+                .child(text(format!("{selected}/{changed}")).font(type_::MONO_CAPTION).color(t.text_secondary))
+                .child(
+                    el()
+                        .key(format!("hunk-stage-lines-{hi}"))
+                        .role("button")
+                        .label(s.t("diff.stage_lines"))
+                        .h(18.0)
+                        .padding(5.0)
+                        .radius(4.0)
+                        .center()
+                        .fill(p.accent)
+                        .child(text(s.t("diff.stage_lines")).font(type_::SECTION).color(p.bg))
+                        .on_press(move |s: &mut App| s.git_stage_hunk_lines(hi)),
+                );
+            root = root.child(
+                col()
+                    .key("hunk-lines-panel")
+                    .w_full()
+                    .h(panel_h)
+                    .gap(2.0)
+                    .child(head)
+                    .child(col().key("hunk-lines-scroll").w_full().grow(1.0).scroll(ScrollSpec { stick_bottom: false }).child(lines_view)),
+            );
+        }
     }
     root.child(col().key("diff-body").w_full().grow(1.0).scroll(ScrollSpec { stick_bottom: false }).child(view))
 }

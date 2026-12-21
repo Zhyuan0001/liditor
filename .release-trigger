@@ -1,1 +1,1 @@
-liditor 0.5.2 portable release: clangd reads .vscode/c_cpp_properties.json (MPLAB/VS Code projects)
+liditor 0.6.0 portable release: MITNC-1.0 license, syntax highlight fixes, sticky scroll, git line staging + graph, vim block visual, LSP smart selection
