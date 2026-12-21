@@ -1349,8 +1349,9 @@ mod project_tests {
         let entries = db.as_array().unwrap();
         let main = entries.iter().find(|e| e["file"].as_str().is_some_and(|f| f.ends_with("main.c"))).expect("main.c entry");
         let argv: Vec<&str> = main["arguments"].as_array().unwrap().iter().filter_map(|v| v.as_str()).collect();
-        assert!(argv.iter().any(|a| a.ends_with("inc")));
-        assert!(argv.iter().any(|a| a.ends_with("drivers/sub")));
+        let norm = |s: &str| s.replace('\\', "/");
+        assert!(argv.iter().any(|a| norm(a).ends_with("inc")));
+        assert!(argv.iter().any(|a| norm(a).ends_with("drivers/sub")));
         assert!(argv.contains(&"-DUSE_HAL_DRIVER"));
         assert!(argv.contains(&"-DSTM32F407xx=1"));
         assert!(argv.contains(&"-std=c11"));
