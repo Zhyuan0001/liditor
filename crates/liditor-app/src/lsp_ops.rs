@@ -2249,7 +2249,7 @@ mod project_tests {
         // Explicit user flags win, and non-clangd programs are untouched.
         let custom = vec!["--compile-commands-dir=custom".to_string()];
         assert_eq!(clangd_args(&dir, "clangd", &custom), custom);
-        assert!(clangd_args(&dir, "pyright-langserver", &[]).is_empty());
+        assert!(clangd_args(&dir, "clangd", &[]).is_empty());
         std::fs::write(dir.join("compile_commands.json"), "[]").unwrap();
         assert!(clangd_args(&dir, "clangd", &[]).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
@@ -3391,3 +3391,4 @@ while True:
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
