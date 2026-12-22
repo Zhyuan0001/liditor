@@ -1,11 +1,16 @@
 //! Span decorations drawn inside the code editor: diagnostics, multi-cursor counts, the Vim
 //! block cursor and same-word highlights.
+//!
+//! 中文模块导读（编辑器内部 Span 装饰层）：
+//! - 产出统一的 `rune::Span`（字节区间 + 文字颜色/背景色/下划线属性），由 UI 层传给 `CodeEditor` 绘制。
+//! - 涵盖：LSP 诊断波浪线、Vim 块状光标反色、光标下相同词高亮、缩进参考竖线、彩虹括号配对着色（跳过字符串/注释里的括号！）以及光标括号匹配查找。
 
 use liditor_core::text::{line_starts, pos_byte, word_range_at};
 use rune::{Color, Span};
 
 /// A diagnostic reduced to what a squiggle needs (0-based lines, UTF-16 columns).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// 精简后的诊断标记（行、UTF-16 起止列、严重度 1 错误/2 警告/3 信息/4 提示），与 LSP 原始 JSON 解耦方便测试。
 pub struct DiagMark {
     pub line: u32,
     pub col: u32,
@@ -17,6 +22,8 @@ pub struct DiagMark {
 
 /// Underline every diagnostic, clipped to one character when its range is empty. Multi-line
 /// diagnostics underline their first line only (the span underline is a single-line decoration).
+/// 把诊断列表转成红色/黄色/蓝色下划线 `Span`。
+/// 边界处理：多行诊断只画第一行下划线（单行 Span 装饰限制）；若诊断起止位置相同（空区间），自动扩展到该行下一个完整字符保证用户能看见波浪线。
 pub fn diagnostic_spans(text: &str, marks: &[DiagMark], error: Color, warning: Color, info: Color) -> Vec<Span> {
     if marks.is_empty() {
         return Vec::new();
@@ -24,6 +31,7 @@ pub fn diagnostic_spans(text: &str, marks: &[DiagMark], error: Color, warning: C
     let starts = line_starts(text);
     let mut out = Vec::with_capacity(marks.len());
     for d in marks {
+        // LSP 返回的是 UTF-16 列号，必须先通过 `text::pos_byte` 换算成 UTF-8 字节偏移才能切片绘制。
         let start = pos_byte(text, &starts, d.line, d.col);
         let line_end = starts.get(d.line as usize + 1).copied().unwrap_or(text.len());
         let mut end = pos_byte(text, &starts, d.end_line.min(d.line + 1), if d.end_line == d.line { d.end_col } else { u32::MAX });
@@ -46,6 +54,8 @@ pub fn diagnostic_spans(text: &str, marks: &[DiagMark], error: Color, warning: C
 
 /// The Vim normal-mode block cursor: a one-character box in the editor's text colour. Returns
 /// `None` when the caret sits on a newline or at the end of the text.
+/// Vim 普通模式的块状光标：取光标下那一个字符画反色块（背景用文字色、前景用背景色）。
+/// 细节：若光标停在新行符 `\n` 或文件末尾，块光标落在前一个可见字符上（与真实 Vim 行为一致），空文件返回 `None`。
 pub fn vim_cursor_span(text: &str, caret: usize, fg: Color, bg: Color) -> Option<Span> {
     let caret = caret.min(text.len());
     let mut start = caret;
@@ -64,6 +74,7 @@ pub fn vim_cursor_span(text: &str, caret: usize, fg: Color, bg: Color) -> Option
 
 /// Case-sensitive highlights of every occurrence of the identifier under the caret, including the
 /// one at the caret. Words shorter than two characters are skipped. `limit` caps the spans.
+/// 「相同词高亮」：取光标下单词（短于 2 字节如单字符忽略）在全文做全词边界匹配，命中处画浅色背景高亮，上限 `limit` 个。
 pub fn word_highlight_spans(text: &str, caret: usize, bg: Color, limit: usize) -> Vec<Span> {
     let Some((ws, we)) = word_range_at(text, caret.min(text.len())) else { return Vec::new() };
     if we - ws < 2 {
@@ -90,6 +101,8 @@ pub fn word_highlight_spans(text: &str, caret: usize, bg: Color, limit: usize) -
 /// sits at column `tab_width`, `2 * tab_width`, … inside the line's leading indentation. Drawn
 /// with a low-opacity background it reads as a vertical guide column. At most `max_lines` lines
 /// and 40 000 spans are produced.
+/// 缩进参考竖线：在每行前导空白中、列号达到 `tab_width` 整数倍的那个空格字符上画一条窄背景色竖线（不改字符内容）。
+/// 设 `max_lines` 与 40000 个 Span 双重上限，防止超大文件生成海量装饰拖慢渲染。
 pub fn indent_guide_spans(text: &str, tab_width: usize, color: Color, max_lines: usize) -> Vec<Span> {
     let tw = tab_width.max(1);
     let mut out = Vec::new();
@@ -137,6 +150,9 @@ fn syntax_covered_len(text: &str) -> usize {
 /// inside strings, comments and regex literals — as tokenised by Rune's lexer for `lang` — are
 /// skipped so rainbow brackets never break out of a string or comment colour. Only the prefix
 /// the syntax highlighter covers (128 KiB, cut at a line end) is scanned.
+/// 彩虹括号（按嵌套深度循环着色）算法。
+/// 两大防错设计：① 先用 Rune 的词法高亮器 `rune_kit::syntax::highlight` 找出所有字符串、注释、正则字面量的字节区间，扫描时跳过它们（所以字符串 `"({"` 里的括号不会乱配色！）；② 用栈匹配 `(`/`[`/`{` 与闭合括号，配对成功时按当前栈深度 `depth % 3` 取颜色同时给左右两个括号上色。
+/// 性能保护：只扫描前 128 KiB（`syntax_covered_len` 截到最后一个完整行尾）且最多着 `max_pairs` 对，兼顾大文件性能。
 pub fn bracket_color_spans(text: &str, colors: [Color; 3], max_pairs: usize, lang: Option<&str>) -> Vec<Span> {
     let covered = syntax_covered_len(text);
     let scan = &text[..covered];
@@ -159,6 +175,7 @@ pub fn bracket_color_spans(text: &str, colors: [Color; 3], max_pairs: usize, lan
         while next_protected < protected.len() && protected[next_protected].1 <= i {
             next_protected += 1;
         }
+        // 单调递增游标 `next_protected` 扫描受保护区间（字符串/注释）：若当前字节落在保护区内，直接 `i = end` 跳到保护区末尾继续扫，复杂度保持 O(N)。
         if let Some(&(start, end)) = protected.get(next_protected)
             && start <= i
             && i < end
@@ -180,6 +197,7 @@ pub fn bracket_color_spans(text: &str, colors: [Color; 3], max_pairs: usize, lan
             continue;
         }
         if matches!(b, b')' | b']' | b'}') {
+            // 遇到右括号时从栈顶往下找匹配的左括号类型（允许处理交叉嵌套容错）：找到则截断栈到该位置，未闭合的内层括号放弃配对。
             if let Some(pos) = stack.iter().rposition(|(c, _)| *c == b) {
                 let (_, at) = stack[pos];
                 stack.truncate(pos);
@@ -198,6 +216,8 @@ pub fn bracket_color_spans(text: &str, colors: [Color; 3], max_pairs: usize, lan
 }
 
 /// Byte offset of the bracket matching the one at (or immediately before) the caret.
+/// 「括号配对高亮 / 跳转到配对括号」查找：先看光标处字符是不是括号，不是再看光标前一个字符（因为光标通常在括号右边）。
+/// 算法：开括号向后扫、闭括号反向扫，维护 `depth` 计数（遇同类开括号 +1、闭括号 -1），当 `depth` 回到 0 时即为配对位置。
 pub fn matching_bracket(text: &str, caret: usize) -> Option<usize> {
     let bytes = text.as_bytes();
     let at = caret.min(text.len());

@@ -3,17 +3,24 @@
 //!
 //! Buffers are UTF-8 with `\n` line endings. The editor works in byte offsets; the language
 //! server counts lines and UTF-16 code units. Every conversion between the two lives here.
+//!
+//! 中文模块导读（位置换算中心）：
+//! - 本文件解决 Liditor 最核心的单位换算问题：编辑器内部用 UTF-8 字节偏移（`byte`），而 LSP 协议要求 0 起行号 + UTF-16 码元列号（`line`, `col_utf16`）。
+//! - 为什么列号不能直接当字节下标？中文占 3 字节 UTF-8 但只占 1 个 UTF-16 单元；emoji（如 🦀）占 4 字节 UTF-8 但占 2 个 UTF-16 单元（代理对 surrogate pair）。
+//! - 纯函数设计（不依赖 `App` 或 UI），方便单元测试。讲代码时可重点演示 `pos_byte`（LSP→编辑器）与 `byte_line_col_with_starts`（编辑器→LSP，二分查找行首）以及 `text_diff`（最小变更区间用于增量同步给语言服务器）。
 
 use std::ops::Range;
 
 /// Line ending style of a file on disk.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// 磁盘换行符风格：`Lf` 是 Unix/Linux 默认的 `\n`，`Crlf` 是 Windows 传统的 `\r\n`。内存中统一存 LF，保存时按此枚举还原。
 pub enum Eol {
     Lf,
     Crlf,
 }
 
 impl Eol {
+    /// 返回状态栏显示的短标签（"LF" 或 "CRLF"）。
     pub fn label(self) -> &'static str {
         match self {
             Eol::Lf => "LF",
@@ -26,10 +33,12 @@ impl Eol {
         self.label()
     }
 
+    /// 从会话文件恢复换行符配置；非 `crlf` 一律安全回退为 `Lf`。
     pub fn from_label(s: &str) -> Eol {
         if s.eq_ignore_ascii_case("crlf") { Eol::Crlf } else { Eol::Lf }
     }
 
+    /// 在 LF 与 CRLF 之间切换（供状态栏点击循环切换）。
     pub fn next(self) -> Eol {
         match self {
             Eol::Lf => Eol::Crlf,
@@ -50,6 +59,7 @@ pub fn line_starts(text: &str) -> Vec<usize> {
     starts
 }
 
+/// 统计逻辑行数；空文本或末尾带换行时至少算 1 行（对应状态栏最后一行的空行）。
 pub fn line_count(text: &str) -> usize {
     text.lines().count().max(1)
 }
@@ -67,6 +77,7 @@ pub fn text_stats(text: &str) -> (usize, usize) {
     let mut words = 0usize;
     let mut in_word = false;
     let mut chars = 0usize;
+    // 逐 Unicode 标量值（`char`）统计字符数和词数：CJK 汉字/假名/谚文一字算一词，英文等连续字母数字下划线串算一个词。
     for c in text.chars() {
         chars += 1;
         if is_cjk_word(c) {
@@ -87,6 +98,9 @@ pub fn text_stats(text: &str) -> (usize, usize) {
 /// Byte offset for an LSP position (0-based line, UTF-16 column). A column past the end of the
 /// line clamps to the line end; a line past the end clamps to the end of the text. A column that
 /// splits a surrogate pair lands after the whole character.
+/// LSP 坐标 → 编辑器字节偏移。
+/// 算法：先按 `starts[line]` 定位行首字节，再在行内逐字符累加 `ch.len_utf16()`，达到目标 UTF-16 列即返回字节下标。
+/// 容错设计：列号越界则截断到行尾；若目标列恰好落在 emoji 代理对中间，落在完整字符之后，绝不落在 UTF-8 字符内部（避免切片 panic）。
 pub fn pos_byte(text: &str, starts: &[usize], line: u32, col_utf16: u32) -> usize {
     let idx = line as usize;
     let Some(&start) = starts.get(idx) else { return text.len() };
@@ -94,6 +108,7 @@ pub fn pos_byte(text: &str, starts: &[usize], line: u32, col_utf16: u32) -> usiz
     let slice = &text[start..end.min(text.len())];
     let mut units = 0u32;
     let mut off = 0usize;
+    // `char_indices()` 同时给出字符的字节下标 `bi` 和字符本身；一旦累加的 UTF-16 单元数 ≥ 目标列，当前字符的字节位置 `bi` 就是答案。
     for (bi, ch) in slice.char_indices() {
         if units >= col_utf16 {
             return (start + bi).min(text.len());
@@ -105,6 +120,7 @@ pub fn pos_byte(text: &str, starts: &[usize], line: u32, col_utf16: u32) -> usiz
 }
 
 /// LSP position (0-based line, UTF-16 column) for a byte offset.
+/// 编辑器字节偏移 → LSP 坐标 `(行, UTF-16 列)` 的线性扫描版（无预建行首表时用）。先用 `clamp_char_boundary` 防止输入偏移落在多字节字符中间。
 pub fn byte_line_col(text: &str, byte: usize) -> (u32, u32) {
     let byte = clamp_char_boundary(text, byte);
     let mut line = 0u32;
@@ -118,13 +134,17 @@ pub fn byte_line_col(text: &str, byte: usize) -> (u32, u32) {
             start = i + 1;
         }
     }
+    // 注意 `len_utf16()` 而非 `len_utf8()`：BMP 字符返回 1（含中文），辅助平面字符（emoji 等）返回 2。
     let col = text[start..byte].chars().map(|c| c.len_utf16() as u32).sum();
     (line, col)
 }
 
 /// Same as [`byte_line_col`] when the line index is already available.
+/// 编辑器字节偏移 → LSP 坐标的**快速版**（日常热路径使用）。
+/// 关键技巧：`partition_point(|&s| s <= byte)` 在行首偏移有序数组上做**二分查找**（O(log 行数)）找到所在行，再只扫描当前行内的字符累加 UTF-16 长度，避免全文扫描。
 pub fn byte_line_col_with_starts(text: &str, starts: &[usize], byte: usize) -> (u32, u32) {
     let byte = clamp_char_boundary(text, byte.min(text.len()));
+    // 二分找到第一个 `> byte` 的行首位置，前一个元素就是本行行首；减 1 后仍需 `saturating_sub` 防止极端值下溢。
     let line = starts.partition_point(|&s| s <= byte).saturating_sub(1);
     let start = starts.get(line).copied().unwrap_or(0);
     let col = text[start..byte].chars().map(|c| c.len_utf16() as u32).sum();
@@ -173,6 +193,7 @@ pub fn char_col(text: &str, byte: usize) -> usize {
 }
 
 /// Clamp `byte` to a UTF-8 character boundary of `text` (never past the end).
+/// 把任意字节下标向左回退到最近的 UTF-8 字符边界。Rust 的 `&str[a..b]` 切片若切在多字节字符中间会直接 panic，所有外部偏移进切片前都要过这一步保护。
 pub fn clamp_char_boundary(text: &str, byte: usize) -> usize {
     let mut b = byte.min(text.len());
     while b > 0 && !text.is_char_boundary(b) {
@@ -204,6 +225,9 @@ pub fn step_chars(text: &str, pos: usize, n: isize) -> usize {
 
 /// The changed middle between two buffers as `(start, end, replacement)` in byte offsets of
 /// `old`. Used to send minimal range `didChange` notifications.
+/// 计算新旧文本的最小差异三元组 `(start_byte, old_end_byte, new_replacement_text)`，供 `didChange` 增量同步给语言服务器（只发改动的那一小段而不是全文，大文件性能关键）。
+/// 算法思路（前后缀剥离法）：① 从前往后找公共前缀长度 `prefix`；② 在剩余部分里从后往前找公共后缀长度 `suffix`；③ 中间不同的部分就是替换区间。
+/// UTF-8 安全：前后缀对齐后检查 `is_char_boundary`，若不是字符边界就回退到完整字符边界，防止把汉字劈开。
 pub fn text_diff(old: &str, new: &str) -> (usize, usize, String) {
     let mut prefix = 0usize;
     for (a, b) in old.bytes().zip(new.bytes()) {
@@ -212,11 +236,13 @@ pub fn text_diff(old: &str, new: &str) -> (usize, usize, String) {
         }
         prefix += 1;
     }
+    // 公共字节前缀可能停在一个多字节字符中间，必须回退到两边都完整的字符边界。
     while prefix > 0 && (!old.is_char_boundary(prefix) || !new.is_char_boundary(prefix)) {
         prefix -= 1;
     }
     let mut suffix = 0usize;
     let max = (old.len() - prefix).min(new.len() - prefix);
+    // 在不超过公共前缀的前提下比对公共后缀，夹出真正变化的中段。注意 `max` 已扣除前缀，保证前后缀区间不会重叠。
     while suffix < max {
         let a = old.as_bytes()[old.len() - 1 - suffix];
         let b = new.as_bytes()[new.len() - 1 - suffix];
@@ -259,6 +285,7 @@ pub fn word_range_at(text: &str, at: usize) -> Option<(usize, usize)> {
 
 /// Split Markdown into sections that each begin at a heading line, for incremental preview
 /// rendering. Returns `(section index, markdown chunk)` pairs.
+/// 把 Markdown 按一级/二级等 `#` 标题切成若干段落，用于 Markdown 预览的增量刷新（只重渲染变化的那一节，配合 `section_at` 定位光标所在节）。
 pub fn markdown_sections(text: &str) -> Vec<(usize, String)> {
     let mut out = Vec::new();
     let mut current = String::new();
@@ -294,6 +321,7 @@ pub fn section_at(text: &str, byte: usize) -> usize {
 
 /// Byte range of lines with `\r\n` normalized to `\n`; returns the LF text and whether the
 /// original contained a CRLF pair.
+/// 读取文件后的归一化：把磁盘上的 `\r\n` 统一转成内存中的 `\n`，同时返回原文是否包含 CRLF（用来推断默认 EOL 风格）。
 pub fn normalize_newlines(text: &str) -> (String, bool) {
     if text.contains("\r\n") {
         (text.replace("\r\n", "\n"), true)
@@ -311,6 +339,7 @@ pub fn with_eol(text: &str, eol: Eol) -> String {
 }
 
 /// Remove trailing spaces and tabs from every line. Returns `None` when nothing changes.
+/// 保存前清理每行末尾空格/Tab 的纯函数；无变化时返回 `None`，调用方据此避免产生无意义的撤销记录。
 pub fn trim_trailing_whitespace(text: &str) -> Option<String> {
     let mut changed = false;
     let mut out = String::with_capacity(text.len());
