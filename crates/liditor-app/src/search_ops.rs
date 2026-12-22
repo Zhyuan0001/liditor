@@ -413,7 +413,7 @@ impl App {
     }
 
     pub(crate) fn step_find(&mut self, delta: isize) {
-        let Some(f) = &self.find else { return };
+        let Some(f) = &mut self.find else { return };
         if f.matches.is_empty() {
             return;
         }
