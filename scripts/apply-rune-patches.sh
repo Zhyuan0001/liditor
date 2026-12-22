@@ -67,4 +67,3 @@ fi
 echo "Rune worktree at $RUNE_DIR has unexpected local changes (neither clean HEAD nor the full patch stack)." >&2
 echo "Clean it with 'git -C \"$RUNE_DIR\" reset --hard' and re-run scripts/setup-rune.sh." >&2
 exit 1
-
