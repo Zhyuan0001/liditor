@@ -1,4 +1,8 @@
 //! Inline find/replace bar above the editor.
+//!
+//! 中文模块导读（文件内查找与替换浮条 `find_bar`，对应 Ctrl+F / Ctrl+H）：
+//! - 浮动定位在编辑器可视区右上角（宽度按编辑器宽度自适应 300~460px），不会把正在编辑的代码行往下挤。
+//! - 交互逻辑集中在 `find_input` 的回调里：每次输入内容变化（`on_input_change`）立即调 `recompute_find()` 重算匹配并 `jump_to_match()` 跳到当前匹配；Tab 或 Shift+Enter 跳到替换输入框；Enter / Shift+Enter 跳到下一个/上一个匹配；↑/↓ 翻阅历史搜索词；Esc 关闭查找条并把键盘焦点交回编辑器（若开了 Vim 还会把查找词记进 `vim_search` 让 `n`/`N` 继续搜）。
 
 use liditor_ui::widgets;
 use rune::tok::{self, type_};
@@ -8,6 +12,8 @@ use crate::app::App;
 
 // ---------------------------------------------------------------- find bar
 
+/// 构建查找/替换工具条 UI：
+/// `text_input(&f.input, ...)` 绑定查找输入缓冲区 `find.as_mut().unwrap().input`（有浮层存在时 `f` 必然为 `Some`，闭包内 unwrap 安全）；匹配计数标签 `find_note` 显示「第 x / 共 y 项」或「无结果」；工具条上的 Aa 大小写、Ab| 全词、`.*` 正则三个开关按钮切换 `Find` 里的选项并立即重算匹配；开启替换模式（`has_replace`）时下方多出替换输入框（key 为 `"replace-input"`，供 Tab 焦点切换定位）与「替换 / 全部替换」按钮。
 pub(crate) fn find_bar(s: &App, t: &tok::Theme) -> El {
     let Some(f) = &s.find else { return el().w_full().h(0.0) };
     let p = s.palette_colors();

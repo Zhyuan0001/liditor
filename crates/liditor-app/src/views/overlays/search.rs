@@ -1,4 +1,8 @@
 //! Project-wide search and replace panel.
+//!
+//! 中文模块导读（跨文件项目搜索面板与「替换预览」确认弹窗 UI，对应 Ctrl+Shift+F）：
+//! - `search_view`：顶部关键词输入框（边输入边触发 `start_project_search()` 异步后台搜索，不需要按回车才开始搜！），旁边大小写/全词/正则开关，下方 `include`（包含文件 glob，如 `*.rs`）和 `exclude`（排除 glob）过滤框，以及「替换」折叠区和「替换全部（先预览）」按钮。
+//! - `replace_preview_view`：点击「替换全部」后不立即改文件，而是先弹出预览列表，红 `-` 行显示改前内容、绿 `+` 行显示改后内容，按文件分组展示受影响行，底部明确显示「共 N 处匹配、M 个文件」，用户确认后才调 `replace_in_project()` 真正执行——防止一键正则误伤全项目！
 
 use liditor_ui::widgets;
 use rune::tok::{self, type_};
@@ -10,11 +14,15 @@ use crate::views::modal_card;
 
 // ---------------------------------------------------------------- project search
 
+/// 项目全局搜索面板 UI：
+/// 关键词输入框绑定 `sr.input`（`.on_input_change` 每次编辑直接调 `s.start_project_search()` 重启后台搜索线程——旧线程会被自动取消，新查询立即在后台跑）；状态栏在 `sr.searching` 时实时显示「正在搜索...（已扫描 X 个文件）」进度数字，搜完显示命中总数 `sr.hits.len()`。
+/// 命中列表最多渲染前 300 条控件保证滚动丝滑；点击任意一条调用 `open_hit(i)` 跳转到对应文件和行（展开折叠、选中命中词），随后取消剩余搜索、关闭搜索浮层并把焦点交还编辑器。
 pub(crate) fn search_view(s: &App, t: &tok::Theme) -> El {
     let Some(sr) = &s.search else { return el() };
     let p = s.palette_colors();
     let idx = sr.index;
     let mut list = col().w_full().gap(1.0);
+    // 空态提示严格区分三种情况：查询为空时不显示「无结果」；正在搜索中显示进度而不显示「无结果」；只有**搜完了且关键词非空但一条命中都没有**才显示「未找到匹配结果」。
     if sr.hits.is_empty() && !sr.input.text.trim().is_empty() && !sr.searching {
         list = list.child(text(s.t("search.no_hits")).font(type_::SECTION).color(t.text_secondary).padding(6.0));
     }
@@ -298,6 +306,7 @@ pub(crate) fn search_view(s: &App, t: &tok::Theme) -> El {
 
 /// Diff-like preview of a project-wide replace: affected lines with old/new text, and
 /// Apply / Cancel actions. Opened from the search panel's Preview button.
+/// 跨文件替换确认预览弹窗：按 `item.rel`（文件相对路径）分组——遇到新文件先插一个文件标题行，下面每行列出 `文件名:行号` 以及红 `-` 原始文本行和绿 `+` 替换后文本行对照；底部按钮确认后执行 `s.replace_in_project()` 关闭预览并刷新搜索结果。
 pub(crate) fn replace_preview_view(s: &App, t: &tok::Theme) -> El {
     let Some(pv) = &s.replace_preview else { return el() };
     let p = s.palette_colors();

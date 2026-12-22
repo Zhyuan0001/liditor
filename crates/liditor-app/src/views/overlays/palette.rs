@@ -1,4 +1,8 @@
 //! Command palette and quick-open overlay.
+//!
+//! 中文模块导读（顶部居中快速打开与命令面板 UI，对应 Ctrl+P / Ctrl+Shift+P）：
+//! - 这个弹窗的灵魂是 `App.palette` 状态（见 `search_ops.rs`）与这里的展示映射：输入框文本第一个字符决定是搜文件、执行命令、跳行（`:`）、搜当前文件符号（`@`）还是工作区符号（`#`）。
+//! - 命令列表项设计成**中英双语同屏对照**：主行显示当前界面语言的命令名（`tr(s.lang, cmd.id)`），旁边浅色小字显示**另一种语言**的命令名（`alt`）——这样中文用户记住英文命令名后切到英文界面也能无缝找到，命令面板也变成双语词汇表。
 
 use liditor_ui::commands::group_i18n_key;
 use liditor_ui::i18n::tr;
@@ -36,6 +40,8 @@ fn palette_row(s: &App, index: usize, label: &str, alt: &str, sub: &str, active:
     r.child(text(sub).font(type_::SECTION).color(t.text_secondary))
 }
 
+/// 命令面板 / 快速打开弹窗视图：顶部输入框（key `"palette-input"`，自动聚焦，`on_input_change` 调 `palette_changed` 重置选中项并触发工作区符号请求，`on_input_key` 处理 ↑↓ 移动 `palette_move`、Enter 执行 `palette_accept`、Esc 关闭），下面按 `mode` 分支渲染候选列表（最多渲染前 `VISIBLE = 24` 行保证大列表也流畅）。
+/// 文件模式下文件名加粗、右侧显示相对目录路径；命令模式下显示双语名称、所属分组和右侧快捷键提示；底部固定一条快捷键小提示（`↑↓` 选择、`Enter` 打开、`Esc` 关闭）。
 pub(crate) fn palette_view(s: &App, t: &tok::Theme) -> El {
     let Some(pal) = &s.palette else { return el() };
     let mode = pal.mode();

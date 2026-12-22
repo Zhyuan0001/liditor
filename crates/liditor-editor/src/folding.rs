@@ -1,5 +1,10 @@
 //! Folding display: turn collapsed fold ranges into `TextEdit` range replacements so hidden lines
 //! collapse behind an ellipsis while the model text stays intact.
+//!
+//! 中文模块导读（折叠显示桥接）：
+//! - 精髓：折叠**不修改文件真实文本**，而是用 Rune `TextEdit` 的「显示替换（replacement spans）」机制把隐藏部分临时换成 ` …` 省略号！
+//! - 好处：保存文件、LSP 同步、正则查找用的依然是完整的 `edit.text`，显示层只是折叠了视觉区间，二者互不污染。
+//! - 本模块负责「模型行号 ↔ 屏幕显示行号」换算（`model_line_at_display`）以及顶部吸顶上下文标题（sticky header）计算（`scope_chain`）。
 
 use std::ops::Range;
 
@@ -14,6 +19,8 @@ pub const FOLD_MARKER: &str = " …";
 /// line `s` to last hidden line `e` replaces the bytes from the end of the header line through
 /// the newline that ends line `e` with ` …\n` (or ` …` at the end of the file), so the header
 /// stays on its own line followed by the next visible line.
+/// 为每个当前收起的折叠计算显示替换区间 `(Range<usize>, String)`。
+/// 细节：隐藏字节从 `header_end`（标题行末尾换行符处）到隐藏区末尾，替换成 ` …\n`（若文件末尾没有下一行则不加 `\n`），这样标题行后面紧跟 ` …` 再换行，视觉效果与专业编辑器一致。
 pub fn fold_replacements(text: &str, state: &FoldState, ranges: &[FoldRange]) -> Vec<(Range<usize>, String)> {
     let starts = line_starts(text);
     let collapsed = state.hidden_ranges(text, ranges);
@@ -22,6 +29,7 @@ pub fn fold_replacements(text: &str, state: &FoldState, ranges: &[FoldRange]) ->
         // The header end is the byte just before the hidden range: the newline of the header.
         // `hidden.start` is `starts[header_line + 1]`, so the partition point (the number of
         // starts before it) is one past the header line.
+        // 用二分查找反推出 `hidden.start` 属于第几行行首（即隐藏首行），上一行就是露在外面的折叠标题行。
         let header_line = starts.partition_point(|&s| s < hidden.start).saturating_sub(1);
         let header_end = starts.get(header_line + 1).copied().map(|s| s.saturating_sub(1)).unwrap_or(0).max(starts.get(header_line).copied().unwrap_or(0));
         let has_next_line = hidden.end < text.len();
@@ -33,6 +41,7 @@ pub fn fold_replacements(text: &str, state: &FoldState, ranges: &[FoldRange]) ->
 
 /// Apply the current fold state to the editor's display. When nothing is folded both concealed
 /// ranges and replacements are cleared, so the editor shows the plain buffer again.
+/// 把计算出的折叠替换区间设置到 `TextEdit` 上（`set_replacements`）；若没有折叠则清空替换与隐藏区间恢复原文显示。
 pub fn apply_fold_display(edit: &mut TextEdit, state: &FoldState, ranges: &[FoldRange]) {
     let reps = fold_replacements(&edit.text, state, ranges);
     if reps.is_empty() {
@@ -45,6 +54,7 @@ pub fn apply_fold_display(edit: &mut TextEdit, state: &FoldState, ranges: &[Fold
 }
 
 /// Remove any fold-related display transform from the editor.
+/// 清除所有折叠显示变换（例如在关闭折叠功能或切换大文件模式时调用）。
 pub fn clear_fold_display(edit: &mut TextEdit) {
     edit.clear_concealed();
     edit.set_replacements(std::iter::empty::<(Range<usize>, String)>());
@@ -53,6 +63,8 @@ pub fn clear_fold_display(edit: &mut TextEdit) {
 /// Map a visible (display) line index to the model line index, skipping lines concealed by
 /// collapsed folds. `display_line` is clamped only implicitly: indices past the last fold are
 /// returned shifted by the total hidden lines, which keeps scrolling monotonic.
+/// 把「屏幕第几行（从 0 开始）」换算回「文件真实第几行」。因为屏幕上看不见被折叠隐藏的行，所以鼠标点屏幕某行时需要把上面被藏掉的行数加回去。
+/// 算法：按行号顺序遍历收起的折叠，若目标显示行位于该折叠标题之后，则真实行号加上被隐藏的 `hide` 行数，并累计 `hidden_before` 供后续嵌套折叠计算其屏幕标题行位置。
 pub fn model_line_at_display(folds: &[FoldRange], state: &FoldState, display_line: usize) -> u32 {
     let mut collapsed: Vec<&FoldRange> = folds.iter().filter(|r| state.is_collapsed(r.start_line)).collect();
     collapsed.sort_by_key(|r| r.start_line);
@@ -74,6 +86,8 @@ pub fn model_line_at_display(folds: &[FoldRange], state: &FoldState, display_lin
 /// Enclosing fold header lines for `top_line`, outermost first (nested chain only). A header is
 /// sticky only once it has scrolled above the top visible line (`start_line < top_line <=
 /// end_line`); at most the `max` innermost headers are returned.
+/// 计算顶部吸顶导航条（sticky scope header）要显示的外层作用域标题行：当顶部可见行 `top_line` 落在某折叠区间内部（`start_line < top_line <= end_line`）且标题已滚出屏幕上方时，把外层到内层的标题链返回。
+/// 最多只保留最内层的 `max` 个标题，超出的外层标题截断（防止顶部吸顶栏叠太多行把代码挤没）。
 pub fn scope_chain(folds: &[FoldRange], top_line: u32, max: usize) -> Vec<u32> {
     if max == 0 || top_line == 0 {
         return Vec::new();
