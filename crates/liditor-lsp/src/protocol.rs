@@ -961,7 +961,7 @@ mod tests {
     fn locations_from_all_shapes() {
         let single = json!({"uri": "file:///a.rs", "range": {"start": {"line": 1, "character": 2}, "end": {"line": 1, "character": 5}}});
         assert_eq!(parse_locations(&single).len(), 1);
-        let arr = json!([single, {"targetUri": "file:///b.rs", "targetRange": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}, "targetSelectionRange": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}}]).clone();
+        let arr = json!([{"uri": "file:///a.rs", "range": {"start": {"line": 1, "character": 2}, "end": {"line": 1, "character": 5}}}, {"targetUri": "file:///b.rs", "targetRange": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}, "targetSelectionRange": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}}]).clone();
         let locs = parse_locations(&arr);
         assert_eq!(locs.len(), 2);
         assert_eq!(locs[1].uri, "file:///b.rs");

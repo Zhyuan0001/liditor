@@ -704,7 +704,7 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
     ("keymap.close", "关闭", "Close"),
     ("msg.key_recorded", "已绑定键位", "Key recorded"),
     ("msg.pinned", "已固定标签页", "Tab pinned"),
-    ("msg.unpinned", "已取消固定标签页", "Tab unpinned"),
+    ("msg.unpinned", "已取消固定", "Tab unpinned"),
     ("settings.keymap", "键位编辑器", "Keybinding Editor"),
     ("tree.filter_placeholder", "过滤文件…", "Filter files…"),
     ("msg.vim_on", "Vim 模式：开", "vim mode on"),
