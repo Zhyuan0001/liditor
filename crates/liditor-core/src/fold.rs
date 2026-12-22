@@ -155,7 +155,7 @@ pub fn markdown_folds(text: &str) -> Vec<FoldRange> {
     }
     let mut out = Vec::new();
     for (k, &(start, level)) in headings.iter().enumerate() {
-        let mut end = headings.iter().skip(k + 1).find(|&&( _, l)| l <= level).map(|&(i, _)| i - 1).unwrap_or(lines.len().saturating_sub(1));
+        let mut end = headings.iter().skip(k + 1).find(|&&(_, l)| l <= level).map(|&(i, _)| i - 1).unwrap_or(lines.len().saturating_sub(1));
         while end > start && lines[end].trim().is_empty() {
             end -= 1;
         }

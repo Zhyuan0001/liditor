@@ -1,6 +1,11 @@
 //! The Vim subset: modes, operators, motions, text objects, repeat, and the `:` command line.
 //! Normal/Insert/Visual with `d/y/c`, text objects (`ciw`, `da"`, `yi(`, …), `%s/old/new/g`,
 //! `:e file`, `:bn`/`:bp` and line-number jumps.
+//!
+//! 中文模块导读（Vim 模态编辑子集状态机与 `:` Ex 命令行）：
+//! - 核心状态在 `App` 里的一组 `vim_*` 字段：`vim` 总开关、`vim_mode` 当前模式（`Normal` / `Insert` / `Visual` / `VisualBlock`）、`vim_count` 数字次数前缀（如 `3dd` 里的 3）、`vim_pending` 两键操作符首字符、`vim_op` 操作符+次数、`vim_obj_prefix` 文本对象内/外修饰符（`iw`/`aw` 的 `i`/`a`）、`vim_anchor` 可视块选区锚点字节偏移。
+//! - **Vim 的精髓是「操作符 × 动作/文本对象」正交组合语法**：`d`(删除)、`c`(修改)、`y`(复制) 是操作符（Operator）；`w`(词)、`$`(行尾)、`G`(文件尾) 是动作（Motion）；`iw`(词内)、`aw`(词加空格)、`i(`(括号内)、`i"`(引号内) 是文本对象（Text Object）。它们正交相乘得到 `dw`、`d$`、`di(`、`ci"` 等大量命令——本文件用 `vim_motion_range` + `vim_object_range` 把后缀翻译成字节区间 `(a, b)`，再由统一的 `vim_apply_op` 执行，代码量小但扩展性极强。
+//! - 本文件还实现了：`.` 重复上次修改（`VimRepeat`）、命名寄存器 `"a`、宏录制与回放 `q`/`@`、Visual Block 列块选择与块插入（`Ctrl+V` 后按 `I` 批量在行首插注释！），以及 `:` Ex 命令（`:w`、`:e`、`:bn`、`:s/old/new/g` 等）。
 
 use std::path::PathBuf;
 
@@ -11,6 +16,7 @@ use crate::app::App;
 use crate::search_ops::Find;
 
 #[derive(Clone, Copy)]
+/// 记录「上一次修改动作」的结构，用于按 `.` 键重复执行：行级操作（如 `dd`/`yy`）、文本对象操作（如 `ciw`）、字符删除（`x`）或粘贴 `p`。
 pub(crate) enum VimRepeat {
     Line(char, usize),
     Object(char, char, char, usize),
@@ -19,6 +25,7 @@ pub(crate) enum VimRepeat {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+/// 四种 Vim 模式：普通 `Normal`、插入 `Insert`、字符可视 `Visual`（选连续一段）与列块可视 `VisualBlock`（选矩形列块）。
 pub(crate) enum VimMode {
     Normal,
     Insert,
@@ -29,6 +36,7 @@ pub(crate) enum VimMode {
 /// Pending block insert/change started from `Ctrl+V` + `I`/`A`/`c`: text typed on the first
 /// line is replicated at `col` (character column) on `start_line..=end_line` when leaving Insert.
 #[derive(Clone, Copy, Debug)]
+/// Visual Block 块插入会话记录：记录块覆盖的起止行 `start_line..=end_line`、插入列 `col` 以及用户在第一行开始打字的位置 `ins_at`；退出插入模式（按 Esc）时，把用户在第一行输入的那段文字**同步复制插入到其余每一行的同一列**上！
 pub(crate) struct BlockInsert {
     pub start_line: usize,
     pub end_line: usize,
@@ -37,6 +45,7 @@ pub(crate) struct BlockInsert {
 }
 
 /// Byte offset of character column `col` on `line`, clamped to the line end (excluding `\n`).
+/// 把「行号 + 第几个字符列」换算成该行内的 UTF-8 字节偏移（通过 `char_indices` 逐字符走，遇到短行走到行尾就返回行尾——保证 ASCII/中文/Emoji 混排时块列对齐按字符数而不是字节数算！）。
 fn block_col_byte(text: &str, line: usize, col: usize) -> usize {
     let (s, e) = line_bounds(text, line);
     let mut off = s;
@@ -49,6 +58,7 @@ fn block_col_byte(text: &str, line: usize, col: usize) -> usize {
 }
 
 impl App {
+    /// 返回状态栏左下角显示的 Vim 模式徽标字符串（`-- NORMAL --`、`-- INSERT --`、`-- VISUAL --`、`-- V-BLOCK --`）。
     pub(crate) fn vim_label(&self) -> &'static str {
         match self.vim_mode {
             VimMode::Normal => "NORMAL",
@@ -77,6 +87,7 @@ impl App {
     }
 
     /// Byte ranges selected by the block, one per non-empty line (for background rendering).
+    /// 计算 Visual Block 矩形选区在每行对应的字节区间列表（跳过比块左边界还短的空行，保证区间 `a < b` 非空有效）。
     pub(crate) fn vim_block_ranges(&self) -> Vec<(usize, usize)> {
         let Some((l0, l1, c0, c1)) = self.vim_block_bounds() else { return Vec::new() };
         let text = &self.docs[self.active].edit.text;
@@ -95,6 +106,8 @@ impl App {
         out
     }
 
+    /// 处理列块模式下的 `y`（复制）、`d`/`x`（删除）、`c`（修改）：
+    /// 逐行提取矩形内文本用换行拼成 `yanked` 存入 Vim 剪贴板寄存器（支持命名寄存器与系统剪贴板同步）；删除时**逆序**（从最后一行往上删）对每行区间执行删除避免偏移错位；若 `op == 'c'` 删除后还要进入 `Insert` 模式并设置 `BlockInsert` 状态，这样用户接着敲的字在按 Esc 时会自动铺到整个块上！
     fn vim_block_yank_delete(&mut self, op: char, tx: &mut Tx) {
         let Some((l0, l1, c0, c1)) = self.vim_block_bounds() else {
             self.vim_mode = VimMode::Normal;
@@ -127,6 +140,7 @@ impl App {
             tx.copy(yanked);
         }
         if op != 'y' {
+            // 从最后一行往第一行逆序删除各行的矩形片段，避免前面行删短了导致后面行的字节区间越界。
             for (a, b) in ranges.into_iter().rev() {
                 let d = &mut self.docs[self.active];
                 d.edit.set_selection(a, b);
@@ -149,6 +163,7 @@ impl App {
         self.note = format!("{} {}", self.t("msg.vim_yanked"), l1 - l0 + 1);
     }
 
+    /// 列块模式按 `I`（块前插入，`append=false` 插在第 `c0` 列）或 `A`（块后追加，`append=true` 插在第 `c1+1` 列）：记下 `BlockInsert` 会话并把光标放到第一行的插入起点，切换到普通 `Insert` 模式让用户正常打字。
     fn vim_block_insert_start(&mut self, append: bool) {
         let Some((l0, l1, c0, c1)) = self.vim_block_bounds() else {
             self.vim_mode = VimMode::Normal;
@@ -167,6 +182,9 @@ impl App {
 
     /// Called on Escape from a block insert/change: replicate the text typed on the first line at
     /// the block column on every other selected line.
+    /// 列块插入的收尾函数（在用户按 Esc 退出插入模式时被调用，**单次撤销撤销整个块插入**）：
+    /// 计算用户在第一行实际输入的文本 `inserted = text[ins.ins_at..caret]`（排除换行和空输入），然后收集后续每一行对应列的字节位置 `positions`，放进**同一个 `d.edit.undo_group` 闭包**里从后往前逐行插入。
+    /// 为什么用 `undo_group`？如果用普通的循环 insert，用户按 Esc 后按一次 `u`（撤销）只能撤回最后一行，得按十几下才能撤完；包进一个 `undo_group` 后按一次 `u` 整块插入一次性撤回——这就是 Wave 2/3 修掉的经典体验缺陷。
     fn vim_block_insert_finish(&mut self) {
         let Some(ins) = self.vim_block_insert.take() else { return };
         let idx = self.active;
@@ -187,6 +205,7 @@ impl App {
             .map(|line| block_col_byte(&text, line, ins.col).min(text.len()))
             .collect();
         d.edit.undo_group(|e| {
+            // 在同一个撤销分组 `undo_group` 内，从最后一行逆序把第一行输入的文本插入到各行指定列。
             for &pos in positions.iter().rev() {
                 e.set_selection(pos, pos);
                 e.insert(&inserted);
@@ -273,6 +292,7 @@ impl App {
         step_chars(&self.docs[self.active].edit.text, pos, n)
     }
 
+    /// 计算 Vim `w`（下一个单词开头）的字节位置：先跳过当前所在的词字符序列，再跳过空白字符（区分单词与非空白标点块）。
     pub(crate) fn vim_word_next(&self, pos: usize) -> usize {
         let t = &self.docs[self.active].edit.text;
         let isw = |c: char| c.is_alphanumeric() || c == '_';
@@ -299,6 +319,7 @@ impl App {
         p
     }
 
+    /// 计算 Vim `b`（上一个单词开头）的字节位置：从光标后退跳过空白再逆向退到词首。
     pub(crate) fn vim_word_prev(&self, pos: usize) -> usize {
         let t = &self.docs[self.active].edit.text;
         let isw = |c: char| c.is_alphanumeric() || c == '_';
@@ -406,6 +427,8 @@ impl App {
         d.folds_dirty = true;
     }
 
+    /// 执行 Vim 粘贴（`p`）：优先从命名寄存器 `vim_regs` 取（若本次按了 `"a` 前缀则取完清空前缀，一次性使用），否则取匿名默认寄存器 `vim_yank`（默认按 `1` 步长后退字符）。
+    /// 位置规则遵循 Vim：行级复制内容（`linewise`）插入到**当前行下方**（行尾换行符之后）；字符级内容插入到**光标所在字符之后** `pos` 下一字符处。
     pub(crate) fn vim_paste(&mut self) {
         let (text, linewise) = if let Some(reg) = self.vim_reg.take() {
             match self.vim_regs.get(&reg) {
@@ -456,6 +479,8 @@ impl App {
 
     // ---------------------------------------------------------------- command state machine
 
+    /// Vim 按键状态机总入口（`keys.rs` 在未输入浮层且非插入模式时把按键交到这里）：返回 `true` 表示该键被 Vim 消费。
+    /// 处理顺序：① 带 Ctrl/Alt/Cmd 的修饰键组合基本放行给全局快捷键；② **挂起状态优先处理**（宏录制 `q`、宏回放 `@`、命名寄存器前缀 `"`、未完成的两键命令如 `gg`/`dd`/`zz` 等）；③ 录制中的按键压入 `vim_macro_buf`；④ 数字前缀累积（如按 `1` `2` 得到 `count=12`，但注意单独按 `0` 是跳到行首而不是数字 10！）；⑤ 模式分支：`Normal` 处理移动/操作符进入、动作执行与 `:` 进入 Ex 命令行，`Visual`/`VisualBlock` 处理选区移动与 `y`/`d`/`c`/`I`/`A` 等块操作。
     pub(crate) fn vim_cmd(&mut self, e: &KeyEvent, tx: &mut Tx) -> bool {
         let (k, mods) = (&e.key, e.mods);
         let visual = self.vim_mode == VimMode::Visual;
@@ -498,6 +523,7 @@ impl App {
                 }
                 return true;
             }
+            // 宏录制中按 `q` 停止录制：把录下来的按键序列 `vim_macro_buf` 存进 `vim_macros` 哈希表（键为寄存器字母 `a`~`z`），之后按 `@a` 就能回放整串操作。
             if self.vim_recording.is_some()
                 && matches!(k, Key::Text(t) if t == "q")
                 && self.vim_pending.is_none()
@@ -1081,6 +1107,10 @@ impl App {
         true
     }
 
+    /// 计算 Vim **文本对象（Text Object）** 对应的字节区间 `[start, end)`，`prefix` 为 `'i'`（inner，仅内部内容）或 `'a'`（around，连同分隔符/引号/周围空格）：
+    /// - `kind == 'w'`（词）：连续取 `count` 个词的范围，`a` 版本额外往后吃掉尾随空白；
+    /// - 引号类 `kind` 为 `"`、`'`、`` ` ``：在当前行内向左找最近的开引号、向右找最近的闭引号，`i` 只取引号中间、`a` 连同引号本身（如 `ci"` 修改双引号内字符串内容，写代码极其常用）；
+    /// - 成对括号 `(`/`[`/`{`/`<`：用 `depth` 嵌套计数器向左逆向扫描找配对的开括号（跳过内层同种括号），再从开括号正向扫描找配对的闭括号，`i` 取括号内部、`a` 含括号本身。
     pub(crate) fn vim_object_range(&self, prefix: char, kind: char, count: usize) -> Option<(usize, usize)> {
         let text = &self.docs[self.active].edit.text;
         let caret = self.docs[self.active].edit.focus.min(text.len());
@@ -1135,6 +1165,7 @@ impl App {
         };
         let mut depth = 0usize;
         let mut a = None;
+        // 从光标位置向左逆向扫描，用 `depth` 深度计数配对嵌套括号：每遇到右括号 `close` 深度 +1，遇到左括号 `open` 时若深度为 0 说明找到了包裹当前位置的最外层配对左括号，否则深度 -1 继续找。
         for (i, c) in text[..caret].char_indices().rev() {
             if c == close {
                 depth += 1;
@@ -1167,6 +1198,7 @@ impl App {
         Some(if prefix == 'i' { ((a + 1).min(b), b) } else { (a, (b + 1).min(text.len())) })
     }
 
+    /// 计算普通动作（Motion）从当前光标出发移动 `count` 次后的字节范围 `(start, end, 是否按行)`，供 `d`/`c`/`y` 搭配（如 `dw` 删一个词、`d$` 删到行尾、`dG` 删到文件尾）。
     pub(crate) fn vim_motion_range(&self, motion: char, count: usize) -> Option<(usize, usize, bool)> {
         let caret = self.docs[self.active].edit.focus;
         match motion {
@@ -1200,6 +1232,7 @@ impl App {
         }
     }
 
+    /// 统一执行操作符：先把 `[lo, hi)` 区间的文本复制到 `vim_yank` 寄存器（`c`/`d` 删除也先进剪贴板，和真实 Vim 一致，删了还能 `p` 粘回来！），若 `op != 'y'` 执行删除，`c` 切到插入模式而 `y`/`d` 回到普通模式。
     pub(crate) fn vim_apply_op(&mut self, op: char, a: usize, b: usize, linewise: bool, tx: &mut Tx) {
         let (lo, hi) = (a.min(b), a.max(b));
         if lo == hi {
@@ -1223,6 +1256,7 @@ impl App {
         self.vim_move_to(lo.min(len));
     }
 
+    /// `.` 命令重复上次修改：按 `self.vim_repeat` 记录的枚举类型重新以**当前光标位置**为基准计算目标区间再执行一遍 `vim_apply_op` / `vim_paste`。
     pub(crate) fn vim_repeat_apply(&mut self, tx: &mut Tx) {
         let Some(rep) = self.vim_repeat else { return };
         match rep {
@@ -1255,6 +1289,7 @@ impl App {
         self.vim_mode = if matches!(rep, VimRepeat::Line('c', _) | VimRepeat::Object('c', _, _, _)) { VimMode::Insert } else { VimMode::Normal };
     }
 
+    /// 返回光标所在当前行的 `(行起始字节偏移, 不含换行的行尾字节偏移, 含换行的行末字节偏移)`，供行内 `:s` 替换和行操作定位使用。
     pub(crate) fn current_line_bounds(&self) -> (usize, usize, usize) {
         let text = &self.docs[self.active].edit.text;
         let caret = clamp_char_boundary(text, self.docs[self.active].edit.focus.min(text.len()));
@@ -1264,6 +1299,8 @@ impl App {
     }
 
     /// Run an Ex command: `:e file`, `:bn`, `:bp`, `:%s/old/new/g`, `:s/old/new`, `:N`.
+    /// `:` Ex 命令行解释器：支持 `:e <文件>` 打开文件、`:bn`/`:bp` 切换前后标签、`:fold`/`:unfold` 折叠、`:s/old/new/` 或 `:%s/old/new/g` 行内/全文替换，以及纯数字行号（如 `:42` 跳到第 42 行）等。
+    /// 替换语义细节：`:s/a/b/` 默认只替换当前行第一处（`replacen(..., 1)`），加 `g` 标志（`:s/a/b/g`）才替换当前行全部，`%s` 前缀作用于整个文件；替换同样用 `set_selection(region) + insert` 单次插入，方便一步撤销。
     pub(crate) fn run_ex(&mut self, cmd: &str) {
         if let Some(rest) = cmd.strip_prefix("e ") {
             let path = if std::path::Path::new(rest).is_absolute() { PathBuf::from(rest) } else { self.root.join(rest) };
@@ -1342,6 +1379,7 @@ impl App {
         self.note = format!("{}: {cmd}", self.t("msg.vim_unknown_ex"));
     }
 
+    /// 处理 Vim 最常见的经典 `:w`（保存）、`:q`（关闭，走未保存确认）、`:q!`（强制不保存关闭：先清 `dirty` 再 `close`）、`:wq`（保存并关闭），其余命令转给通用 `run_ex`。
     pub(crate) fn run_ex_line(&mut self, cmd: &str, tx: &mut Tx) {
         match cmd {
             "w" => self.save(),
