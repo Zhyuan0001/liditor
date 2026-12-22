@@ -45,7 +45,12 @@ jobs:
       - name: Build
         run: cargo build
       - name: Unit tests (core, lsp, editor, ui)
-        run: cargo test -p liditor-core -p liditor-lsp -p liditor-editor -p liditor-ui -p liditor-app
+        run: |
+          set -o pipefail
+          if ! cargo test -p liditor-core -p liditor-lsp -p liditor-editor -p liditor-ui -p liditor-app 2>&1 | tee unit-tests.log; then
+            bash scripts/ci-failure-annotations.sh unit-tests.log
+            exit 1
+          fi
       # The full suite takes close to an hour on a 2-core runner because each pyright case
       # costs minutes. CI runs everything that needs no pyright (including the fake-server
       # cases for multi-language routing), then one live pyright case as a smoke check.
@@ -54,14 +59,20 @@ jobs:
           set -o pipefail
           ICD=$(ls /usr/share/vulkan/icd.d/*lvp*.json 2>/dev/null | head -1)
           echo "using ICD: $ICD"
-          VK_ICD_FILENAMES="$ICD" VK_DRIVER_FILES="$ICD" \
-            python3 tests/smoke.py target/debug/liditor --fast | tee smoke.log
+          if ! VK_ICD_FILENAMES="$ICD" VK_DRIVER_FILES="$ICD" \
+            python3 tests/smoke.py target/debug/liditor --fast 2>&1 | tee smoke.log; then
+            bash scripts/ci-failure-annotations.sh smoke.log
+            exit 1
+          fi
       - name: One live language-server case
         run: |
           set -o pipefail
           ICD=$(ls /usr/share/vulkan/icd.d/*lvp*.json 2>/dev/null | head -1)
-          VK_ICD_FILENAMES="$ICD" VK_DRIVER_FILES="$ICD" \
-            python3 tests/smoke.py target/debug/liditor --only=F12 | tee live.log
+          if ! VK_ICD_FILENAMES="$ICD" VK_DRIVER_FILES="$ICD" \
+            python3 tests/smoke.py target/debug/liditor --only=F12 2>&1 | tee live.log; then
+            bash scripts/ci-failure-annotations.sh live.log
+            exit 1
+          fi
       # The run page shows this summary without signing in, so the case count is on record.
       - name: Smoke summary
         if: always()
@@ -89,4 +100,9 @@ jobs:
           toolchain: "1.99.1"
           components: rustfmt
       - name: Workspace unit tests (including Windows path/URI/git helpers)
-        run: cargo test --workspace
+        run: |
+          set -o pipefail
+          if ! cargo test --workspace 2>&1 | tee unit-tests.log; then
+            bash scripts/ci-failure-annotations.sh unit-tests.log
+            exit 1
+          fi
