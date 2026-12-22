@@ -132,7 +132,8 @@ def run(binary, root, events, at, lsp=False, zh=False, config=False, config_text
     if not lsp:
         env["LIDITOR_LSP"] = "off"
     if extra_env:
-        env.update(extra_env)
+        for k, v in extra_env.items():
+            env[k] = v.format(fake=FAKE, root=root, py=PY) if "{" in v else v
     cmd = [binary, "--size", "600x420", "--script", script, "--at", str(at), "--tree", tree]
     if theme:
         cmd += ["--theme", theme]
@@ -2141,6 +2142,49 @@ CASES = [
         "at": 2.1,
         "config_lacks": ['python = "pyright-langserver'],
         "has": ['"key": "lsp-key-input"', "还没有自定义条目"],
+    },
+    {
+        # [lsp] TOML literal string holding double-quoted args with spaces and \" escapes.
+        "name": "w2-config [lsp] quoted command line splits spaces and escaped quotes",
+        "cfg": '[lsp]\nrust = \'"{py}" "{fake}" --tag=qsplit --log={root}/qsplit.log "--label=alpha beta" "say \\"hi\\""\'\n',
+        "events": [*open_by_palette("beta")],
+        "at": 5.0,
+        "lsp": True,
+        "log_has": [("qsplit.log", "recv\tinitialize"), ("qsplit.log", "--label=alpha beta"), ("qsplit.log", 'say "hi"')],
+        "log_lacks": [("qsplit.log", '"--label'), ("qsplit.log", '\\"hi\\"')],
+        "has": ["beta.rs"],
+    },
+    {
+        # LIDITOR_LSP environment override also uses shell-like splitting, not split_whitespace.
+        "name": "w2-config LIDITOR_LSP env quotes keep spaced script path and tag together",
+        "extra": {"pkg dir/fake lsp copy.py": open(FAKE, encoding="utf-8").read()},
+        "env": {"LIDITOR_LSP": '"{py}" "{root}/pkg dir/fake lsp copy.py" --tag="env quoted" --log={root}/envq.log'},
+        "events": [*open_by_palette("beta"), key("m", 3.2, cmd=True, shift=True)],
+        "at": 5.0,
+        "lsp": True,
+        "has": ["fakelsp:env quoted", "beta.rs"],
+        "log_has": [("envq.log", "recv\tinitialize"), ("envq.log", "--tag=env quoted")],
+        "log_lacks": [("envq.log", '"env quoted"')],
+    },
+    {
+        # Recording a chord evicts BOTH the old action binding (even under a different key) and
+        # any differently-cased/spaced combo holder, and round-trips cleanly across relaunch.
+        "name": "w2-config [keys] override evicts conflicting combo and action then round-trips",
+        "cfg": 'lang = "zh"\n[keys]\n"Ctrl+Alt+B" = "save as"\n"ctrl+alt+b" = "toggle sidebar"\n"F9" = "save"\n',
+        "events": [
+            key("p", 0.2, cmd=True, shift=True),
+            typed("键位编辑器", 0.45),
+            key("Enter", 0.85),
+            click("keymap-record-4", 1.3),
+            key("b", 1.8, ctrl=True, alt=True),
+        ],
+        "at": 2.5,
+        "config_written": ['"Ctrl+Alt+B" = "save"'],
+        "config_lacks": ['"save as"', '"toggle sidebar"', '"F9"', '"ctrl+alt+b" ='],
+        "has": ["Ctrl+Alt+B", "keymap-reset-4"],
+        "relaunch": True,
+        "relaunch_events": [key("p", 0.4, cmd=True, shift=True), typed("键位编辑器", 0.65), key("Enter", 1.05)],
+        "relaunch_at": 1.6,
     },
 ]
 
