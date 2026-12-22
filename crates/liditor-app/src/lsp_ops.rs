@@ -1534,9 +1534,11 @@ impl App {
 
     pub(crate) fn nav_forward(&mut self) {
         let Some(next) = self.nav_forward.pop() else { return };
-        if let Some(d) = self.docs.get_mut(self.active) {
-            let at = pos_byte(&d.edit.text, &line_starts(&d.edit.text), next.line, next.col);
-            d.edit.set_selection(at, at);
+        if let Some(d) = self.docs.get(self.active) {
+            if let Some(p) = d.path.clone() {
+                let (line, col) = byte_line_col(&d.edit.text, d.edit.focus);
+                self.nav_back.push(Loc { path: p, line, col });
+            }
         }
         self.open(&next.path);
         if let Some(d) = self.docs.get_mut(self.active) {
@@ -2147,8 +2149,8 @@ pub(crate) fn strip_snippet(text: &str) -> String {
                     }
                     if chars.peek() == Some(&':') {
                         chars.next();
-                        let mut depth = 0usize;
                         let mut default = String::new();
+                        let mut depth = 0usize;
                         while let Some(n) = chars.next() {
                             if n == '{' {
                                 depth += 1;
@@ -2983,9 +2985,11 @@ mod lsp_context_and_edit_tests {
         let existing = new_dir.join("occupied.py");
         std::fs::write(&existing, "occupied\n").unwrap();
         let before_path = app.docs[keep_idx].path.clone();
-        let we_fail = protocol::parse_workspace_edit(&json!({"documentChanges": [
-            {"kind": "rename", "oldUri": protocol::path_to_uri(&alias.join("keep.py")), "newUri": protocol::path_to_uri(&existing), "options": {"overwrite": false}}
-        ]}));
+        let we_fail = protocol::parse_workspace_edit(&json!({
+            "documentChanges": [
+                {"kind": "rename", "oldUri": protocol::path_to_uri(&alias.join("keep.py")), "newUri": protocol::path_to_uri(&existing), "options": {"overwrite": false}}
+            ]
+        }));
         assert!(!app.apply_workspace_edit(&we_fail));
         assert_eq!(app.docs[keep_idx].path, before_path, "failed rename must not remap open buffer");
 
@@ -3388,4 +3392,4 @@ while True:
 
         let _ = std::fs::remove_dir_all(&dir);
     }
-}
+} IDs MUST BE OMITTED OR VALID; end
