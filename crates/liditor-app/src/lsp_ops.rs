@@ -2143,7 +2143,7 @@ fn find_final_tabstop(raw: &str) -> Option<(usize, usize)> {
 }
 
 /// Compute `(edits_in_reverse_order, caret_byte_in_result)` for applying `main` + `additional`
-/// over the original text. Building the result forward and applying the spans in the exact
+/// over the original coordinates. Building the result forward and applying the spans in the exact
 /// reverse order guarantees the buffer equals the assembled string byte-for-byte, and `caret`
 /// is a char boundary in it. Returns `None` on overlapping edits.
 /// 补全落笔计划器（纯函数，极易单测）：把「主插入 `(ma, mb, insert)`」与「附加编辑 `additional`（如自动 import）」统一换算成字节区间，排序并检查互不重叠；然后从左到右扫描拼接预览出最终新文本，精确算出主插入后光标应停的位置 `caret`（`at + caret_in_insert`）。
@@ -2233,7 +2233,7 @@ fn mapped_caret_for_edits(text: &str, edits: &[protocol::TextEditItem], caret: u
 }
 
 /// Strip `$1`, `${1:default}` and `$0` snippet syntax down to plain text.
-/// 清洗 VS Code snippet 语法的纯函数：把 `$1`、`${2}` 这类占位符、`$0` 最终停点及 `\\$` 转义去掉，而 `${1:默认值}` 保留并递归清洗「默认值」文本。
+/// 清洗 VS Code snippet 语法的纯函数：把 `$1`、`${2}` 这类占位符、`$0` 最终停点及 `\$` 转义去掉，而 `${1:默认值}` 保留并递归清洗「默认值」文本。
 /// 例如 `fn ${1:name}(${2:args}) { $0 }` 清洗后变成 `fn name(args) {  }`。
 pub(crate) fn strip_snippet(text: &str) -> String {
     let mut out = String::new();
