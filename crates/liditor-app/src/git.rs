@@ -400,7 +400,9 @@ fn parse_hunk_tail(line: &str) -> String {
 pub(crate) fn parse_file_hunks(diff: &str) -> Vec<DiffHunk> {
     let mut header = String::new();
     let mut raw: Vec<(String, String, u32, String, Vec<HunkLine>, usize, usize)> = Vec::new();
-    for line in diff.lines() {
+    // Split strictly on '\n' (not `lines()`, which eats '\r'): content lines in CRLF files keep
+    // their '\r' so both whole-hunk and per-line patches apply byte-for-byte against CRLF blobs.
+    for line in diff.split_terminator('\n') {
         if line.starts_with("@@ ") {
             let summary: String = line.chars().take(36).collect();
             raw.push((summary, format!("{line}\n"), parse_hunk_old_start(line), parse_hunk_tail(line), Vec::new(), 0, 0));
@@ -438,44 +440,111 @@ pub(crate) fn parse_file_hunks(diff: &str) -> Vec<DiffHunk> {
         .collect()
 }
 
-/// Build a patch for `hunk` that stages only the lines whose `selected` flag is set. Unselected
-/// removals stay as context and unselected additions are omitted, so the result applies on the
-/// index with `git apply --cached` and stages exactly the picked lines. `None` when nothing is
-/// selected.
+/// Build a patch for `hunk` that stages only the lines whose `selected` flag is set.
+///
+/// Unselected `-` lines are kept, selected `+` lines are added. A unified diff lists every `-` of
+/// a change block before its `+` lines, so we first build the desired staged line sequence in
+/// logical (slot-paired) order per block and then diff `old` → `staged` with LCS to emit a minimal,
+/// position-consistent patch. Lines keep their `\r` (CRLF) and `\ No newline at end of file`
+/// markers (attached to their owning line, never dangling on a context line that is followed by
+/// another line). Returns `None` when no `+`/`-` lines are selected.
 pub(crate) fn partial_hunk_patch(hunk: &DiffHunk) -> Option<String> {
-    let mut body: Vec<String> = Vec::new();
-    let mut old_count = 0usize;
-    let mut new_count = 0usize;
-    let mut changed = false;
-    for line in &hunk.lines {
-        match line.tag {
-            ' ' => {
-                body.push(format!(" {}", line.text));
-                old_count += 1;
-                new_count += 1;
-            }
-            '-' if line.selected => {
-                body.push(format!("-{}", line.text));
-                old_count += 1;
-                changed = true;
-            }
-            '-' => {
-                body.push(format!(" {}", line.text));
-                old_count += 1;
-                new_count += 1;
-            }
-            '+' if line.selected => {
-                body.push(format!("+{}", line.text));
-                new_count += 1;
-                changed = true;
-            }
-            '+' => {}
-            _ => {}
-        }
-    }
-    if !changed {
+    let no_eol_at = |i: usize| hunk.lines.get(i + 1).is_some_and(|next| next.tag == '\\');
+    let selected_any = hunk.lines.iter().any(|l| matches!(l.tag, '+' | '-') && l.selected);
+    if !selected_any {
         return None;
     }
+
+    // Old side of the hunk: every context and '-' line in order (`text` keeps '\r' on CRLF lines).
+    let mut old_items: Vec<(String, bool)> = Vec::new();
+    for (i, l) in hunk.lines.iter().enumerate() {
+        if matches!(l.tag, ' ' | '-') {
+            old_items.push((l.text.clone(), no_eol_at(i)));
+        }
+    }
+
+    // New side: per contiguous change block, pair deletions and additions by slot so kept old
+    // lines stay at their position and staged additions replace/insert in their own slot.
+    let mut new_items: Vec<(String, bool)> = Vec::new();
+    let mut i = 0usize;
+    while i < hunk.lines.len() {
+        if hunk.lines[i].tag == '\\' {
+            i += 1;
+            continue;
+        }
+        if hunk.lines[i].tag == ' ' {
+            new_items.push((hunk.lines[i].text.clone(), no_eol_at(i)));
+            i += 1;
+            continue;
+        }
+        let mut dels: Vec<usize> = Vec::new();
+        let mut adds: Vec<usize> = Vec::new();
+        while i < hunk.lines.len() && hunk.lines[i].tag != ' ' {
+            match hunk.lines[i].tag {
+                '-' => dels.push(i),
+                '+' => adds.push(i),
+                _ => {}
+            }
+            i += 1;
+        }
+        for p in 0..dels.len().max(adds.len()) {
+            if p < dels.len() && !hunk.lines[dels[p]].selected {
+                new_items.push((hunk.lines[dels[p]].text.clone(), no_eol_at(dels[p])));
+            }
+            if p < adds.len() && hunk.lines[adds[p]].selected {
+                new_items.push((hunk.lines[adds[p]].text.clone(), no_eol_at(adds[p])));
+            }
+        }
+    }
+    // Only the final line of the staged content can lack a terminator.
+    let last_new = new_items.len().saturating_sub(1);
+    for item in new_items.iter_mut().take(last_new) {
+        item.1 = false;
+    }
+
+    // LCS over `(text, no_eol)` tokens yields a minimal, position-consistent diff body.
+    let m = old_items.len();
+    let n = new_items.len();
+    let mut dp = vec![vec![0u32; n + 1]; m + 1];
+    for i in (0..m).rev() {
+        for j in (0..n).rev() {
+            dp[i][j] = if old_items[i] == new_items[j] {
+                dp[i + 1][j + 1] + 1
+            } else {
+                dp[i + 1][j].max(dp[i][j + 1])
+            };
+        }
+    }
+    let mut body: Vec<String> = Vec::new();
+    let push_marked = |body: &mut Vec<String>, tag: char, item: &(String, bool)| {
+        body.push(format!("{tag}{}", item.0));
+        if item.1 {
+            body.push("\\ No newline at end of file".to_string());
+        }
+    };
+    let (mut i, mut j) = (0usize, 0usize);
+    while i < m && j < n {
+        if old_items[i] == new_items[j] {
+            push_marked(&mut body, ' ', &old_items[i]);
+            i += 1;
+            j += 1;
+        } else if dp[i + 1][j] >= dp[i][j + 1] {
+            push_marked(&mut body, '-', &old_items[i]);
+            i += 1;
+        } else {
+            push_marked(&mut body, '+', &new_items[j]);
+            j += 1;
+        }
+    }
+    while i < m {
+        push_marked(&mut body, '-', &old_items[i]);
+        i += 1;
+    }
+    while j < n {
+        push_marked(&mut body, '+', &new_items[j]);
+        j += 1;
+    }
+
     let file_header = match hunk.patch.find("@@ ") {
         Some(pos) => &hunk.patch[..pos],
         None => "",
@@ -483,7 +552,7 @@ pub(crate) fn partial_hunk_patch(hunk: &DiffHunk) -> Option<String> {
     let tail = if hunk.tail.is_empty() { String::new() } else { format!(" {}", hunk.tail) };
     let mut out = String::with_capacity(file_header.len() + hunk.patch.len());
     out.push_str(file_header);
-    out.push_str(&format!("@@ -{},{old_count} +{},{new_count} @@{tail}\n", hunk.old_start, hunk.old_start));
+    out.push_str(&format!("@@ -{0},{m} +{0},{n} @@{tail}\n", hunk.old_start));
     for line in body {
         out.push_str(&line);
         out.push('\n');
@@ -497,7 +566,7 @@ pub(crate) fn file_hunks(root: &Path, rel: &Path) -> Vec<DiffHunk> {
     let Ok(out) = hidden_command(git_program())
         .arg("-C")
         .arg(clean_root(root))
-        .args(["diff", "--no-color", "--unified=3", "--", &rel])
+        .args(["diff", "--no-ext-diff", "--no-color", "--unified=3", "--", &rel])
         .output()
     else {
         return Vec::new();
@@ -556,7 +625,7 @@ pub(crate) fn diff_line_marks(root: &Path, rel: &Path) -> Vec<(u32, u8)> {
     let Ok(out) = hidden_command(git_program())
         .arg("-C")
         .arg(root)
-        .args(["diff", "--no-color", "--unified=0", "HEAD", "--", &rel_str(rel)])
+        .args(["diff", "--no-ext-diff", "--no-color", "--unified=0", "HEAD", "--", &rel_str(rel)])
         .output()
     else {
         return Vec::new();
@@ -1041,7 +1110,243 @@ u UU N... 100644 100644 100644 100644 aaa bbb ccc conflict.rs\0";
         assert_eq!(rel_posix(Path::new("a\\b\\c.rs")), PathBuf::from("a/b/c.rs"));
     }
 
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static REPO_SEQ: AtomicUsize = AtomicUsize::new(0);
+
+    struct TestRepo {
+        dir: PathBuf,
+    }
+
+    impl TestRepo {
+        fn new(tag: &str) -> Self {
+            let n = REPO_SEQ.fetch_add(1, Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!("liditor-{tag}-{}-{n}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let r = Self { dir };
+            r.git(&["init", "-q", "-b", "main"]);
+            r.git(&["config", "user.name", "Smoke"]);
+            r.git(&["config", "user.email", "smoke@example.com"]);
+            r.git(&["config", "core.autocrlf", "false"]);
+            r.git(&["config", "maintenance.auto", "false"]);
+            r.git(&["config", "gc.auto", "0"]);
+            r
+        }
+
+        fn git(&self, args: &[&str]) {
+            let out = Command::new("git")
+                .arg("-C")
+                .arg(&self.dir)
+                .args(args)
+                .env("GIT_AUTHOR_NAME", "Smoke")
+                .env("GIT_AUTHOR_EMAIL", "smoke@example.com")
+                .env("GIT_COMMITTER_NAME", "Smoke")
+                .env("GIT_COMMITTER_EMAIL", "smoke@example.com")
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?} failed: {}", String::from_utf8_lossy(&out.stderr));
+        }
+
+        fn write_bytes(&self, name: &str, bytes: &[u8]) {
+            std::fs::write(self.dir.join(name), bytes).unwrap();
+        }
+
+        fn commit_file(&self, name: &str, bytes: &[u8]) {
+            self.write_bytes(name, bytes);
+            self.git(&["add", "--", name]);
+            self.git(&["commit", "-qm", "init"]);
+        }
+
+        fn index_bytes(&self, name: &str) -> Vec<u8> {
+            let out = Command::new("git").arg("-C").arg(&self.dir).args(["show", &format!(":{name}")]).output().unwrap();
+            assert!(out.status.success(), "git show :{name} failed");
+            out.stdout
+        }
+    }
+
+    impl Drop for TestRepo {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    fn stage_matching(root: &Path, rel: &str, pred: impl Fn(char, &str) -> bool) {
+        let hunks = file_hunks(root, Path::new(rel));
+        assert!(!hunks.is_empty(), "expected at least one unstaged hunk in {rel}");
+        for h in &hunks {
+            let mut h = h.clone();
+            for l in &mut h.lines {
+                if matches!(l.tag, '+' | '-') && pred(l.tag, &l.text) {
+                    l.selected = true;
+                }
+            }
+            if let Some(patch) = partial_hunk_patch(&h) {
+                apply_cached_patch(root, &patch).unwrap_or_else(|e| panic!("git apply failed: {e}\npatch:\n{patch}"));
+            }
+        }
+    }
+
+    #[test]
+    fn partial_patch_keeps_eof_markers_for_emitted_lines_only() {
+        // Select only the non-final added line (`new1`) while leaving `-old` unstaged: `old` must
+        // gain a newline terminator because `new1` now follows it; unselected `new2` is omitted.
+        let repo = TestRepo::new("eof-add-first");
+        repo.commit_file("a.txt", b"old");
+        repo.write_bytes("a.txt", b"new1\nnew2");
+        let hunks = file_hunks(&repo.dir, Path::new("a.txt"));
+        assert_eq!(hunks.len(), 1);
+        let mut h = hunks[0].clone();
+        for l in &mut h.lines {
+            l.selected = l.tag == '+' && l.text == "new1";
+        }
+        let patch = partial_hunk_patch(&h).unwrap();
+        assert!(!patch.contains("new2"), "unselected addition must be omitted: {patch}");
+        apply_cached_patch(&repo.dir, &patch).expect("partial patch with EOF change applies cleanly");
+        assert_eq!(repo.index_bytes("a.txt"), b"old\nnew1\n");
+
+        // Select only the last added line `new2` (which has no final newline in worktree): the
+        // staged blob must preserve the missing final newline via its `\` marker.
+        let mut h2 = hunks[0].clone();
+        for l in &mut h2.lines {
+            l.selected = l.tag == '+' && l.text == "new2";
+        }
+        let patch2 = partial_hunk_patch(&h2).unwrap();
+        assert!(patch2.contains("+new2\n\\ No newline at end of file\n"), "EOF marker missing on selected tail line:\n{patch2}");
+        let repo2 = TestRepo::new("eof-add-last");
+        repo2.commit_file("a.txt", b"old");
+        repo2.write_bytes("a.txt", b"new1\nnew2");
+        apply_cached_patch(&repo2.dir, &patch2).expect("partial patch selecting only EOF line applies");
+        assert_eq!(repo2.index_bytes("a.txt"), b"old\nnew2");
+    }
+
+    #[test]
+    fn partial_stage_preserves_missing_final_newline_combinations() {
+        // (before, after, selection predicate tag+text, expected index bytes)
+        let cases: Vec<(&[u8], &[u8], fn(char, &str) -> bool, &[u8])> = vec![
+            (
+                b"alpha\nbeta",
+                b"ALPHA\nbeta",
+                |tag, t| (tag == '-' && t == "alpha") || (tag == '+' && t == "ALPHA"),
+                b"ALPHA\nbeta",
+            ),
+            (b"alpha\nbeta", b"alpha\nBETA", |_, t| t == "beta" || t == "BETA", b"alpha\nBETA"),
+            (b"alpha\nbeta", b"alpha\nBETA", |tag, t| tag == '-' && t == "beta", b"alpha\n"),
+            (b"alpha\nbeta", b"alpha\nbeta\n", |_, _| true, b"alpha\nbeta\n"),
+            (b"alpha\nbeta\n", b"alpha\nbeta", |_, _| true, b"alpha\nbeta"),
+            (b"alpha\nbeta", b"", |_, _| true, b""),
+            // Keeping `-beta` while staging `+BETA` keeps beta as its own line and adds BETA below it.
+            (b"alpha\nbeta", b"alpha\nBETA", |tag, t| tag == '+' && t == "BETA", b"alpha\nbeta\nBETA"),
+        ];
+        for (i, (before, after, pred, want)) in cases.into_iter().enumerate() {
+            let repo = TestRepo::new(&format!("eof-{i}"));
+            repo.commit_file("a.txt", before);
+            repo.write_bytes("a.txt", after);
+            stage_matching(&repo.dir, "a.txt", pred);
+            assert_eq!(repo.index_bytes("a.txt"), want, "case {i} staged wrong bytes");
+            // Staging partial hunks must never touch the worktree file itself.
+            assert_eq!(std::fs::read(repo.dir.join("a.txt")).unwrap(), after, "worktree changed on case {i}");
+        }
+    }
+
+    #[test]
+    fn partial_and_hunk_stage_preserve_crlf_bytes() {
+        // Per-line staging on CRLF keeps unselected context lines CRLF, with no LF mixing.
+        let repo = TestRepo::new("crlf-lines");
+        repo.commit_file("a.txt", b"alpha\r\nbeta\r\ngamma\r\n");
+        repo.write_bytes("a.txt", b"ALPHA\r\nBETA\r\ngamma\r\n");
+        stage_matching(&repo.dir, "a.txt", |_, t| t.trim_end_matches('\r') == "alpha" || t.trim_end_matches('\r') == "ALPHA");
+        assert_eq!(repo.index_bytes("a.txt"), b"ALPHA\r\nbeta\r\ngamma\r\n");
+
+        // Staging the rest keeps CRLF and produces an index identical to the worktree.
+        stage_matching(&repo.dir, "a.txt", |tag, _| tag == '+' || tag == '-');
+        assert_eq!(repo.index_bytes("a.txt"), b"ALPHA\r\nBETA\r\ngamma\r\n");
+
+        // Whole-hunk staging also uses CRLF-preserving raw patch text.
+        let repo2 = TestRepo::new("crlf-hunk");
+        repo2.commit_file("a.txt", b"alpha\r\nbeta\r\n");
+        repo2.write_bytes("a.txt", b"ALPHA\r\nbeta\r\n");
+        let hunks = file_hunks(&repo2.dir, Path::new("a.txt"));
+        assert_eq!(hunks.len(), 1);
+        apply_cached_patch(&repo2.dir, &hunks[0].patch).expect("whole hunk patch should apply on CRLF");
+        assert_eq!(repo2.index_bytes("a.txt"), b"ALPHA\r\nbeta\r\n");
+
+        // Mixed EOL: staging only one line's edit must not normalize other lines' line endings.
+        let repo3 = TestRepo::new("mixed-eol");
+        repo3.commit_file("a.txt", b"alpha\nbeta\ngamma\n");
+        repo3.write_bytes("a.txt", b"alpha\r\nBETA\r\ngamma\n");
+        stage_matching(&repo3.dir, "a.txt", |_, t| t.trim_end_matches('\r') == "beta" || t.trim_end_matches('\r') == "BETA");
+        assert_eq!(repo3.index_bytes("a.txt"), b"alpha\nBETA\r\ngamma\n");
+    }
+
+    #[test]
+    fn git_events_from_previous_root_are_ignored_without_touching_inflight_flags() {
+        let _io = crate::app::SESSION_IO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let repo_a = TestRepo::new("ev-root-a");
+        let repo_b = TestRepo::new("ev-root-b");
+        let mut app = crate::app::test_app(&repo_a.dir);
+        app.git_status_inflight = true;
+        app.git_blame_inflight = true;
+        app.note = "unchanged".to_string();
+
+        let stale = GitEvent::Status {
+            root: repo_b.dir.clone(),
+            status: GitStatus { is_repo: true, branch: Some("stale".into()), ..Default::default() },
+            log: Vec::new(),
+        };
+        assert!(!app.apply_git_event(stale));
+        assert!(!app.git.is_repo, "stale status from repo B must not be applied to repo A");
+        assert!(app.git_status_inflight && app.git_blame_inflight, "in-flight flags for current root must not be cleared");
+        assert_eq!(app.note, "unchanged");
+
+        let fresh = GitEvent::Status {
+            root: repo_a.dir.clone(),
+            status: GitStatus { is_repo: true, branch: Some("main".into()), ..Default::default() },
+            log: Vec::new(),
+        };
+        assert!(app.apply_git_event(fresh));
+        assert!(app.git.is_repo && !app.git_status_inflight);
+    }
+
+    #[test]
+    fn discard_event_reloads_tracked_encoding_and_closes_untracked_tabs() {
+        let _io = crate::app::SESSION_IO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let repo = TestRepo::new("discard-apply");
+        repo.commit_file("tracked.txt", b"alpha\r\nbeta\r\ngamma\r\n");
+        repo.write_bytes("tracked.txt", b"alpha\r\nCHANGED WORKTREE\r\ngamma\r\n");
+        repo.write_bytes("new.txt", b"untracked scratch\n");
+        repo.write_bytes("other.txt", b"other\n");
+
+        let mut app = crate::app::test_app(&repo.dir);
+        app.open(&repo.dir.join("tracked.txt"));
+        // Dirty the open tracked buffer and simulate clean unsaved-looking state divergence.
+        { let e = &mut app.docs[0].edit; let n = e.text.len(); e.set_selection(0, n); }
+        app.docs[0].edit.insert("buffer text not on disk");
+        app.docs[0].dirty = true;
+        app.open(&repo.dir.join("new.txt")); // untracked tab, active
+        app.open(&repo.dir.join("other.txt"));
+        assert!(app.docs.iter().any(|d| d.path.as_deref() == Some(repo.dir.join("new.txt").as_path())));
+
+        // Perform the actual git discard, then deliver the matching worker event.
+        let paths = vec![(PathBuf::from("tracked.txt"), false), (PathBuf::from("new.txt"), true)];
+        discard_paths(&repo.dir, &paths).expect("discard_paths succeeds");
+        assert!(!repo.dir.join("new.txt").exists(), "untracked file removed from disk");
+
+        let handled = app.apply_git_event(GitEvent::Discard { root: repo.dir.clone(), paths, result: Ok(1) });
+        assert!(handled);
+        assert!(app.docs.iter().all(|d| d.path.as_deref() != Some(repo.dir.join("new.txt").as_path())), "untracked deleted file's tab must be closed");
+        assert!(app.docs.iter().any(|d| d.path.as_deref() == Some(repo.dir.join("other.txt").as_path())));
+        let tracked_idx = app.docs.iter().position(|d| d.path.as_deref() == Some(repo.dir.join("tracked.txt").as_path())).expect("tracked tab stays open");
+        let d = &app.docs[tracked_idx];
+        assert!(!d.dirty && d.edit.text == d.saved, "tracked buffer must be clean after discard, not just visually dirty=false with stale saved");
+        assert_eq!(d.edit.text, "alpha\nbeta\ngamma\n", "tracked buffer content restored from CRLF disk via encoding reader");
+        assert_eq!(std::fs::read(repo.dir.join("tracked.txt")).unwrap(), b"alpha\r\nbeta\r\ngamma\r\n", "disk CRLF bytes restored verbatim");
+        assert_eq!(app.note, app.t("msg.discarded"));
+    }
+
 }
+
+
 
 use crate::app::App;
 use crate::git_worker::{GitEvent, GitRequest};
@@ -1098,8 +1403,20 @@ impl App {
     }
 
     fn apply_git_event(&mut self, ev: GitEvent) -> bool {
+        let ev_root = match &ev {
+            GitEvent::Status { root, .. } | GitEvent::Blame { root, .. } | GitEvent::Marks { root, .. }
+            | GitEvent::Stage { root, .. } | GitEvent::StageAll { root, .. } | GitEvent::UnstageAll { root, .. }
+            | GitEvent::Commit { root, .. } | GitEvent::Discard { root, .. } | GitEvent::Diff { root, .. }
+            | GitEvent::DiffAll { root, .. } | GitEvent::CommitPatch { root, .. } | GitEvent::StageHunk { root, .. }
+            | GitEvent::Branches { root, .. } | GitEvent::Switched { root, .. } => root.as_path(),
+        };
+        // Replies from a workspace we have already left must neither overwrite current Git state
+        // nor clear in-flight flags that belong to requests queued for the current root.
+        if ev_root != self.root.as_path() {
+            return false;
+        }
         match ev {
-            GitEvent::Status { status, log } => {
+            GitEvent::Status { status, log, .. } => {
                 self.git_status_inflight = false;
                 let was_repo = self.git.is_repo;
                 let mut changed = false;
@@ -1120,7 +1437,7 @@ impl App {
                 }
                 changed
             }
-            GitEvent::Blame { rel, line, text } => {
+            GitEvent::Blame { rel, line, text, .. } => {
                 self.git_blame_inflight = false;
                 let full = self.root.join(&rel);
                 if self.blame_key.as_ref() == Some(&(full, line)) && self.blame != text {
@@ -1129,7 +1446,7 @@ impl App {
                 }
                 false
             }
-            GitEvent::Marks { rel, mut marks } => {
+            GitEvent::Marks { rel, mut marks, .. } => {
                 self.git_marks_inflight = false;
                 let full = self.root.join(&rel);
                 if self.git_marks_path.as_deref() == Some(full.as_path()) {
@@ -1150,7 +1467,7 @@ impl App {
                 }
                 false
             }
-            GitEvent::Stage { staged_section, result } => {
+            GitEvent::Stage { staged_section, result, .. } => {
                 match result {
                     Ok(()) => {
                         self.note = self.t(if staged_section { "msg.unstaged_one" } else { "msg.staged_one" }).to_string();
@@ -1160,7 +1477,7 @@ impl App {
                 }
                 true
             }
-            GitEvent::StageAll(result) => {
+            GitEvent::StageAll { result, .. } => {
                 match result {
                     Ok(()) => {
                         self.note = self.t("msg.staged_one").to_string();
@@ -1170,7 +1487,7 @@ impl App {
                 }
                 true
             }
-            GitEvent::UnstageAll(result) => {
+            GitEvent::UnstageAll { result, .. } => {
                 match result {
                     Ok(()) => {
                         self.note = self.t("msg.unstaged_one").to_string();
@@ -1180,7 +1497,7 @@ impl App {
                 }
                 true
             }
-            GitEvent::Commit { message, result } => {
+            GitEvent::Commit { message, result, .. } => {
                 match result {
                     Ok(()) => {
                         self.git_commit.set_selection(0, self.git_commit.text.len());
@@ -1194,21 +1511,41 @@ impl App {
                 }
                 true
             }
-            GitEvent::Discard { paths, result } => {
+            GitEvent::Discard { paths, result, .. } => {
                 match result {
                     Ok(_) => {
-                        for (rel, _) in &paths {
+                        let mut removed_tabs = Vec::new();
+                        for (rel, untracked) in &paths {
                             let full = self.root.join(rel);
-                            if let Some(idx) = self.docs.iter().position(|d| d.path.as_deref() == Some(full.as_path())) {
-                                let text = std::fs::read_to_string(&full).unwrap_or_default();
-                                let d = &mut self.docs[idx];
-                                d.edit.set_selection(0, d.edit.text.len());
-                                d.edit.insert(&text);
-                                d.edit.set_selection(0, 0);
-                                d.dirty = false;
-                                d.preview = false;
+                            if *untracked {
+                                // Untracked files were deleted from disk: close their open tabs
+                                // instead of leaving dead buffers pointing at missing paths.
+                                for (i, d) in self.docs.iter().enumerate() {
+                                    if d.path.as_deref() == Some(full.as_path()) {
+                                        removed_tabs.push(i);
+                                    }
+                                }
+                            } else {
+                                // Tracked files were restored by `git restore --worktree`: reload
+                                // with encoding/EOL/BOM detection and update `saved` so `dirty`
+                                // is truly clean, then sync the LSP buffer for that document.
+                                let indices: Vec<usize> = self
+                                    .docs
+                                    .iter()
+                                    .enumerate()
+                                    .filter(|(_, d)| d.path.as_deref() == Some(full.as_path()))
+                                    .map(|(i, _)| i)
+                                    .collect();
+                                for idx in indices {
+                                    self.reload_from_disk(idx);
+                                    self.sync_doc_lsp(idx);
+                                }
                             }
                             let _ = std::fs::remove_file(liditor_core::session::backup_path(&self.session_path(), &full.to_string_lossy()));
+                        }
+                        if !removed_tabs.is_empty() {
+                            self.remove_doc_indices(&removed_tabs, false);
+                            self.after_activate();
                         }
                         self.note = self.t("msg.discarded").to_string();
                         self.force_git_refresh();
@@ -1217,7 +1554,7 @@ impl App {
                 }
                 true
             }
-            GitEvent::Diff { rel, staged, old, new, hunks } => {
+            GitEvent::Diff { rel, staged, old, new, hunks, .. } => {
                 if old == new {
                     if self.diff_open && self.diff_file.as_ref().is_some_and(|(p, s)| *s == staged && rel_posix(p) == rel_posix(&rel)) {
                         self.diff_open = false;
@@ -1237,7 +1574,7 @@ impl App {
                 }
                 true
             }
-            GitEvent::DiffAll(list) => {
+            GitEvent::DiffAll { list, .. } => {
                 if list.is_empty() {
                     self.note = self.t("diff.no_change").to_string();
                 } else {
@@ -1254,7 +1591,7 @@ impl App {
                 }
                 true
             }
-            GitEvent::CommitPatch { hash, subject, patch } => {
+            GitEvent::CommitPatch { hash, subject, patch, .. } => {
                 if patch.is_empty() {
                     self.note = self.t("msg.commit_read_failed").to_string();
                     return true;
@@ -1274,7 +1611,7 @@ impl App {
                 self.note = format!("{} {hash} {short}", self.t("msg.commit_opened"));
                 true
             }
-            GitEvent::StageHunk { rel, result, lines } => {
+            GitEvent::StageHunk { rel, result, lines, .. } => {
                 match result {
                     Ok(()) => {
                         self.note = self.t(if lines { "msg.lines_staged" } else { "msg.hunk_staged" }).to_string();
@@ -1293,11 +1630,11 @@ impl App {
                 }
                 true
             }
-            GitEvent::Branches(list) => {
+            GitEvent::Branches { list, .. } => {
                 self.branches = Some(list);
                 true
             }
-            GitEvent::Switched { name, result } => {
+            GitEvent::Switched { name, result, .. } => {
                 self.branches = None;
                 match result {
                     Ok(()) => {
