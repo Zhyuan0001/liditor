@@ -1,4 +1,8 @@
 //! Top bar, tabs, status bar and the dropdown menus.
+//!
+//! 中文模块导读（窗口「外壳」视图：顶部品牌与菜单栏 `top_bar`、标签栏 `tab_bar` 与单个标签 `tab`、底部状态栏 `status_bar`、下拉菜单及其背景点击遮罩 `menu_overlay`/`menu_scrim`）：
+//! - 顶栏集成了自绘窗口标题栏（`TOP_H` 高度）：左边品牌 Logo 与六个主菜单按钮，中间空白处可作为窗口拖拽区（并兼容系统窗口按钮 `insets`），右边放窗口操作按钮。
+//! - 底部状态栏从左到右：错误/警告计数（点击切换 Problems 面板）、Git 分支（点击弹分支切换列表）、完整文件路径按钮（点击弹路径操作菜单：复制路径、在文件夹中显示、以终端打开所在目录等）；右侧：Vim 模式指示、外部冲突处理按钮（重载磁盘/覆盖磁盘）、行列号、缩进空格数、编码（点击重选编码打开）、换行符 LF/CRLF（点击切换）、语言与自动保存指示等。
 
 use liditor_ui::commands::primary_key;
 use rune::tok::{self, type_};
@@ -174,6 +178,8 @@ fn tab_bar_action(key: &str, label: &str, glyph: &'static rune::Icon, active: bo
         .on_press(f)
 }
 
+/// 渲染标签栏里的第 `i` 个标签页：
+/// 细节交互都在这段：① 左侧小圆点（脏文件显示主题强调色，干净时透明度设为 0 占位不跳动）与文件图标 `file_badge`；② **预览标签文字显示斜体**（`d.preview` → `.italic()`，对应单击预览未固定的文件）；③ 标签顶部 2px 高亮色条表示当前激活标签；④ 点击标签 `activate(i)`，若点的是预览标签顺带 `pin_active()` 把它钉住转正式标签；**双击标签关闭**（与单击区分靠 Rune 的双击判定），右侧 `×` 调 `s.close(i)` 走未保存两段确认；⑤ 拖拽 `on_drag` 按下阶段先激活并固定当前标签，拖动阶段配合 `move_tab` 实现拖拽重排顺序。
 fn tab(s: &App, i: usize, t: &tok::Theme) -> El {
     let d = &s.docs[i];
     let on = i == s.active;
@@ -221,6 +227,7 @@ fn tab(s: &App, i: usize, t: &tok::Theme) -> El {
         row_el = row_el.child(b);
     }
     // Preview tabs are italic (and replaced by the next single click); pinned/edited tabs upright.
+    // 斜体预览标签的视觉标识：和 VS Code 一致，单击文件树打开的临时预览标签用斜体字提示「这个标签可以被下一次单击复用」。
     let title_font = if d.preview { type_::LABEL.italic() } else { type_::LABEL };
     row_el = row_el.child(text(&d.name).font(title_font).color(if on { t.text } else { t.text_secondary }));
     row_el = row_el.child(close);
@@ -283,6 +290,7 @@ fn tab(s: &App, i: usize, t: &tok::Theme) -> El {
 
 /// The editor column's tab strip: flush tabs on the left, Markdown view buttons (for Markdown
 /// buffers), split / new-tab actions on the right.
+/// 标签栏整体容器：左边是侧栏开关按钮与所有标签 `tab(s, i, ...)` 横向排列；右边是新建标签按钮（+）、向右/向下分栏按钮，以及仅当当前是 Markdown 文件时才出现的预览模式切换图标组（源码/纯预览/上下分屏/左右分屏）。
 pub(crate) fn tab_bar(s: &App, t: &tok::Theme) -> El {
     let p = s.palette_colors();
     let sf = s.surface_style();
@@ -401,6 +409,7 @@ pub(crate) fn path_display(s: &App) -> String {
     crumbs.join(" › ")
 }
 
+/// 底部状态栏渲染：左侧放错误警告计数（点击开关底部 Problems 面板）、Git 当前分支（点击弹分支选择器 `branches`）和文件路径按钮；右侧放一组 `status_slot` / `status_chip_colored` 小按钮，**每个状态指示器本身都是可点击的快捷入口**（比如点编码弹「按指定编码重新打开」、点换行符循环切换 LF/CRLF、点问题计数展开 Problems 面板）。
 pub(crate) fn status_bar(s: &App, t: &tok::Theme, line: usize, column: usize, selected: usize) -> El {
     let sf = s.surface_style();
     let p = s.palette_colors();
@@ -455,6 +464,7 @@ pub(crate) fn status_bar(s: &App, t: &tok::Theme, line: usize, column: usize, se
     if s.vim {
         right = right.child(el().w(54.0).h(18.0).items_center().justify_end().child(text(s.vim_label()).font(type_::SECTION).color(p.accent)));
     }
+    // 磁盘冲突一键解决按钮：当 `watch_disk` 检测到文件在编辑器外部被修改且本地也有未保存修改（`d.conflict`）时，状态栏醒目出现「重载磁盘」和「覆盖磁盘」两个按钮，由用户决定保留哪一份。
     if d.conflict {
         right = right
             .child(status_chip_colored("reload-disk", s.t("status.reload_disk"), p.warning, t, |s: &mut App| s.reload_force()))
@@ -750,6 +760,8 @@ pub(crate) fn menu_overlay(s: &App, t: &tok::Theme, insets: rune::ChromeInsets) 
 
 /// An open menu swallows the next click outside itself. The wash is a tenth of a percent so it
 /// stays invisible while still being hit-tested.
+/// 下拉菜单背后的「隐形点击遮罩」：打开顶部菜单时，在菜单下层铺一层几乎全透明（alpha = 0.001，视觉上看不见但鼠标点得到！）的全屏区域；用户点击菜单外的任何地方，这一层收到点击并执行 `s.menu = None` 关闭菜单。
+/// 为什么要 `0.001` 而不是 `0.0`？某些渲染/命中测试实现里 alpha 为 0 的像素会被优化跳过或不参与混合，用极小的非零透明度可稳妥保证遮罩可见性与点击捕获行为一致。
 pub(crate) fn menu_scrim(s: &App) -> El {
     if s.menu.is_none() {
         return el().key("menu-scrim-idle").w(0.0).h(0.0).transition(rune::Transition::none());
@@ -764,6 +776,7 @@ pub(crate) fn menu_scrim(s: &App) -> El {
         .on_press(|s: &mut App| s.menu = None)
 }
 
+/// 下拉菜单面板渲染：遍历 `menu::rows(menu)` 画出分隔线或命令行——每行左侧是国际化后的动态文案（`dynamic_label` 处理开/关状态切换文本），右侧自动显示该命令的默认主快捷键提示 `primary_key(command)`；点击菜单项**先关掉菜单本身**（`s.menu = None`）再把命令 ID 塞进 `pending_command` 交给 `poll` 执行。
 fn menu_panel(s: &App, t: &tok::Theme) -> El {
     let Some(menu) = s.menu else { return el().w(0.0).h(0.0) };
     let sf = s.surface_style();

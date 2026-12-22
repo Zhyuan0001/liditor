@@ -2,6 +2,10 @@
 //! toggling, whitespace trimming and the keyboard multi-cursor helpers.
 //!
 //! Each operation works on a `TextEdit` directly, so every change lands in its undo history.
+//!
+//! 中文模块导读（纯编辑操作集）：
+//! - 每个函数直接操作 Rune 的 `TextEdit`（内含 `text` 字符串、`focus` 主光标位置、`set_selection` 选区设置、`insert` 替换插入，以及自动维护的撤销/重做栈）。
+//! - 关键设计：所有改动都通过 `edit.set_selection(...)` + `edit.insert(...)` 落笔，确保**每一步编辑都进入撤销栈**，用户按 `Ctrl+Z` 可以完整撤销，不会出现「改了代码但撤销不到」的断层。
 
 use liditor_core::comment::{line_comment_token, toggle_comment_lines};
 use liditor_core::text::{clamp_char_boundary, line_bounds_with_newline, line_count, line_of_byte, trim_trailing_whitespace};
@@ -14,6 +18,7 @@ pub fn is_word_boundary_at(text: &str, start: usize, end: usize) -> bool {
 
 /// Start and end (including the trailing newline) of the line holding the primary caret, and its
 /// 0-based line number.
+/// 返回主光标所在行的 `(行首字节, 行尾含换行字节, 0起行号)`。是行移动、复制行、删行等行级命令的基础工具。
 pub fn current_line_bounds(edit: &TextEdit) -> (usize, usize, usize) {
     let text = &edit.text;
     let caret = clamp_char_boundary(text, edit.focus.min(text.len()));
@@ -24,6 +29,8 @@ pub fn current_line_bounds(edit: &TextEdit) -> (usize, usize, usize) {
 
 /// Move the caret's line one line up (`delta < 0`) or down (`delta > 0`), keeping the caret at
 /// the same column within the line. Returns false at the top/bottom edge.
+/// 上下移动光标所在行（对应快捷键 `Alt+↑` / `Alt+↓`），移动后光标仍落在原列位置。
+/// 实现技巧：向上移时把「上一行」与「当前行」交换拼接并一次性 `insert`（区间内一次替换 = 一次撤销单元）；向下移同理把「当前行」与「下一行」交换。
 pub fn move_line(edit: &mut TextEdit, delta: isize) -> bool {
     let text = edit.text.clone();
     let (start, end, line) = current_line_bounds(edit);
@@ -42,11 +49,13 @@ pub fn move_line(edit: &mut TextEdit, delta: isize) -> bool {
     let (target_start, target_end) = line_bounds_with_newline(&text, target_line);
     let block = text[start..end].to_string();
     let caret = edit.focus;
+    // 算出需要整体替换的字节区间 `[lo, hi)` 和交换后的文本：向上移覆盖 `[上一行首, 本行尾)`，向下移覆盖 `[本行首, 下一行尾)`。
     let (lo, hi, replaced, new_start) = if delta < 0 {
         (target_start, end, format!("{block}{}", &text[target_start..start]), target_start)
     } else {
         (start, target_end, format!("{}{block}", &text[end..target_end]), start + (target_end - end))
     };
+    // 先记下光标距离本行行首的列偏移 `offset`，行块交换完后再加回新行首 `new_start`，光标列位置就不跑了。
     let offset = caret.saturating_sub(start);
     edit.set_selection(lo, hi);
     edit.insert(&replaced);
@@ -55,6 +64,7 @@ pub fn move_line(edit: &mut TextEdit, delta: isize) -> bool {
 }
 
 /// Duplicate the caret's line below it.
+/// 复制当前行到正下方：若原行末尾没有换行符（文件最后一行），自动在副本前补一个 `\n`。
 pub fn duplicate_line(edit: &mut TextEdit) -> bool {
     let text = edit.text.clone();
     let (start, end, _) = current_line_bounds(edit);
@@ -68,6 +78,7 @@ pub fn duplicate_line(edit: &mut TextEdit) -> bool {
 }
 
 /// Delete all lines touched by the selection, or the caret's line.
+/// 删除选区覆盖的所有整行（无选区时删光标所在行）。若删的是文件末尾行且前一行有换行，则把前一个 `\n` 也纳入删除范围，避免留下多余空行。
 pub fn delete_lines(edit: &mut TextEdit) -> bool {
     let text = edit.text.clone();
     let (a, b) = edit.range();
@@ -93,6 +104,7 @@ pub fn select_line(edit: &mut TextEdit) {
 }
 
 /// Insert spaces up to the next soft-tab stop.
+/// 软 Tab：不插入 `\t` 字符而是补空格，使光标对齐到下一个 `width`（默认 4）的整数倍列（计算 `width - col % width` 个空格）。
 pub fn insert_soft_tab(edit: &mut TextEdit, width: usize) -> bool {
     let width = width.max(1);
     let text = &edit.text;
@@ -105,6 +117,7 @@ pub fn insert_soft_tab(edit: &mut TextEdit, width: usize) -> bool {
 }
 
 /// Remove up to `width` leading spaces (or one leading tab) from the caret's line.
+/// 减少行首缩进：优先删掉一个 `\t`，否则最多删 `width` 个空格；行首本来无缩进则返回 `false` 不动文本。
 pub fn unindent(edit: &mut TextEdit, width: usize) -> bool {
     let width = width.max(1);
     let (start, _) = line_bounds_with_newline(&edit.text, line_of_byte(&edit.text, edit.focus.min(edit.text.len())));
@@ -128,6 +141,8 @@ pub fn unindent(edit: &mut TextEdit, width: usize) -> bool {
 
 /// Toggle line comments on the selected lines using the language's token. Returns `Some(commented)`
 /// on success or `None` when the language has no line comment or nothing changed.
+/// 调用 `liditor_core::comment::toggle_comment_lines` 算出纯文本结果后，用一次「全选 + insert」写回。
+/// 为什么用全选替换而不是逐行改？逐行多次 `insert` 会往撤销栈里塞十几条记录，用户要按十几次 Ctrl+Z；整体一次 `insert` 只产生一条撤销记录，恢复选区后再返回方向状态。
 pub fn toggle_comment(edit: &mut TextEdit, lang: &str) -> Option<bool> {
     let token = line_comment_token(lang)?;
     let (a, b) = edit.range();
@@ -139,6 +154,7 @@ pub fn toggle_comment(edit: &mut TextEdit, lang: &str) -> Option<bool> {
 }
 
 /// Strip trailing spaces and tabs from every line in one undo step. Returns true if anything changed.
+/// 全文件去除行尾空白：一次 `insert` 完成替换并恢复主光标位置（限制在文件长度内防越界），同样只占一条撤销记录。
 pub fn trim_whitespace(edit: &mut TextEdit) -> bool {
     let Some(trimmed) = trim_trailing_whitespace(&edit.text) else { return false };
     let caret = edit.focus;
@@ -149,11 +165,14 @@ pub fn trim_whitespace(edit: &mut TextEdit) -> bool {
 }
 
 /// `Ctrl+D`: select the word at the caret, then add the next occurrence of the selection.
+/// `Ctrl+D` 核心：光标处无选区时先选中当前单词，再按一次选中下一个相同词并增加一个光标（多光标编辑）——直接委托给 Rune 内置的 `add_next_occurrence`。
 pub fn select_next_occurrence(edit: &mut TextEdit) -> bool {
     edit.add_next_occurrence()
 }
 
 /// `Ctrl+Shift+L`: expand the current selection to every occurrence of its text.
+/// `Ctrl+Shift+L`「选中全部相同词」：循环调用 `add_next_occurrence` 不断追加未覆盖的相同词，直到光标集合不再增长（或达到 5000 次安全上限）为止。
+/// 防止死循环：用 `edit.carets().len() <= before` 检测「本轮调用没有新增任何光标」则立即 `break`。
 pub fn select_all_occurrences(edit: &mut TextEdit) -> bool {
     // The first call selects the word when nothing is selected; each further call adds one
     // uncovered occurrence until the set stops growing.
@@ -175,10 +194,12 @@ pub fn select_all_occurrences(edit: &mut TextEdit) -> bool {
     true
 }
 
+/// 在光标上一行添加一个额外光标（多光标列编辑基础）。
 pub fn add_caret_above(edit: &mut TextEdit) -> bool {
     edit.add_caret_above(None)
 }
 
+/// 在光标下一行添加一个额外光标。
 pub fn add_caret_below(edit: &mut TextEdit) -> bool {
     edit.add_caret_below(None)
 }

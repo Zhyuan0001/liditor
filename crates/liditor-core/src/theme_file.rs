@@ -17,6 +17,11 @@
 //! Missing `[colors]`/`[syntax]` entries fall back to the built-in night/day palette in
 //! `liditor-ui`; only the keys present here override it. VS Code `*-color-theme.json` files
 //! are mapped on a best-effort basis and written back as one of these TOML files.
+//!
+//! 中文模块导读（自定义主题文件与 VS Code 主题导入）：
+//! - 用户主题存放在 `<配置目录>/themes/*.toml`，包含 `[colors]`（14 个界面颜色角色）和 `[syntax]`（9 个语法高亮角色），未写的键回退到内置日/夜调色板。
+//! - `import_vscode_theme` 支持把 VS Code 的 `*-color-theme.json` 映射成 Liditor 主题：把 workbench `colors` 键映射到界面角色，把 `tokenColors` 的 TextMate scope 映射到语法角色。
+//! - 注意 `theme_file.rs` 顶部原有的 `toml` 代码块只是格式示例（带 `toml` 标记所以不会被当 Rust doctest 执行）。
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -45,6 +50,7 @@ pub const COLOR_KEYS: [&str; 14] = [
 pub const SYNTAX_KEYS: [&str; 9] = ["keyword", "control", "string", "number", "comment", "function", "type_", "variable", "constant"];
 
 #[derive(Clone, Debug, PartialEq)]
+/// 一份已解析的自定义主题：`id` 是稳定选择标识（由文件名清洗而来），`colors`/`syntax` 用有序 `BTreeMap` 存键值方便稳定输出。
 pub struct CustomTheme {
     /// File stem, used as the stable selection id (`custom_theme = "aurora"`).
     pub id: String,
@@ -64,6 +70,7 @@ impl CustomTheme {
         self.syntax.get(key).map(String::as_str)
     }
 
+    /// 把当前主题覆盖项序列化回 TOML 文本：只输出非空覆盖项，键顺序固定按 `COLOR_KEYS`/`SYNTAX_KEYS` 常量数组排列，方便用户阅读和版本对比。
     pub fn to_toml(&self) -> String {
         let mut out = String::new();
         out.push_str("# Liditor custom theme. Edit and save; Settings picks it up on save.\n");
@@ -121,6 +128,7 @@ fn valid_hex(v: &str) -> bool {
 }
 
 /// Parse one theme file. `id_hint` is the file stem; it wins when `name` is missing.
+/// 解析单个主题 TOML：只接受合法的 6 位或 8 位十六进制颜色值；若整个文件一个有效颜色都没写（`colors.is_empty()`）返回 `None` 视为无效主题，避免加载出空壳主题。
 pub fn parse_custom_theme(raw: &str, id_hint: &str) -> Option<CustomTheme> {
     let mut name = String::new();
     let mut dark = true;
@@ -161,6 +169,7 @@ pub fn parse_custom_theme(raw: &str, id_hint: &str) -> Option<CustomTheme> {
 }
 
 /// Stable, file-name-friendly id.
+/// 把任意字符串清洗成文件安全的主题 ID：转小写，非字母数字/`-`/`_` 统一折叠为单个 `-`，首尾去 `-`。
 pub fn sanitize_id(raw: &str) -> String {
     let mut out = String::new();
     for c in raw.trim().to_lowercase().chars() {
@@ -290,6 +299,7 @@ fn hex_rgb(v: &str) -> Option<(u8, u8, u8)> {
     Some((r, g, b))
 }
 
+/// 按 sRGB → 线性光转换后计算相对亮度（WCAG 亮度公式加权：R 0.2126、G 0.7152、B 0.0722），亮度 > 0.45 判定为浅色背景，用于自动推断导入主题是深色还是浅色。
 fn is_light(v: &str) -> bool {
     let Some((r, g, b)) = hex_rgb(v) else { return false };
     let lin = |c: u8| {
@@ -304,6 +314,8 @@ fn is_light(v: &str) -> bool {
 /// `colors.editor.background`/`foreground` drive the base, surface/accent roles use the usual
 /// VS Code workbench keys, and `tokenColors` scopes fill the syntax roles. Missing roles are
 /// omitted so the UI falls back to the dark/light base palette.
+/// 导入 VS Code JSON 主题主函数（返回 `Result` 而非 panic，JSON 格式不对时给出可读错误字符串）。
+/// 流程：解析 JSON → 取 `colors.editor.background`/`foreground` 作为底色文字色 → 结合 `type` 字段或背景亮度判定深浅色 → 按候选键优先级映射 workbench 颜色（如 `sideBar.background` 映射为 `surface`）→ 遍历 `tokenColors` 用 `syntax_role` 归类 TextMate scope。
 pub fn import_vscode_theme(json: &str, id_hint: &str) -> Result<CustomTheme, String> {
     let value: Value = serde_json::from_str(json).map_err(|e| format!("invalid JSON: {e}"))?;
     let obj = value.as_object().ok_or("theme JSON is not an object")?;
@@ -324,6 +336,7 @@ pub fn import_vscode_theme(json: &str, id_hint: &str) -> Result<CustomTheme, Str
     };
     let bg = get("editor.background").unwrap_or("#1E1E1E");
     let text = get("editor.foreground").unwrap_or("#D4D4D4");
+    // 深浅色判定优先级：显式 `type` 字段（light/dark）优先，其次 `hc` 高对比变体特判，未标明时用背景色相对亮度自动推算。
     let dark = match given_type.to_ascii_lowercase().as_str() {
         "light" => false,
         "dark" | "hc" | "hc-light" | "hc-black" => given_type.eq_ignore_ascii_case("dark") || given_type.eq_ignore_ascii_case("hc-black"),
@@ -391,6 +404,7 @@ pub fn import_vscode_theme(json: &str, id_hint: &str) -> Result<CustomTheme, Str
     );
 
     let mut syntax = BTreeMap::new();
+    // 遍历 VS Code `tokenColors` 数组：每条可能有字符串或数组形式的多个 `scope`，用 `or_insert_with` 保证**先出现的规则优先**（与 VS Code 规则靠前的优先级语义一致）。
     if let Some(tokens) = obj.get("tokenColors").and_then(Value::as_array) {
         for token in tokens {
             let Some(settings) = token.get("settings").and_then(Value::as_object) else { continue };
