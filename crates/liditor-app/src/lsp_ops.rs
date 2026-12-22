@@ -75,9 +75,9 @@ impl App {
         let cands: Vec<(String, Vec<String>)> = match liditor_core::config::env_any(&["LIDITOR_LSP", "EDITOR_LSP"]) {
             Some(cmd) if cmd.trim() == "off" => return,
             Some(cmd) if !cmd.trim().is_empty() => {
-                let mut parts = cmd.split_whitespace();
+                let mut parts = liditor_core::config::split_command_line(&cmd).into_iter();
                 match parts.next() {
-                    Some(prog) => vec![(prog.to_string(), parts.map(str::to_string).collect())],
+                    Some(prog) => vec![(prog, parts.collect())],
                     None => return,
                 }
             }
