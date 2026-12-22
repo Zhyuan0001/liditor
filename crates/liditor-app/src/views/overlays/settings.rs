@@ -1192,7 +1192,7 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme, view_w: f32, view_h: f32) 
         view_rows.push(row_toggle(
             "set-whitespace",
             s.t("settings.show_whitespace").to_string(),
-            s.t("settings.whitespace_desc").to_string(),
+            s.t("settings.show_whitespace_desc").to_string(),
             on_off(s.config.show_whitespace),
             s.config.show_whitespace,
             &|s: &mut App| {
@@ -1449,7 +1449,7 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme, view_w: f32, view_h: f32) 
         let lang_label = |name: &str| -> String {
             match name {
                 "shellscript" => {
-                  if s.is_zh() { "Shell 脚本".to_string() } else { "Shell Script".to_string() }
+                    if s.is_zh() { "Shell 脚本".to_string() } else { "Shell Script".to_string() }
                 }
                 "c" => "C".into(),
                 "cpp" => "C++".into(),
