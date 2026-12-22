@@ -1,4 +1,7 @@
 //! Workspace scanning, file pickers and the new/rename/delete prompts.
+//!
+//! 中文模块导读（工作区文件扫描、字体列表探测、系统文件对话框与文件树增删改）：
+//! - 两大职责：① 纯函数与配置辅助（文件是否文本文件 `is_text_file`、目录遍历 `scan_files`、排序 `sort_tree_entries`、字体栈拼装 `mono_stack` 与系统已装字体枚举 `discover_local_fonts`）；② 与 `App` 交互的文件操作（打开文件/文件夹系统对话框、另存为、左侧文件树的右键新建/重命名/删除及对应的小输入框 `FsPrompt`）。
 
 use std::path::{Path, PathBuf};
 
@@ -49,6 +52,7 @@ fn push_font_list(parts: &mut Vec<String>, raw: &str) {
 /// Compose the editor font stack: a custom primary list (Latin/monospace first), then a custom
 /// CJK/fallback list (or a sensible platform default), then generic `monospace`. With neither
 /// custom field set the preset stack is returned unchanged.
+/// 拼装 CSS 风格的字体回退栈字符串（如 `"JetBrains Mono", "Microsoft YaHei UI", monospace`）：用户自定义主字体优先，缺省回落预设字体，再补上中文字体回退（Windows 用微软雅黑，Linux 用 Noto Sans CJK）——**西文代码用等宽编程字体渲染、汉字自动回退到中文字体**，不会出现中文方块豆腐块。
 pub(crate) fn mono_stack(preset: usize, primary: Option<&str>, fallback: Option<&str>) -> String {
     let primary = primary.map(str::trim).filter(|s| !s.is_empty());
     let fallback = fallback.map(str::trim).filter(|s| !s.is_empty());
@@ -75,6 +79,8 @@ pub(crate) fn mono_stack(preset: usize, primary: Option<&str>, fallback: Option<
 
 /// Local font families offered in Settings: `fc-list` on Unix, the Registry on Windows, with a
 /// curated fallback list when neither is available.
+/// 枚举操作系统里已安装的字体名称（供设置页字体下拉选择）：
+/// Windows 下查询注册表 `HKLM\SOFTWARE\...\Fonts` 并剥掉名字尾巴的 `(TrueType)` 等后缀；Linux/macOS 下执行 `fc-list : family` 取逗号前第一个家族名。最后排序、去重、截断到最多 160 个，查不到时给一份常见编程字体兜底列表。它在后台线程执行（见 `app::setup`），不卡首屏。
 pub(crate) fn discover_local_fonts() -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     #[cfg(windows)]
@@ -234,6 +240,8 @@ mod tests {
 
 /// Which files the explorer lists: every language the highlighter knows, plus common plain-text
 /// extensions. `.m` is read to tell MATLAB from Objective-C; `.mat` is binary data.
+/// 判断一个文件是否应作为文本出现在工作区列表和快速打开里：
+/// 对 `.m` 文件做特殊保护（小于 2MB 且能用 UTF-8 读入才认，排除 MATLAB 的二进制数据文件或超大文件）；**`.mat` 明确排除**（MATLAB 二进制矩阵文件！）；白名单扩展名（`txt`/`md`/`json`/`toml`/`yaml`/`env` 等无高亮语言注册的纯文本格式）直接认，其余交给 `rune_kit::syntax::lang_for_path` 判断是否为已知编程语言源码。
 pub(crate) fn is_text_file(p: &Path) -> bool {
     let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("");
     if ext.eq_ignore_ascii_case("m") {
@@ -250,6 +258,7 @@ pub(crate) fn is_text_file(p: &Path) -> bool {
 }
 
 /// Order explorer entries: directories first, then by name ascending or newest modified first.
+/// 文件树排序：永远「目录排在文件前面」（`bd.cmp(&ad)` 降序布尔），同组内再按文件名或最后修改时间（新的在前）排。
 pub(crate) fn sort_tree_entries(entries: &mut [PathBuf], sort: liditor_core::config::TreeSort) {
     entries.sort_by(|a, b| {
         let ad = a.is_dir();
@@ -280,6 +289,7 @@ pub(crate) fn size_label(bytes: u64) -> String {
 }
 
 /// Scan the workspace for text files (capped at 600, hidden/gitignored paths skipped).
+/// 递归扫描工作区收集文本文件列表：调用 `core::glob::walk_files`（内部遵循忽略目录如 `.git`/`target`/`node_modules`，最多收 600 个文件、最大深度 5 层），再过滤掉非文本文件——限制数量与深度保证超大仓库（如 Linux 内核源码）也不会一扫就卡死。
 pub(crate) fn scan_files(root: &Path) -> Vec<PathBuf> {
     walk_files(root, 600, Some(5)).into_iter().filter(|p| is_text_file(p)).collect()
 }
@@ -306,6 +316,7 @@ pub(crate) struct FsPrompt {
     pub target: PathBuf,
 }
 
+/// 弹出操作系统原生「打开文件」对话框（`tx.open_file` 异步回调）：回调里注意签名是闭包 `|s: &mut App, result, _|`，拿到结果时直接操作最新的 `&mut App` 调 `s.open(&path)`，天然线程安全。
 pub(crate) fn pick_file(s: &mut App, tx: &mut Tx) {
     let title = s.t("menu.file.open_file").to_string();
     let options = FileDialogOptions { title, directory: Some(s.root.clone()), ..Default::default() };
@@ -329,6 +340,7 @@ pub(crate) fn pick_theme_import(s: &mut App, tx: &mut Tx) {
     });
 }
 
+/// 弹出系统「打开文件夹」对话框，选中后调用 `s.switch_root(dir)` 在当前窗口内无重启切换整个工作区。
 pub(crate) fn pick_folder(s: &mut App, tx: &mut Tx) {
     let title = s.t("menu.file.open_folder").to_string();
     let options = FileDialogOptions { title, directory: Some(s.root.clone()), ..Default::default() };
@@ -357,6 +369,7 @@ impl App {
         tx.focus("editor", false);
     }
 
+    /// 文件树新建/重命名/删除输入框的回车提交分发：校验非空后按 `FsKind` 分派到新建文件/目录、`rename_fs_entry` 或 `delete_fs_entry`，完成后把键盘焦点还给代码编辑器。
     pub(crate) fn apply_fs_prompt(&mut self, tx: &mut Tx) {
         let Some(p) = self.fs_prompt.take() else { return };
         let name = p.input.text.trim().to_string();
@@ -397,6 +410,8 @@ impl App {
 
     /// Rename file or directory `target` to sibling `new_name`, keeping every open descendant
     /// buffer's path and LSP URI in sync (not just direct hits on the folder itself).
+    /// 文件树内重命名文件或文件夹：
+    /// 安全校验：禁止 `..`、含 `/` 或 `\` 的路径分隔符（防路径穿越写到别的目录去！），目标已存在且不是自身时拒绝覆盖。执行 `std::fs::rename` 成功后，用 `strip_prefix(old_root)` + `join` 的闭包 `remap` **同时重映射所有受影响的打开文档路径**（文件夹改名时内部所有开着的子文件路径也要跟着改！）和文件树展开状态 `tree_expanded`，并通知 LSP 关闭旧 URI 按新路径重新同步、刷新 Git 状态。
     fn rename_fs_entry(&mut self, target: &Path, new_name: &str) {
         let Some(parent) = target.parent() else {
             self.note = self.t("fs.rename_failed").to_string();
@@ -416,6 +431,7 @@ impl App {
             Ok(()) => {
                 let old_root = target.to_path_buf();
                 let new_root = path.clone();
+                // 路径重映射闭包：`strip_prefix(&old_root)` 判断路径 `p` 是否在旧文件/文件夹内部，是则拼上新前缀返回新路径（子文件如 `dir/a.rs` 在 `dir` 改名为 `src` 后映射为 `src/a.rs`），不在内部返回 `None` 不动。
                 let remap = |p: &Path| -> Option<PathBuf> {
                     let rel = p.strip_prefix(&old_root).ok()?;
                     Some(if rel.as_os_str().is_empty() { new_root.clone() } else { new_root.join(rel) })
@@ -456,7 +472,11 @@ impl App {
     /// Delete file/directory `target` from disk. Clean open buffers at or under it are closed
     /// (with LSP `didClose` and index/split remap); dirty buffers are kept open so unsaved edits
     /// are never silently lost.
+    /// 文件树删除文件/目录的两大安全细节（很适合答辩讲「我们考虑过哪些坑」）：
+    /// ① **符号链接防穿透**：用 `std::fs::symlink_metadata` 判断 `is_dir() && !file_type().is_symlink()`——如果 `target` 是一个指向外部某目录的软链接（symlink），只删链接本身（`remove_file`），绝不调用 `remove_dir_all` 把链接指向的真实目录里的文件全删了！
+    /// ② **未保存修改不丢失**：删除磁盘目标后，遍历当前打开的文档，若其路径位于被删目标之内——干净的直接关闭标签，但**脏标签（有未保存编辑）保留打开**并在状态栏提示 `unsaved_kept`，用户仍然可以把里面的内容另存出来！
     fn delete_fs_entry(&mut self, target: &Path) {
+        // 用 `symlink_metadata`（不跟随软链接本身）区分「真目录」与「指向目录的软链接」，防止顺着链接误删用户磁盘上别处的整个目录。
         let is_real_dir = std::fs::symlink_metadata(target)
             .map(|m| m.is_dir() && !m.file_type().is_symlink())
             .unwrap_or(false);

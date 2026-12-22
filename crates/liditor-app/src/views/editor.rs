@@ -1,4 +1,8 @@
 //! Editor surface, welcome screen, Markdown preview and the LSP hover/completion overlays.
+//!
+//! 中文模块导读（编辑器主体区域视图：代码编辑框 `editor_doc`、Markdown 预览 `preview_pane`、缩略图 `minimap`、吸顶作用域头 `sticky_scroll`、欢迎页、以及紧贴光标的补全/悬停/签名浮窗 `lsp_overlay`）：
+//! - 最重要的绑定关系都在 `editor_doc` 后半段的链式调用里：`CodeEditor::new(&d.edit)` 直接把 Rune 的文本编辑器绑定到 `Doc.edit`；`.on_edit(...)` 指定底层编辑的是哪个缓冲区；`.on_change(...)` 每次文本变化后调 `after_editor_change(idx)` 同步脏标记/折叠/预览；`.on_key(keys::editor_key)` 把编辑器内部按键先送到我们的补全拦截器再交给文本框。
+//! - 性能细节（答辩可讲）：文本装饰（彩虹括号、缩进参考线、同词高亮、诊断波浪线底色）用 `RefCell<DecorCache>` 缓存，**只有文本、主题色、语言或 tab 宽度真的变了才重算**，并且超过 300KB 的大文件自动关闭重型装饰保证输入不卡。
 
 use liditor_editor::decorations;
 use liditor_ui::theme;
@@ -13,6 +17,9 @@ use crate::vim_ops::VimMode;
 /// The code editor for buffer `idx`: syntax theme, diagnostics, Vim block cursor, wrap, tab
 /// width and the full-width/height fill. The single-pane editor uses the key `editor`; the
 /// split pane uses `editor-2` and the optional third pane `editor-3`.
+/// 为 `docs[idx]` 构建一个代码编辑器控件（主窗格、分栏窗格和 Markdown 上下对照模式都复用它）。
+/// 装饰层叠加顺序（`spans` 列表后面的样式与前面的叠加）：先放诊断错误/警告底色波浪线 → 缓存的彩虹括号与缩进参考线 → 非查找态且非 Vim Normal 时的光标下「同词高亮」→ 查找匹配项高亮（当前选中那条透明度更高 0.42，其余 0.20）→ Vim Normal 模式下的块状光标反色覆盖 → Visual Block 矩形选区底色。
+/// 折叠与 Git 标记：`.folds(folds)` 传折叠标题行与展开状态，点击行号旁小三角回调 `toggle_fold_line`；`.change_marks` 把后台 Git 计算的相对 HEAD 改动行映射成左侧彩色修改条（0 修改黄/橙、1 新增绿、2 删除红）。
 pub(crate) fn editor_doc(s: &App, idx: usize, k: &Kit, t: &tok::Theme, height: f32, width: Option<f32>) -> El {
     let Some(d) = s.docs.get(idx) else { return el() };
     let p = s.palette_colors();
@@ -21,6 +28,7 @@ pub(crate) fn editor_doc(s: &App, idx: usize, k: &Kit, t: &tok::Theme, height: f
     // Large documents skip the whole-text decoration passes each frame (bracket rainbow, word
     // highlight, indent guides): finding, diagnostics and syntax still work.
     let heavy_ok = d.edit.text.len() <= 300 * 1024;
+    // 大文件保护线：文档超过 300KB 时跳过彩虹括号、缩进参考线和同词高亮这些 O(n) 重装饰计算，只保留必要诊断与查找高亮——防止打开大型生成文件（如几千行的 bundle.js）时每次敲键都卡帧。
     if heavy_ok {
         let palette = s.palette_colors();
         let colors = [palette.accent, palette.control, palette.type_];
@@ -34,6 +42,7 @@ pub(crate) fn editor_doc(s: &App, idx: usize, k: &Kit, t: &tok::Theme, height: f
             && cache.guide_color == guide_color
             && cache.tab_width == tab_width
             && cache.indent_guides == s.config.indent_guides;
+        // 装饰缓存命中判断：文档下标、全文内容、主题色、语言、参考线颜色、tab 宽度、开关全部与上次计算一致时直接复用 `cache.base` 里的样式区间，不重跑括号/缩进扫描。
         if same_base {
             spans.extend(cache.base.iter().cloned());
         } else {
@@ -157,6 +166,7 @@ pub(crate) fn editor_doc(s: &App, idx: usize, k: &Kit, t: &tok::Theme, height: f
                 mm_off.set([0.0, 0.0]);
             }
         })
+        // 编辑器按键钩子：编辑器有焦点时，按键先走 `keys::editor_key`（里面第一步就是 `editor_overlay_key` 处理补全弹窗的 ↑↓/Enter/Esc 与引用列表导航），未被浮层消费的键再由 Rune 文本框默认处理。
         .on_key(keys::editor_key)
         .field_menu(
             move |s: &mut App, ctx: &rune::FieldMenuContext, _default_menu: rune::PopupMenu| {
@@ -197,6 +207,7 @@ pub(crate) fn editor_doc(s: &App, idx: usize, k: &Kit, t: &tok::Theme, height: f
                 s.run_command(cmd, tx);
             },
         )
+        // 数据绑定核心：告诉 Rune 控件「这个视图对应的是 `App.docs[idx].edit` 这块 `TextEdit` 数据」，打字直接写进该缓冲区；`.on_change` 随后触发 `after_editor_change` 通知 LSP 增量同步与状态更新；`.on_focus_change` 在编辑器失去焦点时触发「失焦自动保存」（若开启）。
         .on_edit(move |s: &mut App| &mut s.docs[idx].edit)
         .on_change(move |s: &mut App, _tx| s.after_editor_change(idx))
         .on_focus_change(|s: &mut App, focused, _tx| {
@@ -216,6 +227,7 @@ pub(crate) fn editor_doc(s: &App, idx: usize, k: &Kit, t: &tok::Theme, height: f
 
 /// Pinned enclosing scope headers for the active editor, drawn over its top edge while the
 /// header lines have scrolled out of view. Clicking a row jumps to that header line.
+/// 编辑器顶部「吸顶作用域头」视图：把 `sticky_scope_lines` 算出的外层函数/结构体起始行以紧凑行条钉在编辑器可视区最上沿，点击其中一行就跳回该定义行（`goto_line_col`）。
 pub(crate) fn sticky_scroll(s: &App, t: &tok::Theme) -> El {
     let lines: Vec<u32> = s.sticky_headers.borrow().clone();
     let Some(d) = s.docs.get(s.active) else { return col().w(0.0).h(0.0) };
@@ -304,6 +316,7 @@ pub(crate) fn empty_editor(s: &App, t: &tok::Theme, pane_h: f32) -> El {
 
 /// Start / welcome page shown for the startup welcome tab: a clean single column with the
 /// primary actions (with shortcut chips) and recent workspaces, in the spirit of Winc/VS Code.
+/// 欢迎页（空工作区或无打开文件时展示）：展示 Logo、中英文标语、常用快捷键速查卡片（新建、打开、命令面板、全局搜索、终端/运行等）与最近工作区/最近文件入口，点击即触发对应命令。
 pub(crate) fn welcome(s: &App, t: &tok::Theme, pane_h: f32) -> El {
     let p = s.palette_colors();
     let sf = s.surface_style();
@@ -532,6 +545,7 @@ pub(crate) fn preview_divider(t: &tok::Theme, view_w: f32) -> El {
 /// Dense, VSCode-style code minimap for the active buffer: one tiny bar per sampled line, the
 /// caret's line in the accent colour, and a viewport indicator driven by live bindings (it
 /// follows scrolling in the same frame without rebuilding the view).
+/// 编辑器右侧代码缩略图（Minimap）：按行把代码简化为彩色短条绘制，并用 `mm_off`/`mm_frac` 画当前可见视口的半透明滑块框；支持拖动滑块滚动，点击缩略图任意位置通过 `minimap_seek` 跳转到对应行。
 pub(crate) fn minimap(s: &App, t: &tok::Theme, height: f32) -> El {
     let Some(d) = s.docs.get(s.active) else { return el() };
     let p = s.palette_colors();
@@ -596,6 +610,7 @@ pub(crate) fn minimap(s: &App, t: &tok::Theme, height: f32) -> El {
 
 /// Click/drag on the minimap: jump the caret to the proportional line and centre the editor
 /// viewport on it. Works for click (Down) and dragging (Move) through one `on_drag` handler.
+/// 缩略图点击跳转：按点击比例 `frac` 换算目标行号，先展开该行所在折叠，把光标移到该行首，再用 `tx.scroll_to_y(...)` 把主编辑滚动区滚动到该行居中位置并把焦点交还编辑器。
 fn minimap_seek(s: &mut App, tx: &mut Tx, frac: f32, line_h: f32, view_h: f32) {
     let Some(d) = s.docs.get(s.active) else { return };
     let total = liditor_core::text::line_count(&d.edit.text).max(1);
@@ -746,6 +761,7 @@ pub(crate) fn split_divider(s: &App, _t: &tok::Theme, axis: crate::app::SplitAxi
 
 /// The rendered Markdown preview, one widget per heading section so scrolling and caching stay
 /// incremental.
+/// Markdown 渲染预览窗格：把 `s.preview_blocks`（预先按 0.18s 节流算好的分段 Markdown 字符串数组）逐段用 Rune 的 `Markdown` 组件渲染成排版好的富文本（支持文本选择与横向滚动），外层套 Modern/Classic/毛玻璃三种面板容器。
 pub(crate) fn preview_pane(s: &App, k: &Kit, t: &tok::Theme, height: f32, frac: f32) -> El {
     let blocks = if s.preview_doc == s.active { s.preview_blocks.clone() } else { Vec::new() };
     let sf = s.surface_style();
@@ -790,6 +806,8 @@ pub(crate) fn preview_pane(s: &App, k: &Kit, t: &tok::Theme, height: f32, frac: 
 }
 
 /// LSP overlays rendered under the editor area: completion popup, hover card, signature help.
+/// LSP 三种「跟随光标的小浮窗」渲染器：**补全列表**（`s.completions`，含左侧补全列表 + 右侧当前项详情/文档预览，每项按 LSP `kind` 显示 `ƒ`函数/`C`类/`v`变量/`k`关键字等图标字母，点击某行直接 `accept_completion(i)` 接受补全）、**悬停提示**（`s.hover`）与**参数签名帮助**（`s.signature`）。
+/// 列表窗口化（虚拟滚动简化版）：补全列表最多只渲染当前选中项周围 `start = index - 6` 起的 12 行，即使有上千个候选也不会一次画上千行控件拖慢帧率。
 pub(crate) fn lsp_overlay(s: &App, t: &tok::Theme, anchor: Option<(f32, f32, f32)>, area_w: f32, area_h: f32) -> El {
     if let Some(cs) = &s.completions {
         let p = s.palette_colors();
@@ -911,6 +929,7 @@ pub(crate) fn lsp_overlay(s: &App, t: &tok::Theme, anchor: Option<(f32, f32, f32
     el().w(0.0).h(0.0)
 }
 
+/// 光标跟随浮窗的智能定位函数：若拿到了光标锚点 `(x, y, 行顶top)`，优先把浮窗放在光标下方 `y` 处；如果浮窗高度 `height_hint` 会超出编辑器区域下边界（`y + height_hint + 8 > area_h`），**自动翻到光标上方** `(top - height_hint - 4)`！同时 `x` 夹紧在 `[8, area_w - width - 8]` 内，保证靠右打字时补全框不会伸出屏幕右边缘被裁掉。
 fn anchor_panel(panel: El, anchor: Option<(f32, f32, f32)>, height_hint: f32, width: f32, area_w: f32, area_h: f32) -> El {
     if let Some((x, y, top)) = anchor {
         let x = x.clamp(8.0, (area_w - width - 8.0).max(8.0));
