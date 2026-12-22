@@ -3,6 +3,11 @@
 //!
 //! The file format is deliberately small: top-level `key = value` pairs plus `[keys]` and `[lsp]`
 //! tables. Unknown keys are ignored; a missing or broken file means defaults.
+//!
+//! 中文模块导读（配置模型与 TOML 无损读写）：
+//! - 两大职责分离：① `Config::parse` 把 TOML 文本解析成内存强类型 `Config`（带大量合理默认值和兼容别名）；② 一组 `set_*` 纯函数在**原始文本**上做行级改写，保留用户手写的注释、其他键和表格布局。
+//! - 为什么不直接上通用 TOML 反序列化器一把梭？因为用户改设置（如点一下按钮）后写回 `config.toml` 时，如果用 serde 重新序列化整个 struct，用户原来精心写的注释和排版会全部消失！
+//! - 配置路径优先级：`LIDITOR_CONFIG` 环境变量 → 便携模式 `<exe同级>/data/config.toml` → `~/.config/liditor/config.toml`（若不存在再兼容读取 0.2.x 旧路径 `~/.config/editor-lite/`）。
 
 use std::path::{Path, PathBuf};
 
@@ -349,6 +354,7 @@ impl UiDensity {
 
 /// One `[lsp]` entry: the language or extension key and the command line to run.
 #[derive(Clone, Debug, PartialEq, Eq)]
+/// `[lsp]` 表中的一条自定义语言服务器配置：`key` 是语言名或扩展名（如 `rust` 或 `.py`），`program` 是可执行文件（特殊值 `"off"` 表示显式禁用该语言 LSP），`args` 是启动参数。
 pub struct LspEntry {
     pub key: String,
     pub program: String,
@@ -359,6 +365,7 @@ pub struct LspEntry {
 pub const MONO_NAMES: [&str; 9] = ["system", "dejavu", "liberation", "noto", "lmmono", "jetbrains", "fira", "cascadia", "sfmono"];
 
 #[derive(Clone, Debug, PartialEq)]
+/// 全局配置主结构体（对应 `config.toml` 的所有键）。绝大多数字段带默认值；改 UI 设置时通过 `set_top_level` / `set_key_override` / `set_lsp_entry` 单点写回 TOML 文件。
 pub struct Config {
     /// Last selected built-in theme (legacy/fallback; the active look resolves from `color_mode`).
     pub theme: ThemeChoice,
@@ -526,6 +533,7 @@ pub fn env_any(names: &[&str]) -> Option<String> {
 /// otherwise a `data` directory beside the executable when one exists. While this is `Some`,
 /// config, themes, session, backups, history and `diag.log` all live inside it and nothing is
 /// read from or written to the user profile.
+/// 探测便携数据目录：优先看环境变量 `LIDITOR_DATA`（兼容旧 `EDITOR_DATA`），否则若可执行文件同级存在 `data/` 目录就用它——便携模式下所有配置/会话/主题/备份都收进 `data`，绝不污染系统用户目录。
 pub fn portable_data_dir() -> Option<PathBuf> {
     if let Some(p) = env_any(&["LIDITOR_DATA", "EDITOR_DATA"]) {
         return Some(PathBuf::from(p));
@@ -540,6 +548,7 @@ fn data_dir_beside(exe: &Path) -> Option<PathBuf> {
     dir.is_dir().then_some(dir)
 }
 
+/// 纯函数式的配置路径决策（把 `data` 目录和环境覆盖路径作为参数传入，方便单测不污染真实环境变量）。
 fn config_path_for(data: Option<&Path>, override_path: Option<PathBuf>, home: &str) -> PathBuf {
     if let Some(p) = override_path {
         return p;
@@ -599,12 +608,16 @@ pub fn legacy_fallback_allowed() -> bool {
 
 impl Config {
     /// Parse config text. Pure, so the format is unit-testable without touching the disk.
+    /// 把 TOML 文本解析为 `Config`（纯函数，不碰磁盘）。
+    /// 实现方式是轻量的行级状态机：跟踪当前 `[section]` 表头，`strip_comment` 去掉引号外的 `#` 注释，再按 `key = value` 分支匹配各字段并做类型/范围收敛（如透明度夹在合理区间）。
+    /// 容错理念：解析配置绝不能因为某一行写错就 panic 或整体报废，单个未知/非法值回退默认值即可。
     pub fn parse(raw: &str) -> Config {
         let mut c = Config::default();
         let mut section = "";
         let mut saw_color_keys = false;
         let mut saw_theme = false;
         for line in raw.lines() {
+            // 先剥离行尾注释（注意引号字符串里的 `#` 不算注释，见 `strip_comment` 状态机）。
             let line = strip_comment(line).trim();
             if line.is_empty() {
                 continue;
@@ -765,6 +778,7 @@ impl Config {
 
     /// Load the config file, falling back to the 0.2.x location when the new file is absent
     /// (not in portable mode, where the user profile is never consulted).
+    /// 从磁盘加载配置：优先读 `config_path()`，读不到且非便携模式时回退旧版 0.2.x 路径；都读不到则用 `Config::default()` 全新默认配置启动。
     pub fn load() -> Config {
         let path = config_path();
         let raw = std::fs::read_to_string(&path).or_else(|e| {
@@ -783,6 +797,10 @@ impl Config {
     /// The `[lsp]` entry for a language. `None` means "no entry, use built-in candidates";
     /// `Some(None)` means `off`; `Some(Some(cmd))` is the command line to run. The key may be
     /// the language name, one of its extensions, or an extension with a leading dot.
+    /// 查询某语言的 `[lsp]` 自定义命令。返回 `Option<Option<...>>` 三层语义要分清：
+    /// - 外层 `None`：配置里没写这条语言 → 用内置默认候选命令。
+    /// - 外层 `Some` 且内层 `None`：用户写了 `key = "off"` → 显式关闭该语言 LSP。
+    /// - `Some(Some((program, args)))`：用户指定了具体的启动程序与参数。
     pub fn lsp_entry(&self, lang: &str, ext: &str, lang_exts: &[&str]) -> Option<Option<(String, Vec<String>)>> {
         let hit = self.lsp.iter().find(|e| {
             let k = e.key.trim_start_matches('.');
@@ -806,6 +824,7 @@ fn config_raw() -> String {
     std::fs::read_to_string(config_path()).unwrap_or_default()
 }
 
+/// 内部落盘辅助：统一走原子写 `write_bytes_atomic`，失败只在 stderr 打印日志而不 panic。
 fn write_config_text(text: &str) {
     let path = config_path();
     if let Err(e) = crate::encoding::write_bytes_atomic(&path, text.as_bytes()) {
@@ -821,6 +840,7 @@ pub fn update_lang_line(raw: &str, lang: Language) -> String {
 /// Sanity-check the simple TOML subset `Config::parse` understands: only comments, `[section]`
 /// headers and `key = value` lines, with no duplicate key in the same table. Returns a human-readable
 /// reason on the first problem. Used to keep shipped README / default-config examples copy-pasteable.
+/// 校验 TOML 子集合法性（注释、`[表头]`、`key = value` 且同表内键不重复）。用于单元测试自动验证 README 里的示例 TOML 可以原样复制使用（这也是 Windows CRLF 测试的由来）。
 pub fn validate_simple_toml(raw: &str) -> Result<(), String> {
     let mut seen = std::collections::HashSet::new();
     let mut section = String::new();
@@ -855,12 +875,14 @@ pub fn validate_simple_toml(raw: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// TOML 行注释剥离小状态机：跟踪当前是否处于 `"..."` 或 `'...'` 引号内（含 `\"` 转义判断），只有引号外的 `#` 才视为注释起点。
 fn strip_comment(line: &str) -> &str {
     // A `#` starts a comment unless it is inside quotes (and, in basic strings, not escaped).
     let mut quote: Option<char> = None;
     let mut escaped = false;
     for (i, c) in line.char_indices() {
         if let Some(q) = quote {
+            // 只有双引号字符串里 `\` 才是转义符；单引号 literal string 里反斜杠是纯字面量，这是 TOML 规范细节。
             if q == '"' {
                 if escaped {
                     escaped = false;
@@ -886,6 +908,7 @@ fn strip_comment(line: &str) -> &str {
 }
 
 /// Find the `=` separating a TOML key from its value (ignoring `=` inside quoted keys/values).
+/// 找到 key 与 value 之间的第一个 `=` 分隔符；若 `=` 出现在带引号的键或值内部（如 URL 参数）则忽略。
 fn split_key_value(line: &str) -> Option<(&str, &str)> {
     let mut quote: Option<char> = None;
     let mut escaped = false;
@@ -941,6 +964,9 @@ fn read_hex_escape(it: &mut std::iter::Peekable<std::str::Chars<'_>>, digits: us
 /// Decode a TOML value/key string: `"..."` with standard escapes (lenient on unknown escapes so stray
 /// Windows backslashes survive), `'...'` literal strings, or bare unquoted values. Exact inverse of
 /// [`quote_toml_value`].
+/// 把 TOML 字符串值解码回原始 Rust 字符串（`quote_toml_value` 的精确逆运算）。
+/// 三种形式：单引号 `'...'` 原样返回；双引号 `"..."` 处理 `\n`/`\t`/`\uXXXX` 等转义；裸值（无引号）原样去空白。
+/// Windows 友好特例：检测到手写的盘符路径如 `"C:\new_tools"`（冒号后单反斜杠而非双反斜杠）时，保留 `\n`/`\t` 为字面路径分隔符而不转成换行符/制表符——专治手写 Windows 路径踩坑！
 fn unquote_toml_string(raw: &str) -> String {
     let t = raw.trim();
     if t.len() >= 2 && t.starts_with('\'') && t.ends_with('\'') {
@@ -953,6 +979,7 @@ fn unquote_toml_string(raw: &str) -> String {
         // Strings produced by `quote_toml_value` double their backslashes (`"C:\\..."`) and use the
         // standard TOML escape path below, keeping quote/unquote an exact inverse.
         let b = inner.as_bytes();
+        // Windows 盘符路径启发式：`X:\` 且第 4 个字符不是第二个反斜杠（排除标准转义写法 `X:\\`）时进入路径保护分支。
         if b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\' && b.get(3) != Some(&b'\\') {
             let mut out = String::with_capacity(inner.len());
             let mut it = inner.chars().peekable();
@@ -1005,6 +1032,8 @@ fn unquote_toml_string(raw: &str) -> String {
 /// - Inside double quotes, `\"` yields `"` and other backslashes (e.g. `C:\tools`) stay literal.
 /// - Outside quotes, a backslash escapes whitespace or quotes (`/opt/my\ tool/app`), otherwise stays literal.
 /// - Unterminated quotes are accepted leniently so partially typed settings still parse.
+/// 把一行类 shell 命令字符串拆成参数列表（用于 `[lsp]` 配置如 `clangd --background-index` 或带空格路径 `"C:\Program Files\...\server.exe"`）。
+/// 规则：空白分词；单/双引号把空格包进一个 token 且去掉外层引号；双引号内 `\"` 还原为 `"` 但其他反斜杠保留（保护 `C:\tools`）；引号外 `\ ` 转义空格；未闭合引号宽容解析。
 pub fn split_command_line(s: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
@@ -1063,6 +1092,7 @@ pub fn split_command_line(s: &str) -> Vec<String> {
 }
 
 /// Canonical form of a key combo matching `key_matches` semantics (`Ctrl+Shift+S`, case/spacing aliases).
+/// 把快捷键组合串规范化成小写 `+` 连接的标准形式（如 `Ctrl + Shift + Escape` → `ctrl+shift+esc`），让 `[keys]` 去重比较不受大小写和空格影响。
 pub fn normalize_combo(combo: &str) -> String {
     combo
         .split('+')
@@ -1103,6 +1133,8 @@ pub fn sibling_backups_dir(session_file: &Path) -> PathBuf {
 /// Return `raw` with the top-level `key = "value"` line set, preserving comments, other keys
 /// and every table (`[keys]`, `[lsp]`, …). A missing key is appended at the end of the
 /// top-level section (or at the end of the file when there are no tables before it).
+/// 改单个顶层配置键的核心纯函数：只替换或插入顶层那一行 `key = "value"`，**原样保留其他所有行、注释、空行和 `[table]` 表格**。
+/// 边界细节：TOML 规范规定所有 `key = value` 若出现在第一个 `[table]` 之后就属于那个 table 了！所以新键若不存在，必须插在第一个 `[table]` 表头**之前**（顶部顶层区），而不是无脑追加到文件末尾——这是 Wave 2 专门修过并加测试锁住的点。
 pub fn set_top_level(raw: &str, key: &str, value: &str) -> String {
     let rendered = format!("{key} = {}", quote_toml_value(value));
     let mut out = String::new();
@@ -1112,6 +1144,7 @@ pub fn set_top_level(raw: &str, key: &str, value: &str) -> String {
     for line in raw.lines() {
         let clean = strip_comment(line).trim();
         if clean.starts_with('[') && clean.ends_with(']') && clean.len() >= 2 {
+            // 遇到第一个 `[table]` 表头且顶层还没写过目标键：立即把新键插在表头之前，确保它属于顶层而不是误入 `[table]`。
             if section.is_empty() && !found && !inserted {
                 out.push_str(&rendered);
                 out.push('\n');
@@ -1126,6 +1159,7 @@ pub fn set_top_level(raw: &str, key: &str, value: &str) -> String {
             if let Some((k, _)) = split_key_value(clean) {
                 let k = unquote_toml_string(k);
                 if k == key {
+                    // 若顶层已存在同名键但出现重复行，只保留第一处替换结果，多余的旧行直接丢弃（去重）。
                     if !found {
                         out.push_str(&rendered);
                         out.push('\n');
@@ -1153,6 +1187,8 @@ pub fn save_value(key: &str, value: &str) {
 /// Return `raw` with a `[keys]` entry added or replaced: any previous override for `action` is
 /// dropped and `combo = "action"` is inserted right after the `[keys]` header (creating the
 /// table when absent). Other tables and comments are preserved.
+/// 设置或覆盖 `[keys]` 快捷键绑定：先扫一遍 `[keys]` 区，删掉「同一动作 `action` 的旧绑定」以及「同一快捷键组合（规范化后相等）的冲突绑定」，再把新 `combo = "action"` 插到 `[keys]` 表头正下方。
+/// 为什么连 combo 相同的也要删？TOML 同一表内不允许重复键；而且旧快捷键若指向别的命令会抢占新绑定。
 pub fn set_key_override(raw: &str, combo: &str, action: &str) -> String {
     let mut lines: Vec<String> = raw.lines().map(str::to_string).collect();
     // Drop existing overrides for this action AND for this combo so [keys] never holds duplicate keys
@@ -1197,6 +1233,7 @@ pub fn set_key_override(raw: &str, combo: &str, action: &str) -> String {
 }
 
 /// Remove any `[keys]` override for `action`.
+/// 从 `[keys]` 中删除指向指定 `action` 的所有行（恢复默认快捷键），其余内容不动。
 pub fn remove_key_override(raw: &str, action: &str) -> String {
     let mut out = String::new();
     let mut section = String::new();
@@ -1243,6 +1280,8 @@ fn lsp_key_render(key: &str) -> String {
 /// Render `v` as a valid TOML basic string using standard escapes so that
 /// `unquote_toml_string(quote_toml_value(v)) == v` holds for every string (Windows paths, quotes,
 /// backslashes, newlines and control characters alike), never swapping `"` for `'` or emitting bad TOML.
+/// 把任意 Rust 字符串编码成合法 TOML 双引号基本字符串：转义 `"`、`\`、换行、制表符及所有 `< 0x20` 控制字符。
+/// 不变量保证（有单测覆盖）：`unquote_toml_string(quote_toml_value(v)) == v` 对任意字符串恒成立（可逆往返）。
 fn quote_toml_value(v: &str) -> String {
     let mut out = String::with_capacity(v.len() + 2);
     out.push('"');
@@ -1269,6 +1308,8 @@ fn quote_toml_value(v: &str) -> String {
 /// is `None`. Other entries in `[lsp]`, every other table and all comments are preserved; the
 /// `[lsp]` table is appended when absent. Matching ignores a leading dot and ASCII case, just
 /// like [`Config::lsp_entry`].
+/// 修改或删除 `[lsp]` 表中的一条语言服务器命令（如设置 Rust 语言服务器路径，或传 `None` 删除该条）。
+/// 匹配键时忽略前导 `.` 和大小写（所以 `.rs` 与 `rs` 视为同一条）；更新后插在原 `[lsp]` 表最后一行非空行之后；若文件原本没有 `[lsp]` 表则在文件末尾新建一个。
 pub fn set_lsp_entry(raw: &str, key: &str, command: Option<&str>) -> String {
     let key = key.trim().trim_start_matches('.');
     if key.is_empty() {
