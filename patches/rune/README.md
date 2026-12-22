@@ -1,5 +1,7 @@
 # Rune 补丁（固定 rev `f118ed6f0aa1920ee2f3f773f9ad4f600658bff9`）
 
+语言 / Language：[简体中文](./README.md)（当前） | [English](./README.en.md)
+
 Liditor 以路径依赖使用同级 `../rune` 检出。对 Rune 的最小改动集中在本目录，作为 `git apply`
 可用的补丁保存，由 `scripts/apply-rune-patches.sh` 应用到 `../rune`（本地与 CI 相同），不依赖
 手工修改。升级 Rune rev 时若补丁上下文不再匹配，脚本会明确报错而不是静默跳过。

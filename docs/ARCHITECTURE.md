@@ -1,5 +1,7 @@
 # Liditor 架构与平台复盘
 
+> 语言 / Language：[简体中文](./ARCHITECTURE.md)（当前） | [English](./ARCHITECTURE.en.md)
+
 > 面向后续维护者：模块边界、运行时模型、跨平台踩坑记录与扩展指引。与 `README.md` 的功能说明互补，
 > 重点回答“代码为什么这样分层”和“改一个功能应该落在哪里”。
 
@@ -67,7 +69,7 @@ Windows 上都只需秒级；所有与渲染相关的验证走无头冒烟（`te
 
 - `StyleChoice::{Modern,Classic}` 决定 `theme::surface(style)` 的圆角/模糊/阴影 token；视图读取
   `s.surface_style()` / `s.glass_on()` / `s.palette_colors()` 而不直接判断主题枚举。
-- 磨砂默认按平台开启（Windows 默认关闭）；每帧在 `view()` 开头用 `Cx::renderer_kind()` 同步
+- 磨砂默认开启（0.4.3 起全平台默认 `glass_effects = true`），并受每帧渲染后端门控；每帧在 `view()` 开头用 `Cx::renderer_kind()` 同步
   `App.renderer_cpu`，CPU 渲染（未接管 GPU 的 CPU-first 阶段或软件适配器）时 `glass_on()` 返回
   false，避免带淡入层的 `backdrop_blur` 触发 `NeedsGpu::BackdropBlur` 把窗口交给 lavapipe/WARP；
   硬件 GPU 接管后自动恢复。`LIDITOR_GLASS=on/off` 可强制覆盖（`on` 时即使 CPU 渲染也绘制磨砂，供截图/检查）。
@@ -90,9 +92,10 @@ Linux CI 一直通过后，Windows 作业首次运行仍暴露了四类问题；
 | 每帧弹出控制台窗口 | Windows 子系统下 `Command::new` 会创建控制台 | `liditor-core::process::hidden_command` 统一加 `CREATE_NO_WINDOW`（保持 `forbid(unsafe_code)`） |
 | Git 状态卡住 UI | 同步 `Command::output()` 在慢盘/大仓库阻塞事件循环 | `git_worker` 后台线程 + inflight 去重 + 非仓库退避 |
 | 真实仓库单测失败 | Git for Windows 默认 `core.autocrlf=true` 改写行尾 | 测试夹具显式 `core.autocrlf=false`；路径比较用归一化后的 POSIX 相对路径 |
-| URI 往返测试失败 | 回退分支把路径中的字面 `%20` 当成转义解码 | 抽出 `encode_uri_path`，回退只编码不解码；`normalize_uri_key` 统一盘符/`%3A`/`\\?\` |
+| URI 往返测试失败 / 重命名后打不开缓冲区对应关系 | 回退分支把路径中的字面 `%20` 当转义解码；Windows 8.3 短路径（`RUNNER~1`）或符号链接/junction 别名使原始路径与规范 URI 不一致，且文件移走后无法再 canonicalize | `encode_uri_path` 回退只编码不解码；`normalize_uri_key` 统一盘符/`%3A`/`\\?\`；在移动/删除**前**先算好规范 URI 键并通过 `doc_index_for_uri` 匹配 |
 | 配置/状态写到启动目录 | Windows 不设 `HOME` | 路径解析回退 `USERPROFILE`；便携策略后续以可执行文件旁 `data/` 为准 |
 | 平台相关单测结论不同 | 默认值本身按平台区分（磨砂、字体栈） | 测试断言与平台策略一致（`!cfg!(windows)`），或仅断言不变量 |
+| README 单测在 Windows 检出失败 | Windows `core.autocrlf=true` 把 `README.md` 换成 CRLF 换行，按 LF 匹配 TOML 代码块围栏时扫描得到 0 个代码块 | 扫描代码块前先 `.replace("\r\n", "\n")` 统一换行 |
 
 经验：
 
