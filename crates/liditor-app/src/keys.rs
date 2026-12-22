@@ -1,6 +1,10 @@
 //! Key matching and dispatch. App-level shortcuts share the command ids from
 //! `liditor_ui::commands`, user overrides from `[keys]` run first, and the editor's own callback
 //! handles keys that Rune's text field would otherwise consume (`Alt+Left/Right/Up/Down`).
+//!
+//! 中文模块导读（键盘输入的第一道分发中心：决定按下的键是「打字」「弹窗导航」还是「编辑器命令」）：
+//! - 背景知识：Rune 框架对按键有两条派发路径——① 全局窗口回调 `keys::on_key`（本文件，焦点不在普通文本框或未被文本框消费时触发）；② 编辑器文本框自己的按键回调 `keys::editor_key`（编辑器聚焦时，Rune 先把 ↑↓/Enter 等键交给文本框，因此补全列表上下选择、回车接受**必须**在 `editor_overlay_key` 里拦截，否则按 ↑ 就变成移动光标了！）。
+//! - `on_key` 里注释标了 `// 0.` 到 `// 8.` 的优先级顺序，顺序就是语义：按键录制器 → 菜单 Escape → 用户自定义 `[keys]` 覆盖 → 各类浮层 Escape 关闭 → 编辑器浮层键 → Tab 软缩进 → Vim 模式状态机 → F1/F2/F8/F12 功能键 → Ctrl/Alt 组合键。
 
 use rune::{Key, KeyEvent, Tx};
 
@@ -10,6 +14,7 @@ use crate::search_ops::{Palette, Search};
 use crate::vim_ops::VimMode;
 
 /// True when a key event matches a shortcut string like `"Ctrl+Shift+P"`.
+/// 判断一个 `KeyEvent` 是否匹配形如 `"Ctrl+Shift+P"` 的快捷键字符串：解析修饰键集合（ctrl/shift/alt）并精确比对 `mods`（多按了 Shift 都不会误触不带 Shift 的快捷键），按键名做大小写与别名归一（`esc`/`escape`、`enter`/`return`、空格映射为 `space`）。
 pub(crate) fn key_matches(e: &KeyEvent, combo: &str) -> bool {
     let mut want = combo.split('+').map(|p| p.trim().to_ascii_lowercase()).collect::<Vec<_>>();
     let key = want.pop().unwrap_or_default();
@@ -38,6 +43,7 @@ pub(crate) fn key_matches(e: &KeyEvent, combo: &str) -> bool {
         "enter" => key == "enter" || key == "return",
         _ => key == name,
     };
+    // 修饰键严格相等判断：要求按下的修饰键集合与快捷键声明**一模一样**（比如配了 `Ctrl+P`，用户按 `Ctrl+Shift+P` 时这里必须为 false，不会抢后面的命令面板快捷键）。
     named && e.mods.ctrl == ctrl && e.mods.shift == shift && e.mods.alt == alt
 }
 
@@ -49,6 +55,7 @@ fn ctrl_char(e: &KeyEvent, ch: char) -> bool {
 
 /// A text input owns the keyboard: the `:` line, find/replace, project search, the palette,
 /// go-to-line, save-as, the file-tree prompts and the rename prompt.
+/// 判断键盘当前是否归「浮层输入框」所有（`:` 命令行、查找替换、全局搜索、命令面板、跳行、另存为、文件树新建/重命名、重命名符号输入框任一存在即为真）。一旦为真，Vim 普通模式、Tab 缩进等编辑器快捷键全部让路，保证打字不被 Vim 截胡！
 pub(crate) fn typing_in_overlay(s: &App) -> bool {
     s.ex.is_some()
         || s.find.is_some()
@@ -66,6 +73,7 @@ fn open_palette(s: &mut App, tx: &mut Tx, commands: bool) {
 }
 
 /// Build a `"Ctrl+Shift+P"`-style combo from a key event, for the keybinding recorder.
+/// 把按键事件反向格式化回 `"Ctrl+Shift+P"` 字符串，用于「键盘映射」设置页里的按键录制功能（用户在界面上按一下想绑定的组合键，直接记录成配置文本）。
 pub(crate) fn combo_of(e: &KeyEvent) -> Option<String> {
     let name = match &e.key {
         Key::Text(t) if t == " " => "Space".to_string(),
@@ -97,7 +105,9 @@ pub(crate) fn combo_of(e: &KeyEvent) -> Option<String> {
     Some(parts.join("+"))
 }
 
+/// 全局窗口按键处理器：按文件内编号注释的严格优先级逐关匹配，任何一关返回 `true` 表示「此键已消费，框架不再继续往下传」；全部都不匹配时返回 `false` 交还给 Rune 默认处理（比如普通字符输入）。
 pub(crate) fn on_key(s: &mut App, e: &KeyEvent, tx: &mut Tx) -> bool {
+    // 第 0 关「按键录制」优先级最高：用户在设置页点了「录制快捷键」后，下一次按键无条件归录制器使用（Esc 取消，其余记为组合键写入配置），不能被已绑定的同名快捷键拦截。
     // 0. The keybinding recorder owns the next chord (Esc cancels).
     if let Some(idx) = s.key_record {
         if matches!(e.key, Key::Escape) {
@@ -118,6 +128,7 @@ pub(crate) fn on_key(s: &mut App, e: &KeyEvent, tx: &mut Tx) -> bool {
         s.menu = None;
         return true;
     }
+    // 第 2 关「用户自定义键位」优先于所有内置快捷键（包括 Ctrl+S、F 系列和 Vim）：这样高级用户可以按自己习惯把任意功能绑成顺手的组合键。
     // 2. User key overrides from `config.toml` `[keys]`.
     let mut custom = None;
     for (combo, action) in &s.config.keys {
@@ -207,9 +218,11 @@ pub(crate) fn on_key(s: &mut App, e: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
     }
+    // 编辑器浮层键优先：补全弹窗打开时 ↑↓/Enter/Tab/Esc 优先用于选择补全项，引用位置列表打开时用于上下选择并回车跳转，不能被当成普通移动光标或换行。
     if editor_overlay_key(s, e, tx) {
         return true;
     }
+    // Tab 键分流：只在「不在任何浮层输入框里 + （非 Vim 模式 或 Vim 插入模式）」时才当作代码缩进 `insert_soft_tab` / `unindent_current_line`；否则 Tab 可用于焦点切换或 Vim 命令。
     // 5. Soft tabs (Tab / Shift+Tab) in the editor, never in overlays or Vim normal mode.
     if matches!(e.key, Key::Tab) && !e.mods.ctrl && !e.mods.alt && !typing_in_overlay(s) && (!s.vim || s.vim_mode == VimMode::Insert) && !matches!(e.mods.shift, _ if s.menu.is_some()) {
         if !e.mods.shift {
@@ -219,6 +232,7 @@ pub(crate) fn on_key(s: &mut App, e: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return true;
     }
+    // Vim 状态机接管：开启 Vim 模式且不在浮层输入框时，把键事件交给 `vim_ops.rs` 的 `vim_cmd`（处理 Normal/Visual 模式的移动、operator-pending 操作符、计数前缀等）。
     // 6. Vim normal/visual mode.
     if s.vim && !typing_in_overlay(s) && s.vim_cmd(e, tx) {
         return true;
@@ -329,6 +343,7 @@ pub(crate) fn on_key(s: &mut App, e: &KeyEvent, tx: &mut Tx) -> bool {
         }
     }
     if e.mods.ctrl || e.mods.cmd {
+        // Ctrl 组合键分支里**先判断带 Shift 的组合（如 Ctrl+Shift+P、Ctrl+Shift+S、Ctrl+Shift+F）再判断不带 Shift 的（Ctrl+P、Ctrl+S、Ctrl+F）**，否则按 Ctrl+Shift+P 会先命中 `Ctrl+P` 分支变成「快速打开文件」而不是命令面板！
         // Ctrl+Shift combos first, so they never fall into their unshifted siblings.
         if ctrl_char(e, 'p') && e.mods.shift {
             open_palette(s, tx, true);
@@ -497,6 +512,8 @@ pub(crate) fn on_key(s: &mut App, e: &KeyEvent, tx: &mut Tx) -> bool {
 /// Rune routes keys to the focused text input before falling back to `App::on_key`. With the
 /// editor focused (the normal case for LSP completions, reference lists and code actions),
 /// `Up`/`Down` move the caret and `Enter` inserts a newline unless `editor_key` handles them here.
+/// 编辑器聚焦时的「浮层优先键」拦截器（既被 `on_key` 调用，也被编辑器控件的 `editor_key` 回调最开头调用）：
+/// 解决的核心问题：当代码编辑器有焦点时，Rune 默认会把 ↑/↓/Enter 直接交给文本缓冲区移动光标或插入换行；而补全弹窗、引用列表、代码操作菜单浮在编辑器上方时，用户按 ↑↓/Enter 明明是想**操作弹窗**。所以这里在文本框动作发生前抢先匹配并 `return true` 消费掉。
 pub(crate) fn editor_overlay_key(s: &mut App, e: &KeyEvent, tx: &mut Tx) -> bool {
     // Lists driven by the mouse also answer Enter/Up/Down so they stay keyboard reachable.
     if s.locations.is_some() {

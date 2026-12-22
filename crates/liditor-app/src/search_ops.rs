@@ -1,4 +1,9 @@
 //! Find/replace, project search, quick open and the command palette.
+//!
+//! 中文模块导读（搜索与导航三件套：顶部快速打开/命令面板 `Palette`、文件内查找替换 `Find`、跨文件项目搜索与批量替换 `Search`）：
+//! - 命令面板是一个输入框撑起六种模式（`PaletteMode`），看 `input` 第一个字符决定当前模式：无前缀=搜文件、`>`=命令面板、`:`=跳转到行（支持 `行:列`）、`@`=当前文件符号、`#`=全工作区符号、`?`=帮助。
+//! - 项目全局搜索使用**后台线程 + 原子取消标志 + mpsc 非阻塞轮询**的标准异步模式：每敲一个字符重搜时会取消旧线程（`AtomicBool` 取消令牌），主线程在 `poll` 里调 `poll_search` 用 `try_recv()` 收进度和最终结果，UI 全程不卡。
+//! - Wave 3 安全重构重点：跨文件替换「预览」与「真正执行」共用同一套数据源函数 `replace_source_text`（保证你看到的预览就是实际会改的内容），并且区分「已打开缓冲区」（改内存、保留 dirty、合并一次撤销、同步 LSP）与「未打开文件」（磁盘读字节、保护编码 `lossy` 拒绝、原 EOL/BOM/编码原子写回）两条路径。
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -17,6 +22,7 @@ use crate::files::pretty;
 
 /// Command / quick-open overlay. The first character of the input selects the mode, like VS Code:
 /// `>` commands, `:` line, `@` file symbols, `#` workspace symbols, `?` help.
+/// 快速打开 / 命令面板状态：`input` 是输入框自己的文本缓冲区，`index` 是当前高亮候选下标；模式由输入框首字符动态推导（改第一个字符就自动切换模式）。
 pub(crate) struct Palette {
     pub input: TextEdit,
     pub index: usize,
@@ -45,6 +51,7 @@ impl Palette {
         Palette { input, index: 0 }
     }
 
+    /// 按输入框第一个非空字符判定面板模式：`>` 命令、`:` 跳行、`@` 文件内符号、`#` 工作区符号、`?` 帮助，其余都是按文件名模糊搜索。
     pub(crate) fn mode(&self) -> PaletteMode {
         match self.input.text.trim_start().chars().next() {
             Some('>') => PaletteMode::Commands,
@@ -57,6 +64,7 @@ impl Palette {
     }
 
     /// The query without its mode prefix.
+    /// 提取去掉前缀符号（`>`/`:`/`@`/`#`/`?`）和首尾空白后的纯查询词。
     pub(crate) fn query(&self) -> &str {
         let t = self.input.text.trim_start();
         match t.chars().next() {
@@ -124,6 +132,7 @@ pub(crate) struct Hit {
     pub text: String,
 }
 
+/// 跨文件搜索面板状态：关键词 `input`、包含 glob `include`、排除 glob `exclude`、替换框 `replace`、选项（大小写/全词/正则）、已搜到的命中列表 `hits`，以及后台搜索任务句柄 `job`（含取消令牌 `cancel` 和接收结果的 channel `rx`）。
 pub(crate) struct Search {
     pub input: TextEdit,
     pub include: TextEdit,
@@ -202,6 +211,8 @@ impl App {
 
     /// Commands whose Chinese or English label (or id) fuzzy-matches the query; recently used
     /// commands float to the top when the query is empty.
+    /// 命令面板模糊搜索与打分排序算法：
+    /// 对每个内置命令同时拿「英文 ID、中文名、英文名」三个字符串用 `fuzzy_score`（来自 `liditor_core::search`）算模糊匹配分，取三者最高分；**前缀命中额外加 80 分并减长度惩罚**（输入 `sa` 时 `save` 排在大串名字前面）；再加上**最近使用奖励分** `recent_bonus`（最近执行过的命令最高加 400 分），最后按分数降序、ID 字典序稳定排序。
     pub(crate) fn palette_command_hits(&self) -> Vec<&'static CommandDef> {
         let Some(p) = &self.palette else { return Vec::new() };
         let query = p.query().trim().to_lowercase();
@@ -223,6 +234,7 @@ impl App {
                     .iter()
                     .filter_map(|hay| {
                         let len = hay.chars().count() as i64;
+                        // `fuzzy_score` 支持不连续子序列匹配（如输入 `tos` 能匹配 `toggle surface style`），并返回字符匹配位置供 UI 把匹配到的字母高亮显示。
                         fuzzy_score(&query, hay).map(|(s, _)| {
                             if hay.to_lowercase().starts_with(&query) {
                                 // Prefix matches win, and among them the shortest label is first.
@@ -241,6 +253,7 @@ impl App {
     }
 
     /// Files whose relative path fuzzy-matches the query, best first.
+    /// 按文件名快速打开候选：对工作区文件列表里每个文件的相对路径跑 `fuzzy_score`，按分数降序排列并只保留前 200 条（保证超大仓库下面板滚动流畅）。
     pub(crate) fn palette_file_hits(&self) -> Vec<(PathBuf, Vec<usize>, i64)> {
         let Some(p) = &self.palette else { return Vec::new() };
         let q = p.query().trim();
@@ -270,6 +283,7 @@ impl App {
     }
 
     /// Parse `:line` / `:line:col` into 1-based `(line, col)`.
+    /// 解析 `:12:5` 跳行语法：按冒号拆出 1 起行号和可选列号（列默认 1），用 `.max(1)` 保证不小于 1，解析失败返回 `None` 不跳转。
     pub(crate) fn palette_line_target(&self) -> Option<(usize, usize)> {
         let p = self.palette.as_ref()?;
         if p.mode() != PaletteMode::Line {
@@ -285,6 +299,7 @@ impl App {
         Some((line.max(1), col.max(1)))
     }
 
+    /// 面板输入内容每次变化时调用：把选中下标 `index` 重置回 0（防列表变短后选中下标越界），若当前是 `#` 工作区符号模式且查询非空则发 LSP `workspace/symbol` 请求异步更新候选。
     pub(crate) fn palette_changed(&mut self) {
         if let Some(p) = &mut self.palette {
             p.index = 0;
@@ -299,6 +314,7 @@ impl App {
     }
 
     /// Run whatever the palette row `i` stands for.
+    /// 命令面板回车确认：按当前 `mode` 分发——命令模式设置 `self.pending_command = Some(id)` 交给下一帧 `poll` 统一执行（先关面板再执行，避免执行命令时又弹窗冲突）、文件模式 `open`、跳行模式 `goto_line_col`、工作区符号模式解析 URI 调 `open_location` 压入导航历史栈。
     pub(crate) fn palette_accept(&mut self, i: usize, tx: &mut Tx) {
         let Some(p) = &self.palette else { return };
         let mode = p.mode();
@@ -376,6 +392,7 @@ impl App {
         tx.focus("find-input", false);
     }
 
+    /// 文件内查找匹配重算：支持「在选区内查找」——若 `f.selection` 有选区，则在文本子切片 `text[a..b]` 里搜并把返回的字节偏移加回 `a` 还原到全文绝对偏移（细节：必须保证选区边界是合法 UTF-8 字符边界）；同时把当前选中项 `index` 夹紧到匹配数范围内，避免越界。
     pub(crate) fn recompute_find(&mut self) {
         let text = self.docs.get(self.active).map(|d| d.edit.text.clone()).unwrap_or_default();
         let Some(f) = &mut self.find else { return };
@@ -402,6 +419,7 @@ impl App {
         }
     }
 
+    /// 跳转到当前选中的查找匹配项：先算出匹配起点所在行并调用 `unfold_for_line` 自动展开遮挡该行的折叠块（搜索不能跳到看不见的折叠行里！），然后选中该匹配区间。
     pub(crate) fn jump_to_match(&mut self) {
         let Some((s, e)) = self.find.as_ref().and_then(|f| f.matches.get(f.index).copied()) else { return };
         if let Some(line) = self.docs.get(self.active).map(|d| liditor_core::text::byte_line_col(&d.edit.text, s).0) {
@@ -412,6 +430,7 @@ impl App {
         }
     }
 
+    /// 上一个/下一个匹配循环跳转：用 `rem_euclid(len)` 对匹配总数取正余数实现无缝循环（最后一个按 Enter 跳到第一个，第一个 Shift+Enter 跳到最后一个）。
     pub(crate) fn step_find(&mut self, delta: isize) {
         let Some(f) = &mut self.find else { return };
         if f.matches.is_empty() {
@@ -457,6 +476,7 @@ impl App {
         self.jump_to_match();
     }
 
+    /// 生成查找工具条上的匹配状态文本（如 `3 / 15` 表示 15 个匹配中第 3 个，或「无匹配」）。
     pub(crate) fn find_note(&self) -> String {
         let Some(f) = &self.find else { return String::new() };
         if f.input.text.is_empty() {
@@ -469,6 +489,7 @@ impl App {
     }
 
     /// Replace the current match and move to the next one.
+    /// 替换当前一处匹配：先用 `search::find_all_replacements` 拿到**已展开正则捕获组 `$1` 等引用**后的真实替换文本 `with`，再按当前选中区间 `(a, b)` 精确定位执行替换（这样即使搜索用了正则捕获组，替换文本也不是字面 `$1`）。
     pub(crate) fn replace_one(&mut self) {
         let Some(f) = self.find.as_ref() else { return };
         let Some(repl) = f.replace.as_ref() else { return };
@@ -493,6 +514,9 @@ impl App {
     }
 
     /// Replace every match in one undo step, back to front so earlier ranges stay valid.
+    /// 文件内全部替换（经典性能与正确性双优写法）：
+    /// 先一次性算好所有替换项 `(起点字节 a, 终点字节 b, 替换后文本 with)` 的列表，然后放进 `doc.edit.undo_group` 闭包里**从后往前（`items.iter().rev()`）逐个替换**。
+    /// 为什么必须从后往前？因为从文件末尾往前改，前面未改部分的绝对字节偏移完全不受后面长度变化的影响！如果从头往后改，每替换一处后面所有偏移都得重算。包在 `undo_group` 里保证按一次 Ctrl+Z 能一次撤回全部替换。
     pub(crate) fn replace_all(&mut self) {
         let Some(f) = self.find.as_ref() else { return };
         let Some(repl) = f.replace.as_ref() else { return };
@@ -510,6 +534,7 @@ impl App {
         let n = items.len();
         let doc = &mut self.docs[self.active];
         doc.edit.undo_group(|edit| {
+            // 逆序应用替换：倒着遍历从后往前替换，彻底解决「前面替换变长导致后面坐标全部错位」的经典 bug，配合外层 `undo_group` 合并为单步撤销。
             for (a, b, with) in items.iter().rev() {
                 edit.set_selection(*a, *b);
                 edit.insert(with);
@@ -533,6 +558,11 @@ impl App {
 
     /// Start (or restart) a background project search. Files come from the `.gitignore`-aware
     /// walker; include/exclude globs filter relative paths. The UI thread only polls messages.
+    /// 启动一轮异步项目全局搜索（讲解多线程 UI 架构的绝佳素材）：
+    /// 1. 如果上一轮搜索还在跑，取出旧 `job` 并把它的 `Arc<AtomicBool>` 取消标志置为 `true`（**协作式取消**，旧后台线程下一个检查点看到标志就自己退出，不需要 `kill` 线程这种危险操作）；同时旧的 `rx` 被 drop，旧线程发送结果失败也会直接退出；
+    /// 2. 创建新的取消令牌 `Arc<AtomicBool>` 与 mpsc 消息通道 `(tx, rx)`，把 `root`、正则/大小写参数 `opts`、include/exclude glob 过滤器 `GlobFilter` 和 `cancel_bg` 克隆移动（`move`）进新 `std::thread::spawn` 线程；
+    /// 3. 后台线程遍历最多 20,000 个文件（深度 12）：每处理一个文件先查一次取消标志，每扫 100 个文件通过 channel 发一次 `Progress { files }` 进度给 UI 显示；跳过不符合 glob 的、大于 2MB 的、二进制（`looks_binary`）以及非纯 UTF-8 的文件；累计命中达到 `DEFAULT_HIT_LIMIT` 上限提前停；完成后发 `Done { hits, files }` 并检查取消标志未置位才发；
+    /// 4. 主线程这边函数立即返回不等待，UI 继续 60fps 响应鼠标键盘。
     pub(crate) fn start_project_search(&mut self) {
         let Some(sr) = self.search.as_mut() else { return };
         if let Some(job) = sr.job.take() {
@@ -611,6 +641,7 @@ impl App {
 
     /// Drain background search messages into the search panel. Returns true when the visible
     /// state changed.
+    /// 主线程每帧在 `poll` 里调用的搜索结果收取器：用非阻塞 `job.rx.try_recv()` 循环把当前已到达的消息全部收进临时数组（避免边遍历边改 `sr` 借用冲突，先收进 `messages` 再统一应用），更新 `files_scanned` 进度数字或写入最终 `hits` 列表并清掉 `job`。
     pub(crate) fn poll_search(&mut self) -> bool {
         let mut messages: Vec<SearchMessage> = Vec::new();
         let mut disconnected = false;
@@ -655,6 +686,11 @@ impl App {
     /// Replace every match across the files of the current hit list. Open buffers change in
     /// memory (marked dirty, one undo step); closed files are rewritten on disk. Returns
     /// `(matches, files)`.
+    /// 项目跨文件批量替换执行器（Wave 3 安全逻辑，答辩重点）：
+    /// 先把所有命中文件路径去重，逐个文件判断**是否已在编辑器中打开**（`open_idx`）：
+    /// - **已打开的文件**：只读跳过；基于**内存缓冲区最新文本**（包含用户未保存的修改！）计算替换结果，有变化则放进 `undo_group` 里一次全选替换（Ctrl+Z 一次撤回整个文件的替换），修正光标到合法 UTF-8 边界，调 `after_editor_change` 保持 `dirty` 标记（**不会擅自帮你保存文件**，给你检查的机会！）并 `sync_doc_lsp` 同步给语言服务器；
+    /// - **未打开的文件**：从磁盘读原始字节，用 `encoding::decode` 解码，**若 `dec.lossy`（非无损编码识别）直接 `continue` 跳过不写盘**，替换后按原 `eol`/`bom`/`encoding` 用 `encode` 编码回去并 `write_bytes_atomic` 原子写盘（不会把 GBK/CRLF 文件写坏）；
+    /// - 全部完成后触发一次新的 `start_project_search()` 刷新搜索结果列表。
     pub(crate) fn replace_in_project(&mut self) -> (usize, usize) {
         let Some(sr) = self.search.as_ref() else { return (0, 0) };
         let find = sr.input.text.clone();
@@ -686,6 +722,7 @@ impl App {
                 if hits.is_empty() {
                     continue;
                 }
+                // 手工拼接替换结果 `out`：维护游标 `last` 依次拼接「未命中原文片段 `text[last..a]` + 替换文本 `with`」并推进 `last = b`，一遍线性扫描 O(n) 完成所有替换，无需重复正则扫描。
                 let mut out = String::with_capacity(text.len());
                 let mut last = 0usize;
                 for (a, b, with) in &hits {
@@ -697,6 +734,7 @@ impl App {
                 if out != text {
                     let len = text.len();
                     self.docs[i].edit.undo_group(|e| {
+                        // 已打开缓冲区用一次全选 + insert 完成整体替换，外层 `undo_group` 保证一次 Ctrl+Z 撤回；替换后保留 `dirty` 让用户决定是否保存。
                         e.set_selection(0, len);
                         e.insert(&out);
                     });
@@ -719,6 +757,7 @@ impl App {
             // permissions and avoids half-written files on crash.
             let Ok(bytes) = std::fs::read(&path) else { continue };
             let dec = liditor_core::encoding::decode(&bytes, None);
+            // 未打开文件编码保护：解码出现有损替换（如疑似 GBK 或含非法字节）时不猜编码硬写，直接跳过该文件。
             if dec.lossy {
                 continue;
             }
@@ -738,6 +777,7 @@ impl App {
                 continue;
             }
             let encoded = liditor_core::encoding::encode(&out, dec.eol, dec.bom, dec.encoding);
+            // 未打开文件的替换结果按原编码、原 EOL、原 BOM 重新编码，再通过原子写（先写临时文件再 rename）落盘，中途断电也不会留下半写的损坏文件。
             if liditor_core::encoding::write_bytes_atomic(&path, &encoded).is_ok() {
                 total_matches += hits.len();
                 total_files += 1;
@@ -754,6 +794,7 @@ impl App {
     /// Text source for project search/replace preview: live buffer text for an editable open
     /// buffer (`None` for read-only open buffers so preview and apply agree), and decoded disk
     /// text (skipping lossy decodes) for closed files.
+    /// 预览替换的**统一数据源**：已打开文件返回内存文本（只读则返回 `None`），未打开文件读磁盘解码且 `lossy` 返回 `None`——与 `replace_in_project` 的执行规则严格一致，保证预览里不显示的文件实际执行也不会动。
     fn replace_source_text(&self, path: &Path) -> Option<String> {
         if let Some(d) = self.docs.iter().find(|d| d.path.as_deref() == Some(path)) {
             return if d.read_only { None } else { Some(d.edit.text.clone()) };
@@ -766,6 +807,7 @@ impl App {
     /// Build a diff-like preview of `replace_in_project` without touching any file: one row per
     /// affected line with the old line and the line after all replacements on it. Capped at 120
     /// rows / 40 files; totals still count every match.
+    /// 生成「替换预览」弹窗数据（每行列出 文件名 + 行号 + 改前 `before` + 改后 `after`）：复用 `replace_source_text` 保证同源，把同一行里的多处替换按**行内偏移逆序**应用到 `after` 字符串上避免行内偏移失效，最多展示前 120 行预览防止超大替换渲染卡顿，但总匹配数和文件数按全量准确统计。
     pub(crate) fn build_replace_preview(&self) -> Option<ReplacePreview> {
         let sr = self.search.as_ref()?;
         let repl = sr.replace.as_ref()?;
@@ -832,6 +874,7 @@ impl App {
     }
 
     /// Open the file behind a search hit and select the matched text.
+    /// 点击/回车打开一条项目搜索命中：打开对应文件、`unfold_for_line` 展开折叠，再把 `hit.line`（1 起行号）和 `hit.col` 换算成字节偏移选中命中词并滚动可见。
     pub(crate) fn open_hit(&mut self, i: usize) {
         let Some(hit) = self.search.as_ref().and_then(|s| s.hits.get(i).cloned()) else { return };
         let path = hit.path.clone();
