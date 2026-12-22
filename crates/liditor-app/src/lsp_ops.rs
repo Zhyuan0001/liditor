@@ -918,7 +918,7 @@ impl App {
 
     pub(crate) fn open_locations(&mut self, title_key: &'static str, locs: &[protocol::Location], empty_note_key: &'static str) {
         if locs.is_empty() {
-          self.note = self.t(empty_note_key).to_string();
+            self.note = self.t(empty_note_key).to_string();
             return;
         }
         let items: Vec<Loc> = locs
@@ -946,7 +946,7 @@ impl App {
                     .skip(start as usize)
                     .take(24)
                     .enumerate()
-                    .map(|(k, l)| format!("{:4}  {l}", start + k as u32 + 1))
+                    .map(|(k, l)| format!("{:>4}  {l}", start + k as u32 + 1))
                     .collect(),
                 loc.line.saturating_sub(start) as usize,
             ),
