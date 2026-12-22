@@ -7,6 +7,7 @@ use std::process::Command;
 /// builds spawning git, formatters or language server shims do not flicker a console or steal
 /// focus. A no-op elsewhere.
 pub fn hidden_command(program: impl AsRef<OsStr>) -> Command {
+    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut cmd = Command::new(program);
     #[cfg(windows)]
     {
