@@ -980,7 +980,7 @@ u UU N... 100644 100644 100644 100644 aaa bbb ccc conflict.rs\0";
         assert_eq!(rows[1].graph, vec![GraphCell { glyph: '●', lane: 0 }]);
 
         // Merge commit with two parents opens a second lane, which closes when the second parent shows up.
-        let merge = "mmmmmmm\x1fM\x1fA B\x1fSmoke\x1fmerge\naaaaaaa\x1fA\x1f\x1f\x1fSmoke\x1fleft\nbbbbbbb\x1fB\x1f\x1fAlice\x1fright\n";
+        let merge = "mmmmmmm\x1fM\x1fA B\x1fSmoke\x1fmerge\naaaaaaa\x1fA\x1f\x1fSmoke\x1fleft\nbbbbbbb\x1fB\x1f\x1fAlice\x1fright\n";
         let rows = parse_log(merge);
         assert_eq!(rows.len(), 3);
         assert_eq!(rows[0].graph, vec![GraphCell { glyph: '●', lane: 0 }, GraphCell { glyph: '╮', lane: 1 }]);
@@ -1358,7 +1358,7 @@ u UU N... 100644 100644 100644 100644 aaa bbb ccc conflict.rs\0";
         // Whole-hunk staging also uses CRLF-preserving raw patch text.
         let repo2 = TestRepo::new("crlf-hunk");
         repo2.commit_file("a.txt", b"alpha\r\nbeta\r\n");
-        repo2.write_bytes("a.txt", b"ALPHA\r\nBETA\r\n");
+        repo2.write_bytes("a.txt", b"ALPHA\r\nbeta\r\n");
         let hunks = file_hunks(&repo2.dir, Path::new("a.txt"));
         assert_eq!(hunks.len(), 1);
         apply_cached_patch(&repo2.dir, &hunks[0].patch).expect("whole hunk patch should apply on CRLF");
@@ -1664,7 +1664,7 @@ impl App {
                     self.note = self.t("diff.no_change").to_string();
                 } else {
                     let label = self.t(if staged { "git.staged_label" } else { "git.worktree_label" });
-                    self.diff_title = format!("{} — {} ({})", self.t("git.diff_title"), rel.to_string_lossy(), label);
+                    self.diff_title = format!("{} — {} ({label})", self.t("git.diff_title"), rel.to_string_lossy());
                     self.diff.set_files(vec![rune_kit::diff::FileDiff::from_texts(rel.to_string_lossy().to_string(), &old, &new)]);
                     self.diff_file = Some((rel, staged));
                     self.diff_hunks = hunks;
