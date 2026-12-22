@@ -620,14 +620,35 @@ pub(crate) fn parse_unified0_marks(diff: &str) -> Vec<(u32, u8)> {
     marks
 }
 
-/// Change marks of `rel` against HEAD (`git diff --unified=0 HEAD -- rel`).
+/// Change marks of `rel` against HEAD (`git diff --unified=0 HEAD -- rel`), or against the empty
+/// tree when HEAD is unborn so staged new files in a fresh repo still show gutter marks.
 pub(crate) fn diff_line_marks(root: &Path, rel: &Path) -> Vec<(u32, u8)> {
-    let Ok(out) = hidden_command(git_program())
-        .arg("-C")
-        .arg(root)
-        .args(["diff", "--no-ext-diff", "--no-color", "--unified=0", "HEAD", "--", &rel_str(rel)])
-        .output()
-    else {
+    // Freshly `git init`ed repositories have an unborn HEAD (`git diff HEAD` exits 128), which hid
+    // gutter marks for staged new files. Fall back to the repo's empty tree object id so staged
+    // lines are diffed against an empty baseline; untracked files still use the caller's fallback.
+    let has_head = run_git(root, &["rev-parse", "--verify", "--quiet", "HEAD"])
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+    let empty_tree: String;
+    let base: &str = if has_head {
+        "HEAD"
+    } else {
+        // `mktree` with null stdin sees immediate EOF and prints the empty tree id in the repo's
+        // hash format (SHA-1 `4b825dc…` or SHA-256).
+        let Ok(mt) = run_git(root, &["mktree"]) else { return Vec::new() };
+        if !mt.status.success() {
+            return Vec::new();
+        }
+        empty_tree = String::from_utf8_lossy(&mt.stdout).trim().to_string();
+        if empty_tree.is_empty() {
+            return Vec::new();
+        }
+        &empty_tree
+    };
+    let Ok(out) = run_git(
+        root,
+        &["diff", "--no-ext-diff", "--no-color", "--unified=0", base, "--", &rel_str(rel)],
+    ) else {
         return Vec::new();
     };
     if !out.status.success() {
@@ -849,6 +870,47 @@ pub(crate) fn blame_line(root: &Path, rel: &Path, line0: u32) -> Option<String> 
 mod tests {
     use super::*;
     use std::process::Command;
+
+    #[test]
+    fn unborn_head_line_marks_diff_staged_files_against_empty_tree() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!("liditor-git-unborn-{}-{nanos}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let genv = |cmd: &mut Command| {
+            cmd.env("GIT_AUTHOR_NAME", "Smoke")
+                .env("GIT_AUTHOR_EMAIL", "smoke@example.com")
+                .env("GIT_COMMITTER_NAME", "Smoke")
+                .env("GIT_COMMITTER_EMAIL", "smoke@example.com");
+        };
+        let mut init = Command::new("git");
+        init.arg("-C").arg(&dir).args(["init", "-q", "-b", "main"]);
+        genv(&mut init);
+        assert!(init.status().unwrap().success());
+        for (k, v) in [("user.name", "Smoke"), ("user.email", "smoke@example.com"), ("core.autocrlf", "false")] {
+            let mut cfgc = Command::new("git");
+            cfgc.arg("-C").arg(&dir).args(["config", k, v]);
+            assert!(cfgc.status().unwrap().success());
+        }
+
+        std::fs::write(dir.join("staged.txt"), "one\ntwo\n").unwrap();
+        stage_paths(&dir, &[std::path::PathBuf::from("staged.txt")]).unwrap();
+        let marks = diff_line_marks(&dir, std::path::Path::new("staged.txt"));
+        assert_eq!(marks, vec![(0, 1), (1, 1)], "staged new lines marked against empty tree on unborn HEAD");
+
+        let mut commit = Command::new("git");
+        commit.arg("-C").arg(&dir).args(["commit", "-qm", "init"]);
+        genv(&mut commit);
+        assert!(commit.status().unwrap().success());
+        std::fs::write(dir.join("staged.txt"), "one\ntwo\nthree\n").unwrap();
+        let marks_after = diff_line_marks(&dir, std::path::Path::new("staged.txt"));
+        assert_eq!(marks_after, vec![(2, 1)], "after first commit only the added third line is marked");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn parses_changed_staged_untracked_renamed_and_conflicted() {
