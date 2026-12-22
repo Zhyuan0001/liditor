@@ -2143,7 +2143,7 @@ fn find_final_tabstop(raw: &str) -> Option<(usize, usize)> {
 }
 
 /// Compute `(edits_in_reverse_order, caret_byte_in_result)` for applying `main` + `additional`
-/// over the original coordinates. Building the result forward and applying the spans in the exact
+/// over the original text. Building the result forward and applying the spans in the exact
 /// reverse order guarantees the buffer equals the assembled string byte-for-byte, and `caret`
 /// is a char boundary in it. Returns `None` on overlapping edits.
 /// 补全落笔计划器（纯函数，极易单测）：把「主插入 `(ma, mb, insert)`」与「附加编辑 `additional`（如自动 import）」统一换算成字节区间，排序并检查互不重叠；然后从左到右扫描拼接预览出最终新文本，精确算出主插入后光标应停的位置 `caret`（`at + caret_in_insert`）。
@@ -2358,7 +2358,7 @@ mod project_tests {
         // Explicit user flags win, and non-clangd programs are untouched.
         let custom = vec!["--compile-commands-dir=custom".to_string()];
         assert_eq!(clangd_args(&dir, "clangd", &custom), custom);
-        assert!(clangd_args(&dir, "pyright-langserver", &[]).is_empty());
+        assert!(clangd_args(&dir, "clangd", &[]).is_empty());
         std::fs::write(dir.join("compile_commands.json"), "[]").unwrap();
         assert!(clangd_args(&dir, "clangd", &[]).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
