@@ -1,4 +1,8 @@
 //! Child-process helpers shared by every crate.
+//!
+//! 中文模块导读（跨 crate 共用的子进程小工具，核心就为了治好 Windows 上的一个经典 GUI 毛病）：
+//! - Windows 下 Rust 编译出的窗口 GUI 程序（subsystem = windows）如果直接 `Command::new("git")` 起控制台子进程，系统会**闪出一个黑色 cmd 控制台窗口并抢走输入焦点**（尤其 LSP 或 Git 轮询频繁调用时非常恼人）。
+//! - `hidden_command` 在 Windows 上给 `Command` 加上 `CREATE_NO_WINDOW (0x08000000)` 创建标志，让子进程在后台静默运行没有控制台窗口；在非 Windows 平台就是普通的 `Command::new`。全项目的 LSP、Git、外部格式化器、`fc-list`/`reg` 查询统一走它。
 
 use std::ffi::OsStr;
 use std::process::Command;

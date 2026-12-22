@@ -1,4 +1,8 @@
 //! The command dispatcher shared by the keyboard, the menus and the command palette.
+//!
+//! 中文模块导读（命令分发中枢：键盘、顶部菜单、命令面板共用同一个入口 `run_command`）：
+//! - 设计亮点：**命令即字符串 ID**（如 `"save"`、`"toggle comment"`、`"format document"`）。这些稳定 ID 定义在 `liditor_ui::commands::COMMANDS` 表里（同时记录默认快捷键与显示名称），因此菜单按钮、快捷键绑定（`config.toml` 的 `[keys]`）、命令面板搜索到的都是同一个 ID，最后都调到 `run_command(name, tx)` 里的大 `match name`。
+//! - 好处（答辩可直接说）：新增一个命令只需在 `commands` 表里登记一行，并在本 `match` 加一个分支，三处入口自动同步，不会出现「菜单里叫 A、快捷键里叫 B」的脱节。
 
 use liditor_core::config::AutoSaveMode;
 use liditor_ui::commands::command;
@@ -17,6 +21,8 @@ impl App {
     }
 
     /// Execute a command by its stable id (see `liditor_ui::commands::COMMANDS`).
+    /// 按命令 ID 执行动作的总分发器。注意第一个动作 `remember_command(name)`：把刚执行过的命令放到 `recent_commands` 最前面（最多保留 12 条），这样下次打开命令面板（Ctrl+Shift+P）时最常用的命令排在最上面。
+    /// 阅读这个 `match` 就像读一张「功能总目录」：文件操作、编码切换（`reopen with encoding` / `save with encoding`）、Git 提交、对比已保存版本、撤销重做（`undo` 后会用 `d.edit.text != d.saved` 重新计算 `dirty`，所以撤销回保存点标签上的圆点会自动消失！）、多光标、查找/全局搜索、面板前缀、LSP 系列命令、视图与折叠等全在这里。
     pub(crate) fn run_command(&mut self, name: &str, tx: &mut Tx) {
         if command(name).is_some() {
             self.remember_command(name);
@@ -45,6 +51,7 @@ impl App {
             "reopen closed tab" => self.reopen_closed_tab(),
             // Batch closes never discard unsaved edits silently: clean tabs close (skipping
             // pinned ones for other/saved, per README), dirty tabs stay open with a note.
+            // 批量关闭标签三种语义统一走 `close_clean_tabs_matching`：「全部关闭」跳过固定检查但保留未保存脏标签；「关闭其他」保留当前激活与固定标签；「关闭已保存」只关干净的非固定标签。
             "close all tabs" => self.close_clean_tabs_matching(true, false, |_| true),
             "close other tabs" => self.close_clean_tabs_matching(false, true, |_| true),
             "close saved tabs" => self.close_clean_tabs_matching(true, true, |_| true),
@@ -83,6 +90,7 @@ impl App {
                 self.git_prompt = true;
                 self.pending_focus = Some("git-commit-input".to_string());
             }
+            // 「与已保存版本对比」：用 `Doc.saved`（上次存盘文本）和 `d.edit.text`（当前内存文本）生成 `FileDiff` 并在内嵌 Diff 视图打开——不需要 Git 仓库也能对比未提交保存的改动。
             "compare with saved" => {
                 let Some(d) = self.docs.get(self.active) else { return };
                 let name = d.path.as_ref().map(|p| crate::files::name_of(p)).unwrap_or_else(|| d.name.clone());
@@ -100,6 +108,7 @@ impl App {
                 let i = self.active;
                 if let Some(d) = self.docs.get_mut(i) {
                     d.edit.undo();
+                    // 撤销/重做后精确重算脏标记：因为用户可能连续 Ctrl+Z 一路撤销回上次保存时的内容，比较当前文本与 `saved` 快照即可让 `dirty` 恢复 false（比单纯维护一个布尔翻转准确得多）。
                     d.dirty = d.edit.text != d.saved;
                     d.folds_dirty = true;
                 }
@@ -195,6 +204,7 @@ impl App {
                 self.sidebar_open = !self.sidebar_open;
             }
             "server info" => self.note = self.server_info(),
+            // 手动重启语言服务器：优雅 `shutdown` 所有 LSP 客户端、清空 `lsp` 与 `lsp_tried`（解除「本语言已尝试过」限制）并清掉所有依赖旧客户端的挂起请求，再立即 `ensure_lsp()` 重新拉起。
             "restart language server" => {
                 for c in self.lsp.iter_mut() {
                     c.shutdown();
@@ -312,6 +322,7 @@ impl App {
             }
             "fold all" => self.fold_all(),
             "unfold all" => self.unfold_all(),
+            // 状态栏点击 LF/CRLF 切换换行符：只翻转 `d.eol` 枚举并标记 `dirty = true`，真正把所有换行符转成新格式是在下次 `save_doc_at` 调用 `encoding::write_file` 编码输出时统一完成的。
             "toggle line endings" => {
                 if let Some(d) = self.docs.get_mut(self.active) {
                     d.eol = d.eol.next();
@@ -371,6 +382,7 @@ impl App {
     }
 }
 
+/// 首次点「打开配置文件」且 `config.toml` 尚不存在时写入的带注释模板：把所有常用可配项与 `[lsp]` 自定义示例都写成注释形式，用户照着取消注释即可改配置，保存文件会自动触发热重载。
 pub(crate) fn default_config_template() -> &'static str {
     r#"# Liditor configuration (saving this file reloads live settings)
 # theme = "night"       # night | day | mirage | gruvbox
