@@ -72,15 +72,41 @@ pub struct FileEdits {
     pub edits: Vec<TextEditItem>,
 }
 
-/// A workspace edit grouped by file, in the order the server listed the files.
+/// One entry of `WorkspaceEdit.documentChanges` in execution order: text edits or a file
+/// resource operation (`create` / `rename` / `delete`). LSP requires applying entries in the
+/// array order they were sent (e.g. a `RenameFile` followed by `TextDocumentEdit` on the new URI).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WorkspaceChange {
+    Text(FileEdits),
+    Create { uri: String, overwrite: bool, ignore_if_exists: bool },
+    Rename { old_uri: String, new_uri: String, overwrite: bool, ignore_if_exists: bool },
+    Delete { uri: String, recursive: bool, ignore_if_not_exists: bool },
+}
+
+/// A workspace edit. `ordered` preserves the full `documentChanges` sequence (including resource
+/// operations); `files` also lists every `TextDocumentEdit` (or all `changes` entries when only
+/// the plain map was sent) for callers that inspect files directly.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WorkspaceEdit {
     pub files: Vec<FileEdits>,
+    pub ordered: Vec<WorkspaceChange>,
 }
 
 impl WorkspaceEdit {
     pub fn is_empty(&self) -> bool {
+        if !self.ordered.is_empty() {
+            return self.ordered.iter().all(|c| matches!(c, WorkspaceChange::Text(f) if f.edits.is_empty()));
+        }
         self.files.iter().all(|f| f.edits.is_empty())
+    }
+
+    /// Changes in execution order (`documentChanges` order when present, else `changes` files).
+    pub fn ordered_changes(&self) -> Vec<WorkspaceChange> {
+        if !self.ordered.is_empty() {
+            self.ordered.clone()
+        } else {
+            self.files.iter().cloned().map(WorkspaceChange::Text).collect()
+        }
     }
 }
 
@@ -96,6 +122,10 @@ pub struct CompletionEntry {
     pub is_snippet: bool,
     pub text_edit: Option<TextEditItem>,
     pub additional_edits: Vec<TextEditItem>,
+    /// Whether `completionItem/resolve` has already filled this item in. Items that already
+    /// carry detail/documentation still need resolve when the server provides
+    /// `additionalTextEdits` (automatic imports) only on resolve.
+    pub resolved: bool,
     /// The original item, sent back verbatim to `completionItem/resolve`.
     pub raw: Value,
 }
@@ -220,6 +250,11 @@ pub struct ServerCaps {
     pub semantic_tokens: bool,
     pub save_notifications: bool,
     pub server_name: Option<String>,
+    /// `textDocumentSync` kind: 0 = none/unknown, 1 = Full, 2 = Incremental. `didChange` uses
+    /// incremental ranges only when this is 2, and full text otherwise.
+    pub text_sync: u32,
+    /// Whether the server handles `workspace/executeCommand` requests.
+    pub execute_command: bool,
 }
 
 fn provider_on(cap: &Value, key: &str) -> bool {
@@ -296,6 +331,12 @@ impl ServerCaps {
             Some(v) if v.is_object() => v.get("save").is_some_and(|s| !s.is_null() && s != &Value::Bool(false)),
             _ => false,
         };
+        c.text_sync = match cap.get("textDocumentSync") {
+            Some(Value::Number(n)) => n.as_u64().unwrap_or(0) as u32,
+            Some(v) if v.is_object() => v.get("change").and_then(Value::as_u64).unwrap_or(1) as u32,
+            _ => 0,
+        };
+        c.execute_command = provider_on(&cap, "executeCommandProvider");
         c
     }
 }
@@ -454,17 +495,19 @@ pub fn parse_completion(v: &Value) -> CompletionList {
             is_snippet: item.get("insertTextFormat").and_then(Value::as_u64) == Some(2),
             text_edit,
             additional_edits: item.get("additionalTextEdits").map(parse_text_edits).unwrap_or_default(),
+            resolved: false,
             raw: item,
         });
     }
     CompletionList { items: entries, is_incomplete }
 }
 
-/// Detail and documentation returned by `completionItem/resolve`.
-pub fn parse_completion_resolve(v: &Value) -> (Option<String>, Option<String>) {
+/// `(detail, documentation, additionalTextEdits)` returned by `completionItem/resolve`.
+pub fn parse_completion_resolve(v: &Value) -> (Option<String>, Option<String>, Vec<TextEditItem>) {
     (
         v.get("detail").and_then(Value::as_str).map(str::to_string),
         documentation_text(v.get("documentation")),
+        v.get("additionalTextEdits").map(parse_text_edits).unwrap_or_default(),
     )
 }
 
@@ -606,21 +649,56 @@ pub fn parse_text_edits(v: &Value) -> Vec<TextEditItem> {
         .unwrap_or_default()
 }
 
-/// Parse a `WorkspaceEdit`, preferring `documentChanges` (with version checks) and falling back
-/// to the plain `changes` map. File create/rename/delete operations are ignored for now.
+/// Parse a `WorkspaceEdit`, preferring `documentChanges` (preserving text and resource operation
+/// order) and falling back to the plain `changes` map only when `documentChanges` is absent.
 pub fn parse_workspace_edit(v: &Value) -> WorkspaceEdit {
     let mut files: Vec<FileEdits> = Vec::new();
+    let mut ordered: Vec<WorkspaceChange> = Vec::new();
+    let mut has_doc_changes = false;
     if let Some(changes) = v.get("documentChanges").and_then(Value::as_array) {
+        has_doc_changes = true;
         for change in changes {
-            let Some(uri) = change.pointer("/textDocument/uri").and_then(Value::as_str) else { continue };
-            let version = change.pointer("/textDocument/version").and_then(Value::as_i64);
-            let edits = change.get("edits").map(parse_text_edits).unwrap_or_default();
-            if !edits.is_empty() {
-                files.push(FileEdits { uri: uri.to_string(), version, edits });
+            match change.get("kind").and_then(Value::as_str) {
+                Some("create") => {
+                    let Some(uri) = change.get("uri").and_then(Value::as_str) else { continue };
+                    ordered.push(WorkspaceChange::Create {
+                        uri: uri.to_string(),
+                        overwrite: change.pointer("/options/overwrite").and_then(Value::as_bool).unwrap_or(false),
+                        ignore_if_exists: change.pointer("/options/ignoreIfExists").and_then(Value::as_bool).unwrap_or(true),
+                    });
+                }
+                Some("rename") => {
+                    let (Some(old_uri), Some(new_uri)) = (
+                        change.get("oldUri").and_then(Value::as_str),
+                        change.get("newUri").and_then(Value::as_str),
+                    ) else { continue };
+                    ordered.push(WorkspaceChange::Rename {
+                        old_uri: old_uri.to_string(),
+                        new_uri: new_uri.to_string(),
+                        overwrite: change.pointer("/options/overwrite").and_then(Value::as_bool).unwrap_or(false),
+                        ignore_if_exists: change.pointer("/options/ignoreIfExists").and_then(Value::as_bool).unwrap_or(false),
+                    });
+                }
+                Some("delete") => {
+                    let Some(uri) = change.get("uri").and_then(Value::as_str) else { continue };
+                    ordered.push(WorkspaceChange::Delete {
+                        uri: uri.to_string(),
+                        recursive: change.pointer("/options/recursive").and_then(Value::as_bool).unwrap_or(false),
+                        ignore_if_not_exists: change.pointer("/options/ignoreIfNotExists").and_then(Value::as_bool).unwrap_or(true),
+                    });
+                }
+                _ => {
+                    let Some(uri) = change.pointer("/textDocument/uri").and_then(Value::as_str) else { continue };
+                    let version = change.pointer("/textDocument/version").and_then(Value::as_i64);
+                    let edits = change.get("edits").map(parse_text_edits).unwrap_or_default();
+                    let f = FileEdits { uri: uri.to_string(), version, edits };
+                    ordered.push(WorkspaceChange::Text(f.clone()));
+                    files.push(f);
+                }
             }
         }
     }
-    if files.is_empty() {
+    if !has_doc_changes {
         if let Some(map) = v.get("changes").and_then(Value::as_object) {
             for (uri, edits) in map {
                 let parsed = parse_text_edits(edits);
@@ -630,7 +708,7 @@ pub fn parse_workspace_edit(v: &Value) -> WorkspaceEdit {
             }
         }
     }
-    WorkspaceEdit { files }
+    WorkspaceEdit { files, ordered }
 }
 
 fn parse_command(v: &Value) -> Option<CommandItem> {
@@ -648,7 +726,7 @@ pub fn parse_code_actions(v: &Value) -> Vec<CodeActionItem> {
     let mut out = Vec::new();
     for item in items {
         let title = item.get("title").and_then(Value::as_str).unwrap_or("").to_string();
-        if item.get("command").is_some() && item.get("edit").is_none() {
+        if item.get("command").and_then(Value::as_str).is_some() && item.get("edit").is_none() {
             // A bare Command.
             if let Some(cmd) = parse_command(item) {
                 out.push(CodeActionItem {
@@ -860,10 +938,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn code_action_command_string_vs_nested_object_and_lazy_data() {
+        let v = json!([
+            {"title": "BareCmd", "command": "editor.bare"},
+            {"title": "CmdObjOnly", "command": {"title": "Inner", "command": "editor.obj", "arguments": [1]}, "kind": "refactor"},
+            {"title": "LazyOnlyData", "data": {"k": 7}},
+            {"title": "Both", "edit": {"changes": {}}, "command": {"title": "T", "command": "editor.both"}, "data": 1}
+        ]);
+        let out = parse_code_actions(&v);
+        assert_eq!(out.len(), 4, "command-object CodeActions without edit must never be dropped");
+        assert_eq!(out[0].command.as_ref().map(|c| c.command.as_str()), Some("editor.bare"));
+        assert_eq!(out[1].title, "CmdObjOnly");
+        assert_eq!(out[1].command.as_ref().map(|c| c.command.as_str()), Some("editor.obj"));
+        assert_eq!(out[1].kind.as_deref(), Some("refactor"));
+        assert!(out[2].command.is_none() && out[2].edit.is_none());
+        assert_eq!(out[2].raw.get("data"), Some(&json!({"k": 7})));
+        assert!(out[3].edit.is_some());
+        assert_eq!(out[3].command.as_ref().map(|c| c.command.as_str()), Some("editor.both"));
+    }
+
+    #[test]
     fn locations_from_all_shapes() {
         let single = json!({"uri": "file:///a.rs", "range": {"start": {"line": 1, "character": 2}, "end": {"line": 1, "character": 5}}});
         assert_eq!(parse_locations(&single).len(), 1);
-        let arr = json!([single, {"targetUri": "file:///b.rs", "targetRange": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}, "targetSelectionRange": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}}]);
+        let arr = json!([single, {"targetUri": "file:///b.rs", "targetRange": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}, "targetSelectionRange": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}}]).clone();
         let locs = parse_locations(&arr);
         assert_eq!(locs.len(), 2);
         assert_eq!(locs[1].uri, "file:///b.rs");
@@ -1032,6 +1130,67 @@ mod tests {
         let back = diags[0].to_lsp();
         assert_eq!(back["range"]["start"]["character"], 2);
         assert_eq!(back["message"], "careful");
+    }
+
+    #[test]
+    fn workspace_edit_document_changes_preserve_order_and_resource_ops() {
+        let r = json!({"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 3}});
+        let v = json!({
+            "changes": {"file:///should-not-be-merged.rs": [{"range": r, "newText": "x"}]},
+            "documentChanges": [
+                {"kind": "rename", "oldUri": "file:///a.rs", "newUri": "file:///b.rs", "options": {"overwrite": false, "ignoreIfExists": false}},
+                {"textDocument": {"uri": "file:///b.rs", "version": 3}, "edits": [{"range": r, "newText": "mod"}]},
+                {"kind": "create", "uri": "file:///c.rs"},
+                {"kind": "delete", "uri": "file:///old.rs", "options": {"recursive": true, "ignoreIfNotExists": false}}
+            ]
+        });
+        let we = parse_workspace_edit(&v);
+        assert!(!we.is_empty());
+        assert_eq!(we.files.len(), 1, "only TextDocumentEdit lands in files");
+        assert_eq!(we.ordered.len(), 4, "all four documentChanges entries stay in order");
+        assert!(matches!(&we.ordered[0], WorkspaceChange::Rename { old_uri, new_uri, ignore_if_exists: false, .. } if old_uri == "file:///a.rs" && new_uri == "file:///b.rs"));
+        assert!(matches!(&we.ordered[1], WorkspaceChange::Text(f) if f.version == Some(3) && f.uri == "file:///b.rs"));
+        assert!(matches!(&we.ordered[2], WorkspaceChange::Create { ignore_if_exists: true, .. }));
+        assert!(matches!(&we.ordered[3], WorkspaceChange::Delete { recursive: true, ignore_if_not_exists: false, uri } if uri == "file:///old.rs"));
+        assert_eq!(we.ordered_changes(), we.ordered);
+
+        let only_rename = parse_workspace_edit(&json!({"documentChanges": [{"kind": "rename", "oldUri": "file:///a.rs", "newUri": "file:///b.rs"}]}));
+        assert!(!only_rename.is_empty(), "a pure rename documentChange is not an empty WorkspaceEdit");
+        let empty_doc_changes = parse_workspace_edit(&json!({"documentChanges": [], "changes": {"file:///x.rs": []}}));
+        assert!(empty_doc_changes.ordered.is_empty(), "explicit empty documentChanges must not fall back to changes map");
+    }
+
+    #[test]
+    fn completion_resolve_parses_additional_text_edits() {
+        let r = json!({"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}});
+        let (detail, doc, adds) = parse_completion_resolve(&json!({
+            "label": "HashMap",
+            "detail": "pub struct HashMap<K, V>",
+            "documentation": {"kind": "markdown", "value": "Hash map docs"},
+            "additionalTextEdits": [{"range": r, "newText": "use std::collections::HashMap;\n"}]
+        }));
+        assert_eq!(detail.as_deref(), Some("pub struct HashMap<K, V>"));
+        assert_eq!(doc.as_deref(), Some("Hash map docs"));
+        assert_eq!(adds.len(), 1);
+        assert_eq!(adds[0].new_text, "use std::collections::HashMap;\n");
+    }
+
+    #[test]
+    fn caps_parse_text_sync_and_execute_command() {
+        let init = json!({"capabilities": {
+            "textDocumentSync": 1,
+            "executeCommandProvider": {"commands": ["x.cmd"]}
+        }});
+        let c = ServerCaps::from_initialize_result(&init);
+        assert_eq!(c.text_sync, 1);
+        assert!(c.execute_command);
+
+        let inc = ServerCaps::from_initialize_result(&json!({"capabilities": {"textDocumentSync": 2}}));
+        assert_eq!(inc.text_sync, 2);
+        assert!(!inc.execute_command);
+
+        let obj = ServerCaps::from_initialize_result(&json!({"capabilities": {"textDocumentSync": {"openClose": true, "change": 2}}}));
+        assert_eq!(obj.text_sync, 2);
     }
 
     #[test]

@@ -141,7 +141,8 @@ pub(crate) fn on_key(s: &mut App, e: &KeyEvent, tx: &mut Tx) -> bool {
             s.settings_open = false;
             return true;
         }
-        if s.completions.take().is_some() {
+        if s.completions.is_some() {
+            s.close_completions();
             return true;
         }
         if s.hover.take().is_some() {
@@ -206,59 +207,8 @@ pub(crate) fn on_key(s: &mut App, e: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
     }
-    // Lists driven by the mouse also answer Enter/Up/Down so they stay keyboard reachable.
-    if s.locations.is_some() {
-        match e.key {
-            Key::Down => {
-                if let Some(l) = &mut s.locations {
-                    l.index = (l.index + 1).min(l.items.len().saturating_sub(1));
-                }
-                return true;
-            }
-            Key::Up => {
-                if let Some(l) = &mut s.locations {
-                    l.index = l.index.saturating_sub(1);
-                }
-                return true;
-            }
-            Key::Enter => {
-                let idx = s.locations.as_ref().map(|l| l.index).unwrap_or(0);
-                s.accept_location(idx);
-                tx.focus("editor", false);
-                return true;
-            }
-            _ => {}
-        }
-    }
-    if s.code_actions.is_some() && matches!(e.key, Key::Enter) {
-        s.apply_code_action_at(0);
-        tx.focus("editor", false);
+    if editor_overlay_key(s, e, tx) {
         return true;
-    }
-    // 4. Completion popup keys take priority over editor typing.
-    if s.completions.is_some() {
-        match e.key {
-            Key::Enter | Key::Tab => {
-                let idx = s.completions.as_ref().map(|c| c.index).unwrap_or(0);
-                s.accept_completion(idx);
-                return true;
-            }
-            Key::Up => {
-                s.request_completion_resolve(s.completions.as_ref().map(|c| c.index).unwrap_or(0));
-                s.move_completion(-1);
-                return true;
-            }
-            Key::Down => {
-                s.request_completion_resolve(s.completions.as_ref().map(|c| c.index).unwrap_or(0));
-                s.move_completion(1);
-                return true;
-            }
-            Key::Escape => {
-                s.completions = None;
-                return true;
-            }
-            _ => {}
-        }
     }
     // 5. Soft tabs (Tab / Shift+Tab) in the editor, never in overlays or Vim normal mode.
     if matches!(e.key, Key::Tab) && !e.mods.ctrl && !e.mods.alt && !typing_in_overlay(s) && (!s.vim || s.vim_mode == VimMode::Insert) && !matches!(e.mods.shift, _ if s.menu.is_some()) {
@@ -542,7 +492,71 @@ pub(crate) fn on_key(s: &mut App, e: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 /// Keys delivered to the focused code editor before Rune's built-in text-field motions.
+/// Overlay keys that must run before the editor text field's built-in key handling.
+///
+/// Rune routes keys to the focused text input before falling back to `App::on_key`. With the
+/// editor focused (the normal case for LSP completions, reference lists and code actions),
+/// `Up`/`Down` move the caret and `Enter` inserts a newline unless `editor_key` handles them here.
+pub(crate) fn editor_overlay_key(s: &mut App, e: &KeyEvent, tx: &mut Tx) -> bool {
+    // Lists driven by the mouse also answer Enter/Up/Down so they stay keyboard reachable.
+    if s.locations.is_some() {
+        match e.key {
+            Key::Down => {
+                if let Some(l) = &mut s.locations {
+                    l.index = (l.index + 1).min(l.items.len().saturating_sub(1));
+                }
+                return true;
+            }
+            Key::Up => {
+                if let Some(l) = &mut s.locations {
+                    l.index = l.index.saturating_sub(1);
+                }
+                return true;
+            }
+            Key::Enter => {
+                let idx = s.locations.as_ref().map(|l| l.index).unwrap_or(0);
+                s.accept_location(idx);
+                tx.focus("editor", false);
+                return true;
+            }
+            _ => {}
+        }
+    }
+    if s.code_actions.is_some() && matches!(e.key, Key::Enter) {
+        s.apply_code_action_at(0);
+        tx.focus("editor", false);
+        return true;
+    }
+    // 4. Completion popup keys take priority over editor typing.
+    if s.completions.is_some() {
+        match e.key {
+            Key::Enter | Key::Tab => {
+                let idx = s.completions.as_ref().map(|c| c.index).unwrap_or(0);
+                s.accept_completion(idx);
+                return true;
+            }
+            Key::Up => {
+                s.move_completion(-1);
+                return true;
+            }
+            Key::Down => {
+                s.move_completion(1);
+                return true;
+            }
+            Key::Escape => {
+                s.close_completions();
+                return true;
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 pub(crate) fn editor_key(s: &mut App, e: &KeyEvent, tx: &mut Tx) -> bool {
+    if s.key_record.is_none() && editor_overlay_key(s, e, tx) {
+        return true;
+    }
     // Smart selection expansion / shrinking (LSP selectionRange with a local fallback).
     if e.mods.shift && e.mods.alt && !e.mods.ctrl && !e.mods.cmd && !e.mods.logo {
         match e.key {
@@ -598,4 +612,82 @@ pub(crate) fn editor_key(s: &mut App, e: &KeyEvent, tx: &mut Tx) -> bool {
         return false;
     }
     s.vim_cmd(e, tx)
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::{CompletionState, SESSION_IO_LOCK, test_app};
+    use liditor_lsp::protocol;
+    use serde_json::json;
+
+    fn dup_popup(app: &mut App, uri: &str) {
+        let items = protocol::parse_completion(&json!([
+            {"label": "dupitem", "textEdit": {"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 2}}, "newText": "first_choice"}},
+            {"label": "dupitem", "textEdit": {"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 2}}, "newText": "second_choice"}}
+        ])).items;
+        let popup_gen = app.completion_gen + 1;
+        app.completion_gen = popup_gen;
+        app.completions = Some(CompletionState { items, index: 0, uri: uri.to_string(), popup_gen });
+    }
+
+    fn ev(key: Key) -> KeyEvent {
+        KeyEvent { key, mods: rune::Mods::default() }
+    }
+
+    #[test]
+    fn editor_key_navigates_and_accepts_completion_before_textbox() {
+        let _io = SESSION_IO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("liditor-keys-comp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let pa = dir.join("a.rs");
+        std::fs::write(&pa, "fn main() {}\n").unwrap();
+        let mut app = test_app(&dir);
+        app.open(&pa);
+        let uri = liditor_lsp::protocol::path_to_uri(&pa);
+        let mut tx = Tx::default();
+
+        dup_popup(&mut app, &uri);
+        // Regression: when the editor text field is focused, Down must move the popup selection
+        // rather than reaching keys::on_key after the textbox has already moved the caret.
+        assert!(editor_key(&mut app, &ev(Key::Down), &mut tx));
+        assert_eq!(app.completions.as_ref().unwrap().index, 1, "Down must select item 1 in completion popup");
+        assert_eq!(app.docs[0].edit.text, "fn main() {}\n", "Down must not edit or move completion target");
+
+        assert!(editor_key(&mut app, &ev(Key::Enter), &mut tx));
+        assert!(app.completions.is_none(), "Enter accepts and closes popup");
+        assert!(app.docs[0].edit.text.contains("second_choice main() {}"), "Enter inserts selected item: {:?}", app.docs[0].edit.text);
+        assert!(!app.docs[0].edit.text.contains("first_choice"));
+
+        // Tab also accepts a completion from the focused editor without inserting a tab.
+        dup_popup(&mut app, &uri);
+        assert!(editor_key(&mut app, &ev(Key::Tab), &mut tx));
+        assert!(app.completions.is_none());
+        assert!(app.docs[0].edit.text.contains("first_choice"), "Tab inserts item 0: {:?}", app.docs[0].edit.text);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn editor_key_escape_closes_only_completion_popup() {
+        let _io = SESSION_IO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("liditor-keys-esc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let pa = dir.join("a.rs");
+        std::fs::write(&pa, "let x = 1;\n").unwrap();
+        let mut app = test_app(&dir);
+        app.open(&pa);
+        let uri = liditor_lsp::protocol::path_to_uri(&pa);
+        let mut tx = Tx::default();
+
+        dup_popup(&mut app, &uri);
+        assert!(editor_key(&mut app, &ev(Key::Escape), &mut tx));
+        assert!(app.completions.is_none(), "Escape closes completion popup");
+        assert_eq!(app.docs[0].edit.text, "let x = 1;\n");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
