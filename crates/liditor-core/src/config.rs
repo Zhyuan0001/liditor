@@ -613,9 +613,11 @@ impl Config {
                 section = line[1..line.len() - 1].trim();
                 continue;
             }
-            let Some((k, v)) = line.split_once('=') else { continue };
-            let key = k.trim().trim_matches('"').trim_matches('\'');
-            let val = v.trim().trim_matches('"').trim_matches('\'');
+            let Some((k, v)) = split_key_value(line) else { continue };
+            let key_str = unquote_toml_string(k);
+            let key = key_str.as_str();
+            let val_str = unquote_toml_string(v);
+            let val = val_str.as_str();
             match (section, key) {
                 ("", "theme") => {
                     c.theme = ThemeChoice::parse(val);
@@ -725,18 +727,28 @@ impl Config {
                 ("", "show_whitespace") => c.show_whitespace = parse_bool(val, false),
                 ("keys", combo) => c.keys.push((combo.to_string(), val.to_string())),
                 ("lsp", lang) => {
-                    let mut parts = val.split_whitespace();
+                    let mut parts = split_command_line(val).into_iter();
                     if let Some(prog) = parts.next() {
                         c.lsp.push(LspEntry {
                             key: lang.trim_start_matches('.').to_string(),
-                            program: prog.to_string(),
-                            args: parts.map(str::to_string).collect(),
+                            program: prog,
+                            args: parts.collect(),
                         });
                     }
                 }
                 _ => {}
             }
         }
+        // Tolerate duplicate combos / language keys from older writes: last entry in file wins.
+        let mut seen_combos = std::collections::HashSet::new();
+        c.keys.reverse();
+        c.keys.retain(|(k, _)| seen_combos.insert(normalize_combo(k)));
+        c.keys.reverse();
+        let mut seen_lsp = std::collections::HashSet::new();
+        c.lsp.reverse();
+        c.lsp.retain(|e| seen_lsp.insert(e.key.trim_start_matches('.').to_ascii_lowercase()));
+        c.lsp.reverse();
+
         // Old configs only had `theme`: keep that exact look (fixed light/dark mode) until the
         // user explicitly switches to follow-system in Settings.
         if saw_theme && !saw_color_keys {
@@ -786,34 +798,24 @@ impl Config {
 
     /// Persist just the interface language, leaving any user-written lines untouched.
     pub fn save_lang(lang: Language) {
-        let path = config_path();
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let raw = std::fs::read_to_string(&path).unwrap_or_default();
-        let _ = std::fs::write(&path, update_lang_line(&raw, lang));
+        write_config_text(&update_lang_line(&config_raw(), lang));
+    }
+}
+
+fn config_raw() -> String {
+    std::fs::read_to_string(config_path()).unwrap_or_default()
+}
+
+fn write_config_text(text: &str) {
+    let path = config_path();
+    if let Err(e) = crate::encoding::write_bytes_atomic(&path, text.as_bytes()) {
+        eprintln!("liditor: failed to write config {}: {e}", path.display());
     }
 }
 
 /// Return `raw` with the top-level `lang` line set to `lang`, preserving every other line.
 pub fn update_lang_line(raw: &str, lang: Language) -> String {
-    let desired = format!("lang = \"{}\"\n", lang.tag());
-    let mut out = String::new();
-    let mut found = false;
-    for line in raw.lines() {
-        let key = line.split('=').next().unwrap_or("").trim().trim_matches('"');
-        if key == "lang" {
-            out.push_str(&desired);
-            found = true;
-        } else {
-            out.push_str(line);
-            out.push('\n');
-        }
-    }
-    if !found {
-        out.push_str(&desired);
-    }
-    out
+    set_top_level(raw, "lang", lang.tag())
 }
 
 /// Sanity-check the simple TOML subset `Config::parse` understands: only comments, `[section]`
@@ -839,10 +841,10 @@ pub fn validate_simple_toml(raw: &str) -> Result<(), String> {
             section = inner.to_string();
             continue;
         }
-        let Some((k, _)) = line.split_once('=') else {
+        let Some((k, _)) = split_key_value(line) else {
             return Err(format!("line {n}: expected `key = value`, got `{line}`"));
         };
-        let key = k.trim().trim_matches('"').trim_matches('\'');
+        let key = unquote_toml_string(k);
         if key.is_empty() {
             return Err(format!("line {n}: empty key"));
         }
@@ -854,22 +856,225 @@ pub fn validate_simple_toml(raw: &str) -> Result<(), String> {
 }
 
 fn strip_comment(line: &str) -> &str {
-    // A `#` starts a comment unless it is inside quotes.
+    // A `#` starts a comment unless it is inside quotes (and, in basic strings, not escaped).
     let mut quote: Option<char> = None;
+    let mut escaped = false;
     for (i, c) in line.char_indices() {
-        match c {
-            '"' | '\'' => {
-                if quote == Some(c) {
-                    quote = None;
-                } else if quote.is_none() {
-                    quote = Some(c);
+        if let Some(q) = quote {
+            if q == '"' {
+                if escaped {
+                    escaped = false;
+                    continue;
+                }
+                if c == '\\' {
+                    escaped = true;
+                    continue;
                 }
             }
-            '#' if quote.is_none() => return &line[..i],
-            _ => {}
+            if c == q {
+                quote = None;
+            }
+        } else {
+            match c {
+                '"' | '\'' => quote = Some(c),
+                '#' => return &line[..i],
+                _ => {}
+            }
         }
     }
     line
+}
+
+/// Find the `=` separating a TOML key from its value (ignoring `=` inside quoted keys/values).
+fn split_key_value(line: &str) -> Option<(&str, &str)> {
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for (i, c) in line.char_indices() {
+        if let Some(q) = quote {
+            if q == '"' {
+                if escaped {
+                    escaped = false;
+                    continue;
+                }
+                if c == '\\' {
+                    escaped = true;
+                    continue;
+                }
+            }
+            if c == q {
+                quote = None;
+            }
+        } else {
+            match c {
+                '"' | '\'' => quote = Some(c),
+                '=' => return Some((&line[..i], &line[i + 1..])),
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
+fn read_hex_escape(it: &mut std::iter::Peekable<std::str::Chars<'_>>, digits: usize, slash: char, tag: char) -> String {
+    let mut hex = String::with_capacity(digits);
+    for _ in 0..digits {
+        match it.peek() {
+            Some(c) if c.is_ascii_hexdigit() => {
+                hex.push(*c);
+                it.next();
+            }
+            _ => {
+                let mut out = String::new();
+                out.push(slash);
+                out.push(tag);
+                out.push_str(&hex);
+                return out;
+            }
+        }
+    }
+    match u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32) {
+        Some(ch) => ch.to_string(),
+        None => format!("{slash}{tag}{hex}"),
+    }
+}
+
+/// Decode a TOML value/key string: `"..."` with standard escapes (lenient on unknown escapes so stray
+/// Windows backslashes survive), `'...'` literal strings, or bare unquoted values. Exact inverse of
+/// [`quote_toml_value`].
+fn unquote_toml_string(raw: &str) -> String {
+    let t = raw.trim();
+    if t.len() >= 2 && t.starts_with('\'') && t.ends_with('\'') {
+        return t[1..t.len() - 1].to_string();
+    }
+    if t.len() >= 2 && t.starts_with('"') && t.ends_with('"') {
+        let inner = &t[1..t.len() - 1];
+        // Hand-written Windows drive path like "C:\new_tools\name": a single backslash after `X:`
+        // marks path separators, so keep `\n`/`\t`/`\U` literal rather than turning `\n` into a newline.
+        // Strings produced by `quote_toml_value` double their backslashes (`"C:\\..."`) and use the
+        // standard TOML escape path below, keeping quote/unquote an exact inverse.
+        let b = inner.as_bytes();
+        if b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\' && b.get(3) != Some(&b'\\') {
+            let mut out = String::with_capacity(inner.len());
+            let mut it = inner.chars().peekable();
+            while let Some(c) = it.next() {
+                if c == '\\' {
+                    match it.peek() {
+                        Some('\\') => { it.next(); out.push('\\'); }
+                        Some('"') => { it.next(); out.push('"'); }
+                        _ => out.push('\\'),
+                    }
+                } else {
+                    out.push(c);
+                }
+            }
+            return out;
+        }
+        let mut out = String::with_capacity(inner.len());
+        let mut it = inner.chars().peekable();
+        while let Some(c) = it.next() {
+            if c != '\\' {
+                out.push(c);
+                continue;
+            }
+            match it.next() {
+                None => out.push('\\'),
+                Some('n') => out.push('\n'),
+                Some('r') => out.push('\r'),
+                Some('t') => out.push('\t'),
+                Some('b') => out.push('\u{08}'),
+                Some('f') => out.push('\u{0C}'),
+                Some('"') => out.push('"'),
+                Some('\\') => out.push('\\'),
+                Some('u') => out.push_str(&read_hex_escape(&mut it, 4, '\\', 'u')),
+                Some('U') => out.push_str(&read_hex_escape(&mut it, 8, '\\', 'U')),
+                Some(other) => {
+                    out.push('\\');
+                    out.push(other);
+                }
+            }
+        }
+        return out;
+    }
+    t.to_string()
+}
+
+/// Split a shell-style command line (`[lsp]` value or `LIDITOR_LSP` override) into program and args.
+///
+/// - Whitespace outside quotes separates arguments.
+/// - Double and single quotes group spaces and are removed from the token.
+/// - Inside double quotes, `\"` yields `"` and other backslashes (e.g. `C:\tools`) stay literal.
+/// - Outside quotes, a backslash escapes whitespace or quotes (`/opt/my\ tool/app`), otherwise stays literal.
+/// - Unterminated quotes are accepted leniently so partially typed settings still parse.
+pub fn split_command_line(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut in_token = false;
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            c if c.is_whitespace() => {
+                if in_token {
+                    out.push(std::mem::take(&mut cur));
+                    in_token = false;
+                }
+            }
+            '\'' => {
+                in_token = true;
+                for c2 in chars.by_ref() {
+                    if c2 == '\'' {
+                        break;
+                    }
+                    cur.push(c2);
+                }
+            }
+            '"' => {
+                in_token = true;
+                while let Some(c2) = chars.next() {
+                    if c2 == '"' {
+                        break;
+                    }
+                    if c2 == '\\' && chars.peek() == Some(&'"') {
+                        chars.next();
+                        cur.push('"');
+                        continue;
+                    }
+                    cur.push(c2);
+                }
+            }
+            '\\' => {
+                in_token = true;
+                match chars.peek() {
+                    Some(&n) if n.is_whitespace() || n == '"' || n == '\'' => {
+                        cur.push(chars.next().unwrap());
+                    }
+                    _ => cur.push('\\'),
+                }
+            }
+            other => {
+                in_token = true;
+                cur.push(other);
+            }
+        }
+    }
+    if in_token {
+        out.push(cur);
+    }
+    out
+}
+
+/// Canonical form of a key combo matching `key_matches` semantics (`Ctrl+Shift+S`, case/spacing aliases).
+pub fn normalize_combo(combo: &str) -> String {
+    combo
+        .split('+')
+        .map(|p| p.trim().to_ascii_lowercase())
+        .filter(|p| !p.is_empty())
+        .map(|p| match p.as_str() {
+            "escape" => "esc".to_string(),
+            "return" => "enter".to_string(),
+            other => other.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join("+")
 }
 
 fn parse_bool(v: &str, default: bool) -> bool {
@@ -905,22 +1110,21 @@ pub fn set_top_level(raw: &str, key: &str, value: &str) -> String {
     let mut found = false;
     let mut inserted = false;
     for line in raw.lines() {
-        let trimmed = line.trim();
-        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+        let clean = strip_comment(line).trim();
+        if clean.starts_with('[') && clean.ends_with(']') && clean.len() >= 2 {
             if section.is_empty() && !found && !inserted {
                 out.push_str(&rendered);
                 out.push('\n');
                 inserted = true;
             }
-            section = trimmed[1..trimmed.len() - 1].trim().to_string();
+            section = clean[1..clean.len() - 1].trim().to_string();
             out.push_str(line);
             out.push('\n');
             continue;
         }
         if section.is_empty() {
-            let before = line.split('#').next().unwrap_or("");
-            if let Some((k, _)) = before.split_once('=') {
-                let k = k.trim().trim_matches('"').trim_matches('\'');
+            if let Some((k, _)) = split_key_value(clean) {
+                let k = unquote_toml_string(k);
                 if k == key {
                     if !found {
                         out.push_str(&rendered);
@@ -943,12 +1147,7 @@ pub fn set_top_level(raw: &str, key: &str, value: &str) -> String {
 
 /// Persist one top-level setting to the config file (creating it when needed).
 pub fn save_value(key: &str, value: &str) {
-    let path = config_path();
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let raw = std::fs::read_to_string(&path).unwrap_or_default();
-    let _ = std::fs::write(&path, set_top_level(&raw, key, value));
+    write_config_text(&set_top_level(&config_raw(), key, value));
 }
 
 /// Return `raw` with a `[keys]` entry added or replaced: any previous override for `action` is
@@ -956,24 +1155,27 @@ pub fn save_value(key: &str, value: &str) {
 /// table when absent). Other tables and comments are preserved.
 pub fn set_key_override(raw: &str, combo: &str, action: &str) -> String {
     let mut lines: Vec<String> = raw.lines().map(str::to_string).collect();
-    // Drop existing overrides for this action inside [keys].
+    // Drop existing overrides for this action AND for this combo so [keys] never holds duplicate keys
+    // and an older binding on the same shortcut cannot shadow the new one.
+    let want_combo = normalize_combo(combo);
     let mut section = String::new();
     let mut i = 0usize;
     let mut header_idx: Option<usize> = None;
     while i < lines.len() {
-        let trimmed = lines[i].trim().to_string();
-        if trimmed.starts_with('[') && trimmed.ends_with(']') {
-            section = trimmed[1..trimmed.len() - 1].trim().to_string();
-            if section == "keys" {
+        let clean = strip_comment(&lines[i]).trim().to_string();
+        if clean.starts_with('[') && clean.ends_with(']') && clean.len() >= 2 {
+            section = clean[1..clean.len() - 1].trim().to_string();
+            if section == "keys" && header_idx.is_none() {
                 header_idx = Some(i);
             }
             i += 1;
             continue;
         }
         if section == "keys" {
-            if let Some((_, v)) = lines[i].split_once('=') {
-                let v = v.split('#').next().unwrap_or("").trim().trim_matches('"').trim_matches('\'');
-                if v == action {
+            if let Some((k, v)) = split_key_value(&clean) {
+                let k_str = unquote_toml_string(k);
+                let v_str = unquote_toml_string(v);
+                if v_str == action || (!want_combo.is_empty() && normalize_combo(&k_str) == want_combo) {
                     lines.remove(i);
                     continue;
                 }
@@ -981,7 +1183,7 @@ pub fn set_key_override(raw: &str, combo: &str, action: &str) -> String {
         }
         i += 1;
     }
-    let entry = format!("\"{combo}\" = \"{action}\"");
+    let entry = format!("{} = {}", quote_toml_value(combo), quote_toml_value(action));
     match header_idx {
         Some(h) => lines.insert(h + 1, entry),
         None => {
@@ -999,17 +1201,16 @@ pub fn remove_key_override(raw: &str, action: &str) -> String {
     let mut out = String::new();
     let mut section = String::new();
     for line in raw.lines() {
-        let trimmed = line.trim();
-        if trimmed.starts_with('[') && trimmed.ends_with(']') {
-            section = trimmed[1..trimmed.len() - 1].trim().to_string();
+        let clean = strip_comment(line).trim();
+        if clean.starts_with('[') && clean.ends_with(']') && clean.len() >= 2 {
+            section = clean[1..clean.len() - 1].trim().to_string();
             out.push_str(line);
             out.push('\n');
             continue;
         }
         if section == "keys" {
-            if let Some((_, v)) = line.split_once('=') {
-                let v = v.split('#').next().unwrap_or("").trim().trim_matches('"').trim_matches('\'');
-                if v == action {
+            if let Some((_, v)) = split_key_value(clean) {
+                if unquote_toml_string(v) == action {
                     continue;
                 }
             }
@@ -1022,16 +1223,12 @@ pub fn remove_key_override(raw: &str, action: &str) -> String {
 
 /// Persist (or clear, when `combo` is `None`) a `[keys]` override for a command.
 pub fn save_key_override(action: &str, combo: Option<&str>) {
-    let path = config_path();
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let raw = std::fs::read_to_string(&path).unwrap_or_default();
+    let raw = config_raw();
     let next = match combo {
         Some(c) => set_key_override(&raw, c, action),
         None => remove_key_override(&raw, action),
     };
-    let _ = std::fs::write(&path, next);
+    write_config_text(&next);
 }
 
 fn lsp_key_matches(a: &str, b: &str) -> bool {
@@ -1040,19 +1237,32 @@ fn lsp_key_matches(a: &str, b: &str) -> bool {
 
 fn lsp_key_render(key: &str) -> String {
     let simple = !key.is_empty() && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
-    if simple { key.to_string() } else { format!("\"{}\"", key.replace('"', "")) }
+    if simple { key.to_string() } else { quote_toml_value(key) }
 }
 
+/// Render `v` as a valid TOML basic string using standard escapes so that
+/// `unquote_toml_string(quote_toml_value(v)) == v` holds for every string (Windows paths, quotes,
+/// backslashes, newlines and control characters alike), never swapping `"` for `'` or emitting bad TOML.
 fn quote_toml_value(v: &str) -> String {
-    if v.contains('\\') || v.contains('"') {
-        if v.contains('\'') {
-            format!("\"{}\"", v.replace('"', "'"))
-        } else {
-            format!("'{v}'")
+    let mut out = String::with_capacity(v.len() + 2);
+    out.push('"');
+    for c in v.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{08}' => out.push_str("\\b"),
+            '\u{0C}' => out.push_str("\\f"),
+            c if (c as u32) < 0x20 || c == '\u{7f}' => {
+                out.push_str(&format!("\\u{:04X}", c as u32));
+            }
+            c => out.push(c),
         }
-    } else {
-        format!("\"{v}\"")
     }
+    out.push('"');
+    out
 }
 
 /// Return `raw` with the `[lsp]` entry for `key` set to `command`, or removed when `command`
@@ -1072,9 +1282,10 @@ pub fn set_lsp_entry(raw: &str, key: &str, command: Option<&str>) -> String {
     let mut in_lsp = false;
     let mut insert_at: Option<usize> = None;
     for line in raw.lines() {
+        let clean = strip_comment(line).trim();
         let trimmed = line.trim();
-        if trimmed.starts_with('[') && trimmed.ends_with(']') {
-            in_lsp = trimmed[1..trimmed.len() - 1].trim() == "lsp";
+        if clean.starts_with('[') && clean.ends_with(']') && clean.len() >= 2 {
+            in_lsp = clean[1..clean.len() - 1].trim() == "lsp";
             lines.push(line.to_string());
             if in_lsp {
                 insert_at = Some(lines.len());
@@ -1082,10 +1293,9 @@ pub fn set_lsp_entry(raw: &str, key: &str, command: Option<&str>) -> String {
             continue;
         }
         if in_lsp {
-            let before = trimmed.split('#').next().unwrap_or("").trim();
-            if let Some((k, _)) = before.split_once('=') {
-                let k = k.trim().trim_matches('"').trim_matches('\'');
-                if lsp_key_matches(k, key) {
+            if let Some((k, _)) = split_key_value(clean) {
+                let k = unquote_toml_string(k);
+                if lsp_key_matches(&k, key) {
                     continue;
                 }
             }
@@ -1116,12 +1326,7 @@ pub fn set_lsp_entry(raw: &str, key: &str, command: Option<&str>) -> String {
 
 /// Persist one `[lsp]` entry (or remove it when `command` is `None`) to `config.toml`.
 pub fn save_lsp_entry(key: &str, command: Option<&str>) {
-    let path = config_path();
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let raw = std::fs::read_to_string(&path).unwrap_or_default();
-    let _ = std::fs::write(&path, set_lsp_entry(&raw, key, command));
+    write_config_text(&set_lsp_entry(&config_raw(), key, command));
 }
 
 #[cfg(test)]
@@ -1439,5 +1644,180 @@ lua = "off"
         std::fs::create_dir_all(root.join("data")).unwrap();
         assert_eq!(data_dir_beside(&exe), Some(root.join("data")));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn toml_string_round_trip_preserves_paths_quotes_and_controls() {
+        let samples = [
+            "",
+            "plain",
+            r"C:\Program Files\git\bin\git.exe",
+            r#"C:\tools\"quoted" #1\a"#,
+            r#"mix 'single' and "double" with \ backslash #hash"#,
+            "line1\nline2\ttab\r\nend\u{8}\u{c}",
+            "unicode 喵 😀 中文",
+            "\u{01}\u{1f}\u{7f}",
+            "'already single quoted'",
+            "\"already double quoted\"",
+        ];
+        for v in samples {
+            let q = quote_toml_value(v);
+            assert_eq!(unquote_toml_string(&q), v, "quote/unquote failed for {v:?}: {q}");
+            assert_eq!(validate_simple_toml(&format!("git_program = {q}\n")), Ok(()));
+        }
+        // `git_program` trims surrounding whitespace after unquoting and treats empty as auto (None),
+        // so full-field round-trips hold for values that do not start or end with whitespace.
+        for v in samples.into_iter().filter(|v| {
+            !v.is_empty() && !v.chars().next().unwrap().is_whitespace() && !v.chars().last().unwrap().is_whitespace()
+        }) {
+            let q = quote_toml_value(v);
+            let line = format!("git_program = {q} # trailing # comment\n");
+            assert_eq!(Config::parse(&line).git_program.as_deref(), Some(v), "parse failed for {v:?}");
+            let updated = set_top_level("lang = \"zh\"\n", "git_program", v);
+            assert_eq!(Config::parse(&updated).git_program.as_deref(), Some(v), "set_top_level failed for {v:?}");
+            assert_eq!(validate_simple_toml(&updated), Ok(()));
+        }
+        assert_eq!(Config::parse(&format!("git_program = {} # c\n", quote_toml_value("  /usr/bin/git  "))).git_program.as_deref(), Some("/usr/bin/git"));
+        assert_eq!(unquote_toml_string(r"'C:\Users\name #1'"), r"C:\Users\name #1");
+        assert_eq!(unquote_toml_string(r#""C:\Users\name""#), r"C:\Users\name");
+        assert_eq!(unquote_toml_string(r#""C:\\Program Files\\app""#), r"C:\Program Files\app");
+    }
+
+    #[test]
+    fn comments_equals_and_headers_respect_quotes() {
+        let p = r"C:\#dir\bin\git.exe";
+        let q = quote_toml_value(p);
+        assert_eq!(strip_comment(&format!("x = {q} # outside")).trim(), format!("x = {q}"));
+        let raw = r##"[lsp] # servers
+python = "pyright-langserver --stdio" # keep me
+
+[keys] # bindings
+"ctrl+#" = "app.comment"
+"ctrl+=" = "view.zoomIn"
+"= # =" = "hash # action"
+"##;
+        let cfg = Config::parse(raw);
+        assert_eq!(cfg.keys.len(), 3, "keys: {:?}", cfg.keys);
+        assert!(cfg.keys.contains(&("ctrl+#".to_string(), "app.comment".to_string())));
+        assert!(cfg.keys.contains(&("ctrl+=".to_string(), "view.zoomIn".to_string())));
+        assert!(cfg.keys.contains(&("= # =".to_string(), "hash # action".to_string())));
+        assert_eq!(validate_simple_toml(raw), Ok(()));
+
+        let r2 = set_key_override(raw, "ctrl+#", "app.save");
+        let c2 = Config::parse(&r2);
+        assert_eq!(c2.keys.len(), 3);
+        assert!(c2.keys.contains(&("ctrl+#".to_string(), "app.save".to_string())));
+        assert_eq!(validate_simple_toml(&r2), Ok(()));
+
+        let r3 = remove_key_override(&r2, "hash # action");
+        assert_eq!(Config::parse(&r3).keys.len(), 2);
+        assert!(r3.contains("[lsp] # servers") && r3.contains("# keep me"));
+
+        let cmd = r#""/opt/My Tools/clangd" --compile-commands-dir="C:\my build""#;
+        let l2 = set_lsp_entry(raw, "rust", Some(cmd));
+        assert!(l2.contains("[lsp] # servers") && l2.contains("# keep me"));
+        assert_eq!(validate_simple_toml(&l2), Ok(()));
+        let lc = Config::parse(&l2);
+        assert_eq!(
+            lc.lsp_entry("rust", "rs", &["rs"]),
+            Some(Some(("/opt/My Tools/clangd".to_string(), vec!["--compile-commands-dir=C:\\my build".to_string()])))
+        );
+        assert_eq!(
+            lc.lsp_entry("python", "py", &["py"]),
+            Some(Some(("pyright-langserver".to_string(), vec!["--stdio".to_string()])))
+        );
+    }
+
+    #[test]
+    fn split_command_line_handles_paths_quotes_and_escapes() {
+        assert_eq!(
+            split_command_line(r#""C:\Program Files\LLVM\bin\clangd.exe" --compile-commands-dir="C:\my build" --stdio"#),
+            vec![
+                r"C:\Program Files\LLVM\bin\clangd.exe".to_string(),
+                r"--compile-commands-dir=C:\my build".to_string(),
+                "--stdio".to_string()
+            ]
+        );
+        assert_eq!(
+            split_command_line(r#"python3 "/opt/a b/srv.py" --tag='hello world' --define=#1"#),
+            vec!["python3", "/opt/a b/srv.py", "--tag=hello world", "--define=#1"]
+        );
+        assert_eq!(
+            split_command_line(r#"/opt/my\ tool/bin/srv --name="a \"b\"" "#),
+            vec!["/opt/my tool/bin/srv", r#"--name=a "b""#]
+        );
+        assert_eq!(
+            split_command_line(r"clangd --query-driver=C:\tools\clang\bin\*"),
+            vec!["clangd", r"--query-driver=C:\tools\clang\bin\*"]
+        );
+        assert_eq!(split_command_line(r#""""#), vec![""]);
+        assert_eq!(split_command_line("   "), Vec::<String>::new());
+        assert_eq!(split_command_line(r#""unterminated token"#), vec!["unterminated token"]);
+    }
+
+    #[test]
+    fn key_overrides_clear_combo_and_action_conflicts_and_dedup_parse() {
+        let raw = "[keys]\n\"Ctrl+S\" = \"save\"\n\"Ctrl+B\" = \"sidebar\"\n";
+        let out = set_key_override(raw, "ctrl + s", "sidebar");
+        let cfg = Config::parse(&out);
+        assert_eq!(cfg.keys, vec![("ctrl + s".to_string(), "sidebar".to_string())]);
+        assert_eq!(validate_simple_toml(&out), Ok(()));
+
+        let dup = "[keys]\n\"Ctrl+P\" = \"one\"\n\"ctrl+p\" = \"two\"\n";
+        assert_eq!(Config::parse(dup).keys, vec![("ctrl+p".to_string(), "two".to_string())]);
+    }
+
+    #[test]
+    fn update_lang_line_stays_top_level_before_tables() {
+        let raw = "[lsp]\npython = \"pyright\"\n";
+        let out = update_lang_line(raw, Language::En);
+        assert!(out.starts_with("lang = \"en\"\n[lsp]"), "{out}");
+        let cfg = Config::parse(&out);
+        assert_eq!(cfg.lang, Language::En);
+        assert_eq!(cfg.lsp.len(), 1);
+        assert_eq!(validate_simple_toml(&out), Ok(()));
+        let dup = update_lang_line("lang = \"zh\"\nlang = \"en\"\n", Language::Zh);
+        assert_eq!(dup.matches("lang =").count(), 1);
+    }
+
+    #[test]
+    fn config_helpers_compose_and_round_trip_atomically_on_disk() {
+        let dir = std::env::temp_dir().join(format!("liditor-cfg-save-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cfg_file = dir.join("nested").join("config.toml");
+
+        // Chain the exact pure transformers used by save_value / save_key_override / save_lsp_entry / save_lang.
+        let mut raw = String::from("# user header comment\n[lsp]\npython = \"pyright-langserver --stdio\"\n");
+        raw = set_top_level(&raw, "theme", "day");
+        raw = set_key_override(&raw, "Ctrl+S", "save");
+        let cmd = r#""C:\Program Files\clangd\bin\clangd.exe" --compile-commands-dir="C:\my build" --query-driver=C:\sdk\g++"#;
+        raw = set_lsp_entry(&raw, "rust", Some(cmd));
+        raw = update_lang_line(&raw, Language::En);
+
+        assert_eq!(validate_simple_toml(&raw), Ok(()), "composed config must stay valid TOML subset: {raw}");
+        let lang_pos = raw.find("lang = \"en\"").expect("lang line present");
+        let lsp_pos = raw.find("[lsp]").expect("[lsp] section present");
+        assert!(lang_pos < lsp_pos, "top-level lang goes before [lsp]: {raw}");
+        assert!(raw.contains("# user header comment") && raw.contains("python = \"pyright-langserver --stdio\""));
+
+        // Write atomically to a nested path whose parent does not exist yet, then reload from disk.
+        crate::encoding::write_bytes_atomic(&cfg_file, raw.as_bytes()).unwrap();
+        let reloaded_raw = std::fs::read_to_string(&cfg_file).unwrap();
+        assert_eq!(reloaded_raw, raw);
+        let loaded = Config::parse(&reloaded_raw);
+        assert_eq!(loaded.lang, Language::En);
+        assert_eq!(loaded.theme, ThemeChoice::Day);
+        assert!(loaded.keys.contains(&("Ctrl+S".to_string(), "save".to_string())));
+        assert_eq!(
+            loaded.lsp_entry("rust", "rs", &["rs"]),
+            Some(Some((
+                r"C:\Program Files\clangd\bin\clangd.exe".to_string(),
+                vec!["--compile-commands-dir=C:\\my build".to_string(), r"--query-driver=C:\sdk\g++".to_string()]
+            )))
+        );
+
+        let entries: Vec<_> = std::fs::read_dir(cfg_file.parent().unwrap()).unwrap().collect();
+        assert_eq!(entries.len(), 1, "no leftover temp files: {entries:?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
