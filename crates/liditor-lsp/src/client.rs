@@ -120,7 +120,7 @@ pub fn client_capabilities() -> Value {
                     "documentationFormat": ["markdown", "plaintext"],
                     "resolveSupport": {"properties": ["documentation", "detail", "additionalTextEdits"]}
                 },
-                "completionItemKind": {"valueSet": (1..=25).collect::<Vec<u32>()>()}
+                "completionItemKind": {"valueSet": (1..=25).collect::<Vec<u32>>()}
             },
             "signatureHelp": {
                 "signatureInformation": {
@@ -129,7 +129,7 @@ pub fn client_capabilities() -> Value {
                     "activeParameterSupport": true
                 }
             },
-            "documentSymbol": {"hierarchicalDocumentSymbolSupport": true, "symbolKind": {"valueSet": (1..=26).collect::<Vec<u32>()>()}},
+            "documentSymbol": {"hierarchicalDocumentSymbolSupport": true, "symbolKind": {"valueSet": (1..=26).collect::<Vec<u32>>()}},
             "foldingRange": {"lineFoldingOnly": true},
             "selectionRange": {},
             "documentFormatting": {"dynamicRegistration": false},
