@@ -48,8 +48,6 @@ def fixture(root):
         with open(os.path.join(root, name), "w", encoding="utf-8") as f:
             f.write(body)
 
-
-
 def _env(root, state=None):
     env = dict(os.environ, LIDITOR_ROOT=root, RUNE_PERF_WARN="0", LIDITOR_LSP="off",
                LIDITOR_CONFIG=os.path.join(root, "config.toml"))
@@ -1137,6 +1135,76 @@ CASES = [
         "value_has": ["# defaults (zh, night)"],
     },
     {
+        "name": "diff view stages selected CRLF lines preserving carriage returns",
+        "extra": {"zeta-crlf.txt": "alpha\r\nbeta\r\ngamma\r\n"},
+        "git": True,
+        "git_worktree_writes": {"zeta-crlf.txt": "alpha\r\nBETA\r\ngamma\r\n"},
+        "events": [
+            click("side-tab-scm", 0.3),
+            click("git-diff-1", 1.0),
+            click("hunk-lines-0", 1.9),
+            click("hunk-line-0-0", 2.4),
+            click("hunk-line-0-1", 2.8),
+            click("hunk-stage-lines-0", 3.3),
+        ],
+        "at": 4.5,
+        "git_index_exact": [["zeta-crlf.txt", "alpha\r\nBETA\r\ngamma\r\n"]],
+        "has": ["暂存的更改"],
+        "lacks": ["hunk-lines-panel"],
+    },
+    {
+        "name": "diff view stages full EOF replacement without adding a trailing newline",
+        "extra": {"zeta-eof.txt": "alpha\nbeta"},
+        "git": True,
+        "git_worktree_writes": {"zeta-eof.txt": "alpha\nBETA"},
+        "events": [
+            click("side-tab-scm", 0.3),
+            click("git-diff-1", 1.0),
+            click("hunk-lines-0", 1.9),
+            click("hunk-line-0-0", 2.4),
+            click("hunk-line-0-1", 2.8),
+            click("hunk-stage-lines-0", 3.3),
+        ],
+        "at": 4.5,
+        "git_index_exact": [["zeta-eof.txt", "alpha\nBETA"]],
+        "has": ["暂存的更改"],
+        "lacks": ["hunk-lines-panel"],
+    },
+    {
+        "name": "diff view stages only EOF addition as a separate new line",
+        "extra": {"zeta-eof.txt": "alpha\nbeta"},
+        "git": True,
+        "git_worktree_writes": {"zeta-eof.txt": "alpha\nBETA"},
+        "events": [
+            click("side-tab-scm", 0.3),
+            click("git-diff-1", 1.0),
+            click("hunk-lines-0", 1.9),
+            click("hunk-line-0-1", 2.4),
+            click("hunk-stage-lines-0", 3.0),
+        ],
+        "at": 4.2,
+        "git_index_exact": [["zeta-eof.txt", "alpha\nbeta\nBETA"]],
+        "has": ["已暂存所选行"],
+    },
+    {
+        # Discard All touches tracked alpha.md and untracked files without depending on
+        # SCM row order (the runner's untracked config.toml sorts before new.txt).
+        "name": "discarding all closes an untracked open tab and restores a tracked open tab",
+        "events": [
+            *open_by_palette("new", 0.4),
+            click("side-tab-scm", 2.0),
+            click("git-discard-all", 2.8),
+            click("git-discard-confirm", 3.6),
+        ],
+        "at": 4.6,
+        "git": True,
+        "log_absent": ["new.txt"],
+        "count": [['"role": "tab"', 2]],
+        "has": ["已放弃更改"],
+        "value_has": ["# Alpha"],
+        "value_lacks": ["untracked"],
+    },
+    {
         "name": "source control discards a file after confirmation",
         "events": [
             click("side-tab-scm", 0.3),
@@ -1707,6 +1775,47 @@ CASES = [
         "count": [['"role": "tab"', 2]],
     },
     {
+        # Same proven input pattern as the double-click case above, closing background
+        # tab-0 (alpha.md) while untitled is active: active must remap 1 -> 0 and stay open.
+        "name": "closing a background tab before the active tab keeps the same document active",
+        "zh": True,
+        "events": [key("n", 0.2, cmd=True), double_click("tab-0", 0.7)],
+        "at": 1.5,
+        "count": [['"role": "tab"', 2]],
+        "matches": [r'"key": "tab-0",\s*"name": "untitled-[^"]+\.md"'],
+        "value_lacks": ["# Alpha"],
+        "lacks": ['"key": "tab-1"', '"key": "editor-empty"', '"key": "welcome-panel"'],
+    },
+    {
+        "name": "close other tabs keeps the active tab and closes clean background tabs",
+        "zh": True,
+        "events": [
+            *open_by_palette("be", 0.2),
+            *open_by_palette("no", 1.4),
+            key("p", 2.6, cmd=True, shift=True),
+            typed("关闭其他标签页", 2.9),
+            key("Enter", 3.3),
+        ],
+        "at": 4.2,
+        "count": [['"role": "tab"', 2]],
+        "has": ['"key": "tab-0"'],
+        "lacks": ['"key": "tab-1"'],
+        "value_has": ["rune appears twice"],
+    },
+    {
+        "name": "close saved tabs also closes the active clean saved tab",
+        "zh": True,
+        "events": [
+            *open_by_palette("be", 0.2),
+            key("p", 1.4, cmd=True, shift=True),
+            typed("关闭已保存的标签页", 1.7),
+            key("Enter", 2.1),
+        ],
+        "at": 3.0,
+        "count": [['"role": "tab"', 0]],
+        "has": ['"key": "editor-empty"', '"key": "empty-new"'],
+    },
+    {
         # Winc layout: the sidebar toggle sits in the tab row, and collapsing leaves no left
         # chrome at all (no VS Code activity rail, no sidebar tabs).
         "name": "tab-row sidebar toggle hides the explorer with no rail left",
@@ -2028,6 +2137,9 @@ def main():
                     text = open(alpha, encoding="utf-8").read()
                     with open(alpha, "w", encoding="utf-8") as f:
                         f.write(text.replace("# Alpha", "# Alpha\n# Zeta One\n# Zeta Two", 1))
+                for rel, body in case.get("git_worktree_writes", {}).items():
+                    with open(os.path.join(root, rel), "wb") as f:
+                        f.write(body.encode("utf-8"))
                 with open(os.path.join(root, "alpha.md"), "a", encoding="utf-8") as f:
                     f.write("\nchanged\n")
                 with open(os.path.join(root, "new.txt"), "w", encoding="utf-8") as f:
@@ -2101,6 +2213,10 @@ def main():
                 for needle in case.get("git_index_lacks", []):
                     idx = subprocess.run(["git", "-C", root, "show", ":alpha.md"], capture_output=True, text=True).stdout
                     assert needle not in idx, f"index should not contain {needle!r}: {idx!r}"
+                for idx_name, want_text in case.get("git_index_exact", []):
+                    raw = subprocess.run(["git", "-C", root, "show", f":{idx_name}"], capture_output=True, check=True).stdout
+                    want = want_text.encode("utf-8")
+                    assert raw == want, f"index bytes for {idx_name} mismatch: {raw!r} != {want!r}"
                 if "wrote" in case:
                     needle = case["wrote"]
                     assert any(
