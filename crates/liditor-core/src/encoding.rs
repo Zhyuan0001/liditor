@@ -184,15 +184,62 @@ pub fn read_file(path: &Path, forced: Option<TextEncoding>) -> Result<Decoded, S
     Ok(decode(&bytes, forced))
 }
 
-/// Encode and write a file, creating parent directories when needed.
-pub fn write_file(path: &Path, text: &str, eol: Eol, bom: bool, encoding: TextEncoding) -> Result<(), String> {
+/// Write raw bytes to `path` atomically via a temp file in the same directory followed by a
+/// rename. Keeps the target's existing permission bits (e.g. executable scripts) and never
+/// leaves a half-written target behind on a mid-write failure.
+pub fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
     }
+    let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| std::path::Path::new("."));
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "file".to_string());
+    let mut tmp = None;
+    for attempt in 0..16u32 {
+        let cand = dir.join(format!(".{name}.{}.{}.tmp", std::process::id(), attempt));
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&cand) {
+            Ok(mut f) => {
+                use std::io::Write as _;
+                let wrote = f.write_all(bytes).and_then(|_| f.sync_all());
+                drop(f);
+                match wrote {
+                    Ok(()) => {
+                        tmp = Some(cand);
+                        break;
+                    }
+                    Err(e) => {
+                        let _ = std::fs::remove_file(&cand);
+                        return Err(e.to_string());
+                    }
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    let Some(tmp) = tmp else { return Err("could not create temporary file for atomic write".to_string()) };
+    if let Ok(meta) = std::fs::metadata(path) {
+        let _ = std::fs::set_permissions(&tmp, meta.permissions());
+    }
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        // Windows sometimes fails rename-over when another handle is open; clean up the temp file
+        // so failed saves do not litter dotfiles next to user files.
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.to_string());
+    }
+    Ok(())
+}
+
+/// Encode and write a file, creating parent directories when needed.
+pub fn write_file(path: &Path, text: &str, eol: Eol, bom: bool, encoding: TextEncoding) -> Result<(), String> {
     let bytes = encode(text, eol, bom, encoding);
-    std::fs::write(path, bytes).map_err(|e| e.to_string())
+    match write_bytes_atomic(path, &bytes) {
+        Ok(()) => Ok(()),
+        // Fallback for rare setups where the file itself is writable but its parent directory
+        // is not (so creating/renaming a temp file fails).
+        Err(_) => std::fs::write(path, bytes).map_err(|e| e.to_string()),
+    }
 }
 
 #[cfg(test)]
@@ -215,6 +262,30 @@ mod tests {
             encode(&with_bom.text, with_bom.eol, with_bom.bom, with_bom.encoding),
             vec![0xEF, 0xBB, 0xBF, b'a', b'\r', b'\n', b'b']
         );
+    }
+
+    #[test]
+    fn atomic_write_preserves_permissions_and_leaves_no_temp_files() {
+        let dir = std::env::temp_dir().join(format!("liditor-atomic-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("script.sh");
+        std::fs::write(&p, b"#!/bin/sh\necho old\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        write_bytes_atomic(&p, b"#!/bin/sh\necho new\n").unwrap();
+        assert_eq!(std::fs::read(&p).unwrap(), b"#!/bin/sh\necho new\n");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o755);
+        }
+        let entries: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(entries.len(), 1, "no temp files should remain: {entries:?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

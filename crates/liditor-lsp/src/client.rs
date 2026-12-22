@@ -43,6 +43,7 @@ pub enum PendingKind {
     RangeFormatting,
     CodeAction,
     CodeActionResolve,
+    ExecuteCommand,
     Other,
 }
 
@@ -54,6 +55,9 @@ pub struct Response {
     pub kind: PendingKind,
     pub result: Value,
     pub error: Option<Value>,
+    /// Document URI from the originating request's `textDocument.uri` (when the request had one),
+    /// so overlays like completion and hover never attach to a tab the user switched to meanwhile.
+    pub uri: Option<String>,
 }
 
 impl Response {
@@ -63,9 +67,137 @@ impl Response {
 }
 
 #[derive(Clone, Debug)]
-struct SyncState {
-    version: i64,
+struct PendingReq {
+    kind: PendingKind,
+    uri: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+struct DocSync {
+    /// Original URI string as sent to the server (not the normalized map key).
+    uri: String,
+    lang_id: String,
     text: String,
+    last_sent: String,
+    version: i64,
+    announced: bool,
+}
+
+/// Pure document-sync state machine: before `initialize` completes it only records the latest
+/// text per document and emits nothing; on initialization it emits `initialized` once followed
+/// by exactly one `didOpen` per still-open document (with the latest text and its own
+/// `languageId`). Afterward it sends `didChange` (incremental when `textDocumentSync` kind is 2,
+/// full text otherwise) and `didClose` only for documents that were actually opened.
+#[derive(Default)]
+struct SyncTracker {
+    initialized: bool,
+    full_sync: bool,
+    docs: HashMap<String, DocSync>,
+}
+
+impl SyncTracker {
+    fn did_open(st: &DocSync) -> Value {
+        json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didOpen",
+            "params": {"textDocument": {"uri": st.uri, "languageId": st.lang_id, "version": st.version, "text": st.text}}
+        })
+    }
+
+    /// Record desired document content; returns `(text_changed, notifications_to_send)`.
+    fn sync(&mut self, uri: &str, lang_id: &str, text: &str) -> (bool, Vec<Value>) {
+        let key = protocol::normalize_uri_key(uri);
+        let existed = self.docs.contains_key(&key);
+        let st = self.docs.entry(key).or_insert_with(|| DocSync {
+            uri: uri.to_string(),
+            lang_id: lang_id.to_string(),
+            text: String::new(),
+            last_sent: String::new(),
+            version: 1,
+            announced: false,
+        });
+        let text_changed = !existed || st.text != text;
+        st.text = text.to_string();
+        st.lang_id = lang_id.to_string();
+
+        if !self.initialized {
+            return (text_changed, Vec::new());
+        }
+        if !st.announced {
+            let msg = Self::did_open(st);
+            st.announced = true;
+            st.last_sent = st.text.clone();
+            return (true, vec![msg]);
+        }
+        if st.last_sent == st.text {
+            return (false, Vec::new());
+        }
+        st.version += 1;
+        let content_changes = if self.full_sync {
+            json!([{"text": st.text}])
+        } else {
+            let (start, end, replacement) = text_diff(&st.last_sent, &st.text);
+            let (sl, sc) = byte_line_col(&st.last_sent, start);
+            let (el, ec) = byte_line_col(&st.last_sent, end);
+            json!([{
+                "range": {
+                    "start": {"line": sl, "character": sc},
+                    "end": {"line": el, "character": ec}
+                },
+                "text": replacement
+            }])
+        };
+        let msg = json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didChange",
+            "params": {"textDocument": {"uri": st.uri, "version": st.version}, "contentChanges": content_changes}
+        });
+        st.last_sent = st.text.clone();
+        (true, vec![msg])
+    }
+
+    /// Server finished `initialize`: emit `initialized` once, then one `didOpen` per tracked doc.
+    fn on_initialized(&mut self, full_sync: bool) -> Vec<Value> {
+        if self.initialized {
+            return Vec::new();
+        }
+        self.initialized = true;
+        self.full_sync = full_sync;
+        let mut out = vec![json!({"jsonrpc": "2.0", "method": "initialized", "params": {}})];
+        let mut keys: Vec<String> = self.docs.keys().cloned().collect();
+        keys.sort();
+        for key in keys {
+            if let Some(st) = self.docs.get_mut(&key) {
+                if !st.announced {
+                    out.push(Self::did_open(st));
+                    st.announced = true;
+                    st.last_sent = st.text.clone();
+                }
+            }
+        }
+        out
+    }
+
+    fn close_doc(&mut self, uri: &str) -> Option<Value> {
+        let st = self.docs.remove(&protocol::normalize_uri_key(uri))?;
+        if self.initialized && st.announced {
+            Some(json!({
+                "jsonrpc": "2.0",
+                "method": "textDocument/didClose",
+                "params": {"textDocument": {"uri": st.uri}}
+            }))
+        } else {
+            None
+        }
+    }
+
+    fn is_announced(&self, uri: &str) -> bool {
+        self.initialized && self.docs.get(&protocol::normalize_uri_key(uri)).is_some_and(|s| s.announced)
+    }
+
+    fn doc_version(&self, uri: &str) -> Option<i64> {
+        self.docs.get(&protocol::normalize_uri_key(uri)).map(|s| s.version)
+    }
 }
 
 /// One running language server.
@@ -87,8 +219,10 @@ pub struct LspClient {
     out: Sender<Value>,
     inbox: Arc<Mutex<Vec<Value>>>,
     next_id: i64,
-    pending: HashMap<i64, PendingKind>,
-    docs: HashMap<String, SyncState>,
+    pending: HashMap<i64, PendingReq>,
+    sync_state: SyncTracker,
+    /// Server-initiated `workspace/applyEdit` requests `(id, edit)` awaiting a client reply.
+    apply_edits: Vec<(Value, Value)>,
 }
 
 /// What Liditor tells a server it can do in `initialize`. Kept in one place so capability
@@ -100,7 +234,8 @@ pub fn client_capabilities() -> Value {
             "configuration": true,
             "workspaceFolders": true,
             "applyEdit": true,
-            "workspaceEdit": {"documentChanges": true},
+            "executeCommand": {"dynamicRegistration": false},
+            "workspaceEdit": {"documentChanges": true, "resourceOperations": ["create", "rename", "delete"]},
             "symbol": {"symbolKind": {"valueSet": symbol_kinds}}
         },
         "textDocument": {
@@ -186,20 +321,26 @@ impl LspClient {
             inbox,
             next_id: 0,
             pending: HashMap::new(),
-            docs: HashMap::new(),
+            sync_state: SyncTracker::default(),
+            apply_edits: Vec::new(),
         })
     }
 
     fn send_request(&mut self, method: &str, params: Value, kind: PendingKind) -> i64 {
         self.next_id += 1;
         let id = self.next_id;
-        self.pending.insert(id, kind);
-        let _ = self.out.send(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
+        let uri = params.pointer("/textDocument/uri").and_then(Value::as_str).map(str::to_string);
+        self.pending.insert(id, PendingReq { kind, uri });
+        self.send_json(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
         id
     }
 
+    fn send_json(&mut self, value: Value) {
+        let _ = self.out.send(value);
+    }
+
     fn notify(&mut self, method: &str, params: Value) {
-        let _ = self.out.send(json!({"jsonrpc": "2.0", "method": method, "params": params}));
+        self.send_json(json!({"jsonrpc": "2.0", "method": method, "params": params}));
     }
 
     fn reply(&mut self, id: Value, result: Value) {
@@ -224,57 +365,43 @@ impl LspClient {
             "capabilities": client_capabilities()
         });
         self.send_request("initialize", params, PendingKind::Initialize);
-        self.notify("initialized", json!({}));
+        // Per LSP, `initialized` is sent only after the server replies to `initialize`.
     }
 
-    /// Open the document the first time, then send only the changed range. Full-text `didChange`
-    /// is quadratic on a large file; all mainstream servers accept incremental ranges.
+    /// Open or update a document on the server. Calls before initialization completes are
+    /// buffered and announced once after the handshake; afterward `didChange` uses incremental
+    /// ranges for servers advertising `textDocumentSync: 2` and full text otherwise.
     pub fn sync(&mut self, uri: &str, lang_id: &str, text: &str) -> bool {
-        let key = protocol::normalize_uri_key(uri);
-        match self.docs.get(&key) {
-            Some(st) if st.text == text => false,
-            Some(st) => {
-                let v = st.version + 1;
-                let (start, end, replacement) = text_diff(&st.text, text);
-                let (sl, sc) = byte_line_col(&st.text, start);
-                let (el, ec) = byte_line_col(&st.text, end);
-                self.notify(
-                    "textDocument/didChange",
-                    json!({
-                        "textDocument": {"uri": uri, "version": v},
-                        "contentChanges": [{
-                            "range": {
-                                "start": {"line": sl, "character": sc},
-                                "end": {"line": el, "character": ec}
-                            },
-                            "text": replacement
-                        }]
-                    }),
-                );
-                self.docs.insert(key, SyncState { version: v, text: text.to_string() });
-                true
-            }
-            None => {
-                self.notify(
-                    "textDocument/didOpen",
-                    json!({"textDocument": {"uri": uri, "languageId": lang_id, "version": 1, "text": text}}),
-                );
-                self.docs.insert(key, SyncState { version: 1, text: text.to_string() });
-                true
-            }
+        let (changed, notes) = self.sync_state.sync(uri, lang_id, text);
+        for n in notes {
+            self.send_json(n);
         }
+        changed
     }
 
-    /// Tell the server a document was closed, so it drops its analysis state.
+    /// Tell the server a document was closed (only if it was actually opened on the server).
     pub fn close_doc(&mut self, uri: &str) {
-        if self.docs.remove(&protocol::normalize_uri_key(uri)).is_some() {
-            self.notify("textDocument/didClose", json!({"textDocument": {"uri": uri}}));
+        if let Some(n) = self.sync_state.close_doc(uri) {
+            self.send_json(n);
         }
     }
 
     /// Tell the server a document was saved (servers that run save actions listen for this).
     pub fn did_save(&mut self, uri: &str, text: &str) {
+        if !self.sync_state.is_announced(uri) {
+            return;
+        }
         self.notify("textDocument/didSave", json!({"textDocument": {"uri": uri}, "text": text}));
+    }
+
+    /// Last LSP document version sent to the server for `uri` (used to validate WorkspaceEdit versions).
+    pub fn doc_version(&self, uri: &str) -> Option<i64> {
+        self.sync_state.doc_version(uri)
+    }
+
+    /// True once the server answered `initialize` and received our `initialized` notification.
+    pub fn is_initialized(&self) -> bool {
+        self.sync_state.initialized
     }
 
     // ---------------------------------------------------------------- requests
@@ -376,6 +503,14 @@ impl LspClient {
         self.send_request("codeAction/resolve", action, PendingKind::CodeActionResolve)
     }
 
+    pub fn execute_command(&mut self, command: &str, arguments: Option<Value>) -> i64 {
+        let mut params = json!({"command": command});
+        if let Some(args) = arguments {
+            params["arguments"] = args;
+        }
+        self.send_request("workspace/executeCommand", params, PendingKind::ExecuteCommand)
+    }
+
     /// Ask the server to shut down; `exit` follows. The handle is still usable for pumping mail.
     pub fn shutdown(&mut self) {
         self.send_request("shutdown", Value::Null, PendingKind::Other);
@@ -403,7 +538,11 @@ impl LspClient {
                             self.reply(id, json!([{"uri": self.root_uri, "name": "workspace"}]));
                         }
                         "workspace/applyEdit" => {
-                            self.reply(id, json!({"applied": false}));
+                            // Let the app layer apply edits against its open buffers and files,
+                            // then answer with `reply_apply_edit`. Never drop them with false.
+                            let edit = m.pointer("/params/edit").cloned().unwrap_or(Value::Null);
+                            self.apply_edits.push((id, edit));
+                            changed = true;
                         }
                         "window/showMessageRequest" => {
                             self.reply(id, Value::Null);
@@ -440,19 +579,17 @@ impl LspClient {
                 continue;
             }
             if let Some(id) = m.get("id").and_then(Value::as_i64) {
-                let Some(kind) = self.pending.remove(&id) else { continue };
+                let Some(req) = self.pending.remove(&id) else { continue };
+                let kind = req.kind;
                 let result = m.get("result").cloned().unwrap_or(Value::Null);
                 let error = m.get("error").cloned().filter(|e| !e.is_null());
                 if kind == PendingKind::Initialize && error.is_none() {
                     self.caps = ServerCaps::from_initialize_result(&result);
-                    // Documents opened before the server answered are re-announced.
-                    let docs: Vec<(String, SyncState)> = self.docs.iter().map(|(u, s)| (u.clone(), s.clone())).collect();
-                    for (uri, state) in docs {
-                        let lang_id = crate::lang::lang_id_of(&self.lang);
-                        self.notify("textDocument/didOpen", json!({"textDocument": {"uri": uri, "languageId": lang_id, "version": state.version, "text": state.text}}));
+                    for n in self.sync_state.on_initialized(self.caps.text_sync != 2) {
+                        self.send_json(n);
                     }
                 }
-                self.responses.push(Response { id, kind, result, error });
+                self.responses.push(Response { id, kind, result, error, uri: req.uri });
                 changed = true;
             }
         }
@@ -465,6 +602,15 @@ impl LspClient {
 
     pub fn take_messages(&mut self) -> Vec<String> {
         std::mem::take(&mut self.messages)
+    }
+
+    /// Server-initiated `workspace/applyEdit` requests `(id, edit)` to be answered via `reply_apply_edit`.
+    pub fn take_apply_edits(&mut self) -> Vec<(Value, Value)> {
+        std::mem::take(&mut self.apply_edits)
+    }
+
+    pub fn reply_apply_edit(&mut self, id: Value, applied: bool) {
+        self.reply(id, json!({"applied": applied}));
     }
 
     /// Diagnostics stored for `uri` (normalized key lookup).
@@ -549,5 +695,81 @@ fn reader(r: impl Read, inbox: Arc<Mutex<Vec<Value>>>, alive: Arc<AtomicBool>, w
             }
             wake();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn methods(msgs: &[Value]) -> Vec<&str> {
+        msgs.iter().filter_map(|m| m.get("method").and_then(Value::as_str)).collect()
+    }
+
+    #[test]
+    fn sync_tracker_buffers_before_initialize_and_opens_once_with_latest_text() {
+        let mut tr = SyncTracker::default();
+        let uri = "file:///c:/Work%20Dir/Main.rs";
+        let (changed, pre) = tr.sync(uri, "rust", "fn a() {}");
+        assert!(changed);
+        assert!(pre.is_empty(), "no notifications may be sent before initialize reply: {pre:?}");
+        let (_, pre2) = tr.sync(uri, "rust", "fn b() {}");
+        assert!(pre2.is_empty());
+
+        let init_msgs = tr.on_initialized(false);
+        assert_eq!(methods(&init_msgs), vec!["initialized", "textDocument/didOpen"]);
+        let open = &init_msgs[1];
+        assert_eq!(open.pointer("/params/textDocument/uri").and_then(Value::as_str), Some(uri), "didOpen must keep the exact original URI");
+        assert_eq!(open.pointer("/params/textDocument/text").and_then(Value::as_str), Some("fn b() {}"), "didOpen carries the latest buffered text");
+        assert_eq!(open.pointer("/params/textDocument/languageId").and_then(Value::as_str), Some("rust"));
+        assert_eq!(open.pointer("/params/textDocument/version").and_then(Value::as_i64), Some(1));
+
+        // Calling on_initialized twice never re-opens already announced documents.
+        assert!(tr.on_initialized(false).is_empty());
+        assert!(tr.sync(uri, "rust", "fn b() {}").1.is_empty());
+    }
+
+    #[test]
+    fn sync_tracker_close_before_open_sends_no_did_close_or_later_did_open() {
+        let mut tr = SyncTracker::default();
+        let uri = "file:///tmp/short-lived.rs";
+        tr.sync(uri, "rust", "x");
+        assert!(tr.close_doc(uri).is_none(), "didClose without prior didOpen is forbidden");
+        assert!(tr.on_initialized(false).iter().all(|m| m.get("method").and_then(Value::as_str) != Some("textDocument/didOpen")));
+    }
+
+    #[test]
+    fn sync_tracker_post_init_close_and_incremental_vs_full_change() {
+        let mut inc = SyncTracker::default();
+        inc.on_initialized(false);
+        inc.sync("file:///tmp/a.rs", "rust", "alpha beta\n");
+        let (_, ch) = inc.sync("file:///tmp/a.rs", "rust", "ALPHA beta\n");
+        assert_eq!(methods(&ch), vec!["textDocument/didChange"]);
+        assert_eq!(ch[0].pointer("/params/textDocument/version").and_then(Value::as_i64), Some(2));
+        assert!(ch[0].pointer("/params/contentChanges/0/range").is_some(), "incremental sync sends ranges");
+        assert_eq!(ch[0].pointer("/params/contentChanges/0/text").and_then(Value::as_str), Some("ALPHA"));
+
+        let mut full = SyncTracker::default();
+        full.on_initialized(true);
+        full.sync("file:///tmp/a.rs", "rust", "alpha\n");
+        let (_, chf) = full.sync("file:///tmp/a.rs", "rust", "alpha2\n");
+        assert_eq!(chf[0].pointer("/params/contentChanges/0/text").and_then(Value::as_str), Some("alpha2\n"));
+        assert!(chf[0].pointer("/params/contentChanges/0/range").is_none(), "full sync (textDocumentSync: 1) must not send range");
+
+        let close = inc.close_doc("file:///tmp/a.rs");
+        assert_eq!(close.as_ref().and_then(|m| m.get("method")).and_then(Value::as_str), Some("textDocument/didClose"));
+        assert!(inc.close_doc("file:///tmp/a.rs").is_none(), "closing twice sends only one didClose");
+    }
+
+    #[test]
+    fn sync_tracker_keeps_per_document_language_id() {
+        let mut tr = SyncTracker::default();
+        tr.sync("file:///tmp/a.h", "c", "int a;");
+        tr.sync("file:///tmp/b.hpp", "cpp", "int b;");
+        let msgs = tr.on_initialized(false);
+        let opens: Vec<&Value> = msgs.iter().filter(|m| m.get("method").and_then(Value::as_str) == Some("textDocument/didOpen")).collect();
+        assert_eq!(opens.len(), 2);
+        let ids: Vec<&str> = opens.iter().filter_map(|m| m.pointer("/params/textDocument/languageId").and_then(Value::as_str)).collect();
+        assert!(ids.contains(&"c") && ids.contains(&"cpp"), "languageId per document preserved: {ids:?}");
     }
 }
