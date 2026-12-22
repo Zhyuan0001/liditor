@@ -1,4 +1,8 @@
 //! The primary side bar: Explorer (file tree), Outline and Source Control.
+//!
+//! 中文模块导读（左侧边栏：文件资源管理器 Explorer、源码管理 Source Control、符号大纲 Outline 三大标签页，以及彩色文件类型小图标 `file_badge`）：
+//! - 三大面板入口：`sidebar()` 是外壳，里面用 `SidebarTab` 枚举切换下面的 `explorer()`（文件树）、`source_control()`（Git 面板）与 `outline()`（当前文件符号大纲）。
+//! - 演示讲解亮点：① 文件树既可以用鼠标单击预览、双击正式打开、右键弹出新建/重命名/删除菜单，也可以用**纯键盘** `tree_key` 上下左右导航（→ 展开目录，← 折叠或跳到父目录，Enter 正式打开，空格预览打开）；② 文件树顶部有过滤输入框，输入文字时从目录树模式切换为全工作区相对路径包含匹配列表；③ Git 面板把文件分为 Staged Changes（已暂存）与 Changes（未暂存）两组，每行有 Diff、暂存/取消暂存、放弃更改（带确认）按钮。
 
 use std::path::{Path, PathBuf};
 
@@ -13,6 +17,7 @@ use crate::files::{FsKind, is_text_file, name_of, size_label, sort_tree_entries}
 
 /// Colored 16 px file-type badge: a two-letter language mark on a tinted chip, so C, H, C++,
 /// Python, Rust, JS/TS, Markdown, JSON or TOML files are told apart at a glance.
+/// 按文件扩展名生成彩色字母小徽标（如 `.rs` 橙色 RS、`.py` 黄色 Py、`.md` 蓝色 M↓、`.toml` 灰 T 等，配圆角底衬），同时用于文件树和顶部标签栏（受配置项 `file_icons` 开关控制）。
 pub(crate) fn file_badge(name: &str, p: &theme::Palette, sf: &theme::Surface) -> El {
     let lower = name.to_ascii_lowercase();
     if matches!(lower.as_str(), "png" | "jpg" | "jpeg" | "gif" | "svg" | "webp" | "bmp" | "ico" | "tif" | "tiff") {
@@ -154,6 +159,7 @@ where
         .on_press_tx(f)
 }
 
+/// 侧边栏容器：根据 `s.sidebar_tab` 当前选中的标签页（资源管理器 / 源码管理 / 大纲）渲染对应面板内容，顶部是三个标签切换按钮和各自的工具小按钮（全部折叠、刷新文件列表等）。
 pub(crate) fn sidebar(s: &App, t: &tok::Theme, width: f32) -> El {
     let mut tabs = row().key("sidebar-tabs").w_full().h(32.0).items_center().gap(2.0).px(7.0);
     for tab in SidebarTab::ALL {
@@ -307,6 +313,7 @@ fn explorer(s: &App, t: &tok::Theme) -> El {
 
 /// Visible explorer rows (folder or file) in on-screen order for keyboard navigation, honoring
 /// the open name filter. Returns `(path, is_dir)`.
+/// 计算当前屏幕上「按顺序可见」的文件树行列表（键盘上下键导航就遍历这张列表）：若文件树过滤框非空，直接在工作区 `s.files` 里做路径子串过滤（最多 300 条）；否则从 `s.root` 调用 `collect_entries` 递归收集展开目录下的条目。
 fn visible_tree_rows(s: &App) -> Vec<(PathBuf, bool)> {
     let q = s.tree_filter.text.trim().to_lowercase();
     if !q.is_empty() {
@@ -334,6 +341,8 @@ fn tree_scroll_to(s: &App, path: &Path, tx: &mut Tx) {
 
 /// Explorer keyboard navigation while the tree has focus: Up/Down move the selection, Right/Left
 /// expand/collapse folders, Enter opens the file (or toggles the folder), Space previews a file.
+/// 文件树的纯键盘导航处理器（讲「列表控件键盘可达性」时可展示）：↑/↓ 在 `visible_tree_rows` 里移动选中项并用 `scroll_into_view` 保证滚动可见；→ 对未展开目录执行展开（已展开则下移到第一个子项）；← 对已展开目录折叠（否则跳到父目录）；Enter 对目录切换展开、对文件 `open` 并 `pin_active` 正式打开；空格对目录切换展开、对文件 `open_preview` 预览打开。
+/// 开头 `if ev.mods.primary() || ev.mods.alt { return false }`：带 Ctrl/Cmd 或 Alt 的组合键不拦截，放行给全局快捷键（如 Ctrl+P）。
 fn tree_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if ev.mods.primary() || ev.mods.alt {
         return false;
@@ -426,6 +435,7 @@ struct TreeEntry {
     selected: bool,
 }
 
+/// 递归收集文件树条目生成扁平化的 `Vec<TreeEntry>`（每个条目记录 `path`、是否目录、层级深度 `depth`、是否展开、是否被选中/已打开）：只把**展开目录**的子项继续递归收进来，缩进由 `8 + depth * 12` 像素在 `tree_row` 里画出来——这是扁平列表模拟树形控件的经典高效做法（不用嵌套一堆可伸缩布局容器）。
 fn collect_entries(s: &App, dir: &Path, depth: usize, out: &mut Vec<TreeEntry>) {
     if depth > 12 || out.len() >= 2000 {
         return;
@@ -476,6 +486,8 @@ fn tree_dir(s: &App, root: &Path, t: &tok::Theme) -> El {
     list
 }
 
+/// 渲染文件树的一行：行高 22 像素，左侧按层级缩进 `8 + depth * 12` 像素放折叠小箭头、文件夹开合图标或文件类型彩色徽标，中间文件名，右侧在开启 `tree_details` 时显示文件大小 `size_label`。
+/// 交互：单击目录切换展开/收起，单击文件调用 `open_preview` 预览打开（双击文件转正为普通标签），右键弹出文件树右键菜单（新建文件/文件夹、重命名、删除、复制路径等）。
 fn tree_row(s: &App, e: &TreeEntry, t: &tok::Theme, p: &theme::Palette, sf: &theme::Surface) -> El {
     let pad_l = 8.0 + e.depth as f32 * 12.0;
     let rel = e.path.strip_prefix(&s.root).unwrap_or(&e.path).to_string_lossy().replace('\\', "/");
@@ -677,6 +689,9 @@ fn outline_badge(kind: u32) -> &'static str {
     }
 }
 
+/// Source Control 面板渲染（源码管理）：
+/// 未初始化 Git 仓库时优雅显示空态提示；是仓库时顶部渲染：分支与更多操作行（切换分支 `branches`、刷新、提交弹窗开关）、**提交说明输入框**（按 Enter 直接触发 `git_commit_now()`，点右侧主按钮提交；「Amend」按钮切换 `--amend` 修补上次提交模式；输入框聚焦时若 `git_prompt` 浮层打开则只显示占位提示避免两个输入框同时绑定同一缓冲区 `git_commit`！）。
+/// 下方分两个分组列出文件：「已暂存更改 Staged Changes」与「未暂存更改 Changes」，同一文件如果两边都有改动会同时出现两行（对应 git index 的两列状态）。
 fn source_control(s: &App, t: &tok::Theme) -> El {
     let p = s.palette_colors();
     if !s.git.is_repo {
@@ -689,6 +704,7 @@ fn source_control(s: &App, t: &tok::Theme) -> El {
             )
             .child(col().w_full().padding(12.0).child(text(s.t("sidebar.scm_no_repo")).font(type_::SECTION).color(t.text_secondary)));
     }
+    // 保留原数组下标 `enumerate()` 的过滤结果：后续 `git_stage_index(index, ...)` / `open_git_diff(index, ...)` 需要用原始 `s.git.files` 下标定位文件，所以遍历的是 `(下标, 引用)` 元组。
     let staged: Vec<(usize, &crate::git::GitFile)> = s.git.files.iter().enumerate().filter(|(_, f)| f.staged()).collect();
     let unstaged: Vec<(usize, &crate::git::GitFile)> = s.git.files.iter().enumerate().filter(|(_, f)| f.unstaged()).collect();
 
@@ -703,6 +719,7 @@ fn source_control(s: &App, t: &tok::Theme) -> El {
             .padding(4.0)
             .child(text(s.t("sidebar.scm_commit_placeholder")).font(type_::SECTION).color(t.text_secondary))
     } else {
+        // 提交说明输入框绑定 `App.git_commit` 字符串缓冲区：按 Enter 在 `.on_input_key` 里调 `s.git_commit_now()` 提交，提交成功事件回来后由 `apply_git_event` 清空 `git_commit`。
         text_input(&s.git_commit, type_::MONO_CAPTION)
             .key("scm-commit-input")
             .single_line()
@@ -967,6 +984,7 @@ fn source_control(s: &App, t: &tok::Theme) -> El {
         .child(col().key("scm-scroll").w_full().grow(1.0).scroll(ScrollSpec { stick_bottom: false }).child(body))
 }
 
+/// 渲染 Git 变更列表中的一行：左侧彩色状态字母（`M` 修改黄、A/?/U 新增绿、`D` 删除红、`R` 重命名蓝）、文件名（点文件名本身直接打开该文件），右侧三个操作按钮：「Diff」查看改动对比（传 `staged_section` 决定对比 HEAD↔index 还是 index↔worktree）、「暂存/取消暂存」切换按钮、仅未暂存区多出的「放弃更改」按钮（点击设置 `git_discard` 弹出危险确认框，绝不一点就删！）。
 fn git_row(s: &App, index: usize, f: &crate::git::GitFile, staged_section: bool, t: &tok::Theme) -> El {
     let p = s.palette_colors();
     let name = f.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| f.path.to_string_lossy().to_string());

@@ -3,6 +3,10 @@
 //! Colour values follow the Liditor v0.3 theme spec (VS Code Dark+/Light+ structure with
 //! Zed One Dark / Ayu Mirage / Gruvbox accents). One [`Palette`] feeds both our own rows
 //! and the `Kit` / `SyntaxTheme` handed to Rune components, so chrome and code never drift apart.
+//!
+//! 中文模块导读（主题色板与界面材质定义：内置多套现成配色、用户自定义强调色/自定义主题文件叠加、Classic 与 Modern 两种材质风格、界面密度缩放系数）：
+//! - `Palette` 是全应用统一的颜色字典：界面底色 `bg`、卡片面 `surface`、文字 `text`/`muted`、强调色 `accent`、诊断色 `error`/`warning`/`info`/`success`，以及 9 个代码语法高亮色（`keyword`/`string`/`number`/`comment`/`function`/`type_` 等）。视图层改主题时完全不用改结构，换一套 `Palette` 全部界面和代码高亮自动换色。
+//! - 颜色运算注意大量使用了 `oklcha`（OKLCH 感知均匀色彩空间）与 `.alpha(...)`：OKLCH 调透明度或亮度时人眼观感更自然均匀，不会像 RGB 线性混合那样发灰偏色。
 
 use liditor_core::config::{ColorMode, Language, MarkdownMode, StyleChoice, ThemeChoice, UiDensity};
 use liditor_core::theme_file::CustomTheme;
@@ -19,6 +23,7 @@ fn c(hex_code: &str) -> Color {
 
 /// Semantic colour set for one theme.
 #[derive(Clone, Copy, Debug)]
+/// 一套完整主题的全部颜色令牌（Tokens）：分三组——① 界面框架色（背景、表面、标签栏、边框、文字、强调色、选区、当前行高亮）；② 语义状态色（错误/警告/信息/成功）；③ 语法高亮色（关键字、控制流、字符串、数字、注释、函数、类型、变量、常量）。
 pub struct Palette {
     pub dark: bool,
     pub bg: Color,
@@ -56,6 +61,7 @@ impl Palette {
 
 /// Shape, elevation and translucency tokens for the two visual styles.
 #[derive(Clone, Copy, Debug, PartialEq)]
+/// 界面「材质风格」描述：Classic 经典风圆角较小（4px）且无背景模糊（`glass: false`），Modern 现代风圆角更大更圆润（14px）且默认支持背景模糊毛玻璃（`glass: true`）。
 pub struct Surface {
     pub modern: bool,
     /// Large container radius (panels, overlays, menus).
@@ -82,6 +88,7 @@ pub fn panel_fill(_p: &Palette, style: StyleChoice, base: Color, alpha: f32) -> 
 }
 
 /// Modal/overlay scrim: darker in dark themes, light and airy in light themes.
+/// 模态背景压暗遮罩色：深色主题用 48% 黑色，浅色主题用 22% 黑色——深色下重一点更能突出弹窗，浅色下轻一点避免发闷。`scrim_soft` 是更柔和的半透明遮罩（用于输入型弹窗）。
 pub fn scrim(p: &Palette) -> Color {
     oklcha(0.0, 0.0, 0.0, if p.dark { 0.48 } else { 0.22 })
 }
@@ -375,6 +382,7 @@ thread_local! {
 }
 
 /// The component kit derived from a theme's background, text and accent.
+/// 把 Liditor 的 `Palette` 映射成 Rune 自带组件库（`rune_kit`）所需的 `Kit` 调色板（按钮/输入框/滚动条/卡片/弹窗基础配色），让原生组件与自定义视图共享同一套主题色。
 pub fn kit_from_palette(p: &Palette) -> Kit {
     Kit::from_palette_focus(PaletteSeed { bg: p.bg, fg: p.text, accent: p.accent }, PaletteFocus::Accent)
 }
@@ -423,6 +431,7 @@ pub fn tokens(choice: ThemeChoice) -> tok::Theme {
 }
 
 /// Syntax colours for `CodeEditor`, mapped from the theme's syntax roles.
+/// 把色板里的语法高亮颜色转换成语法高亮器（`rune_kit::syntax` / tree-sitter 捕获名映射）使用的 `SyntaxTheme` 表。
 pub fn syntax_theme(choice: ThemeChoice) -> SyntaxTheme {
     SYNTAX.with(|cache| {
         let mut slots = cache.borrow_mut();
@@ -474,6 +483,7 @@ pub const ACCENTS: [(&str, &str); 7] = [
 ];
 
 /// Theme palette with an optional custom accent colour override.
+/// 在选中的内置主题基础上叠加用户在配置里指定的自定义强调色 `accent`（形如 `"#3B82F6"` 的 hex 字符串）：只替换 `accent` 主色，并自动派生出半透明版本的主题选区色（深色主题 28% 不透明度，浅色主题 16%），避免只改按钮色却留下原主题选区色的割裂感。
 pub fn palette_with_accent(choice: ThemeChoice, accent: Option<&str>) -> Palette {
     let mut p = palette(choice);
     if let Some(c) = accent.and_then(|value| hex(value.trim())) {
@@ -487,6 +497,7 @@ pub fn palette_with_accent(choice: ThemeChoice, accent: Option<&str>) -> Palette
 
 /// Palette for a user theme file: missing roles fall back to the built-in night/day palette,
 /// then the optional accent override applies exactly like for built-in themes.
+/// 从用户自定义主题文件（`themes/*.json` 或 `.toml`）构造 `Palette`：先以 `t.dark` 决定用 Night 暗色或 Day 亮色打底（保证没写字段有合理默认），再用两个宏 `apply!` / `apply_syntax!` 把主题文件里写了的键值覆盖上去——自定义主题只需写想改的几个颜色即可，缺省色自动继承经典底版。
 pub fn palette_from_custom(t: &CustomTheme, accent: Option<&str>) -> Palette {
     let mut p = palette(if t.dark { ThemeChoice::Night } else { ThemeChoice::Day });
     p.dark = t.dark;
@@ -540,6 +551,7 @@ pub fn palette_from_custom(t: &CustomTheme, accent: Option<&str>) -> Palette {
 
 /// Overall scale factor for interface density. `Auto` grows with the window width so a 1180pt+
 /// window gets ~16% larger fonts, rows and controls than the 600pt compact baseline.
+/// 界面密度（Compact 紧凑 / Comfortable 舒适 / Large 宽松 / Auto 自动）对应的整体缩放倍率：紧凑 1.0、舒适 1.16、宽松 1.32；`Auto` 模式根据窗口逻辑宽度自动在 1.0（<760px 小窗）到 1.32（≥1900px 宽屏）之间分档调整——屏幕越大按钮和行距自动放大一点，保持视觉密度舒适。
 pub fn density_scale(density: UiDensity, window_w: f32) -> f32 {
     match density {
         UiDensity::Compact => 1.0,
