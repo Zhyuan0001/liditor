@@ -1,4 +1,9 @@
 //! The root view and its layout: top bar, activity rail, tabs, sidebar, editor, overlays and status bar.
+//!
+//! 中文模块导读（界面渲染总装配车间：顶栏、标签栏、编辑区、侧栏、底栏、浮层、Toast 和毛玻璃背景如何拼成一个窗口）：
+//! - 心智模型：**`App` 是数据，本模块的 `view(s: &App, cx: &mut Cx<App>) -> El` 是唯一的「总画图函数」**。它只读 `&App` 状态（或用 `Cell` 记录缩放等视图元信息），拼出一棵 Rune 声明式元素树 `El`；按钮点击时闭包里收到 `&mut App` 再反过来改状态，触发下一帧重新调用 `view`。
+//! - 演示讲解快速定位：想看「顶栏六个菜单和标签栏」去 `shell.rs`；「代码编辑框与 Markdown 预览」去 `editor.rs`；「左边文件树 / 源码管理 / 大纲」去 `sidebar.rs`；「命令面板、搜索、设置、重命名等各种弹窗」去 `overlays/` 目录。
+//! - 本文件最值得讲的两段：① `view()` 里的**布局计算与浮层层级**（帮助页 > Diff 页 > 主编辑器区，以及最上层的 `floating_layer` 模态浮窗叠放）；② `glass_card` / `glass_sheen` / `background_layers`（Liditor 主打的毛玻璃与 Modern 卡片视觉是怎么用多层半透明色 + backdrop blur + 高光描边叠出来的）。
 
 pub(crate) mod editor;
 pub(crate) mod overlays;
@@ -16,6 +21,8 @@ pub(crate) const STATUS_H: f32 = 24.0;
 pub(crate) const PROBLEMS_H: f32 = 200.0;
 
 /// The Rune view callback: chrome, the active body view, status bar and floating layers.
+/// 整个窗口的根视图函数（挂在 `main.rs` 的 `AppSpec` 上，每次状态变化重绘时由 Rune 调用）：
+/// 步骤拆解：① 读取窗口物理尺寸与 `ui_density`（界面密度档位）+ 用户缩放 `zoom` 算出总缩放 `scale` 并 `cx.zoom(scale)`，再同步系统深浅色偏好和当前渲染后端；② 判断系统级毛玻璃背景（Windows Acrylic/Mica 等窗口 backdrop）是否生效；③ 拼顶栏 `top_bar` 与底栏 `status_bar`；④ 主区域互斥分支：帮助面板 `help_open`、内嵌 Diff 视图 `diff_open`、普通工作区三选一；⑤ 根据 Markdown 预览模式 `md_mode`（源码 Source / 纯预览 Preview / 上下对照 Live / 左右分栏 Split）或普通代码分栏选择编辑区布局；⑥ 最后把顶部查找条、状态提示 Toast、命令/菜单浮层和模态浮层作为**绝对定位浮层叠在最上面**。
 pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     // `Cx::window_size()` is the window divided by the previously committed zoom (1.0 on the
     // first frame); recover the real window size so density and the next zoom don't compound.
@@ -70,6 +77,7 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
         let find_y = 6.0;
         let editor_origin_y = TOP_H + tabs_h;
         let area_h = (view_h - TOP_H - tabs_h - STATUS_H).max(120.0);
+        // 光标位置追踪（给补全框和悬停提示找屏幕落点）：向 Rune 查询 key 为 `"editor"` 的文本框当前光标矩形 `r = [x, y, w, h]`，换算回编辑器面板内部的逻辑坐标 `(x, y, 行顶y)`，后面 `lsp_overlay` 就用这个锚点把补全列表贴在光标旁边（光标快碰到屏幕下沿时自动翻到光标上方！）。
         let caret_anchor = cx.caret("editor").map(|r| {
             let top = r[1] / scale - editor_origin_y;
             (r[0] / scale - editor_origin_x + 2.0, (r[1] + r[3]) / scale - editor_origin_y + 2.0, top)
@@ -350,6 +358,7 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
 
 /// A floating, auto-dismissing notice pill (snackbar) above the status bar, used for save,
 /// formatting, LSP, settings and "about" feedback instead of writing text into the status bar.
+/// 把 `s.note` 渲染成屏幕底部居中悬浮的胶囊状临时通知（Toast）：Modern 毛玻璃开启时带背景模糊与高光线框；点击这条 Toast 会直接 `s.note.clear()` 立即关掉，不用等 3.5 秒自动消失。`role("status")` 与 `label` 是无障碍（Accessibility）标注，方便屏幕阅读器朗读提示。
 fn note_toast(s: &App, t: &rune::tok::Theme, p: &liditor_ui::theme::Palette, view_w: f32) -> El {
     let max_w = (view_w - 48.0).clamp(220.0, 620.0);
     let radius = 18.0;
@@ -397,6 +406,8 @@ fn note_toast(s: &App, t: &rune::tok::Theme, p: &liditor_ui::theme::Palette, vie
 
 /// Picks the floating prompt/list overlay for the current state and wraps it in a layer that
 /// sits over the editor and above the status bar (the page stays visible behind the scrim).
+/// 模态浮层的「唯一占位路由表」：按优先级从高到低检查当前有哪些弹窗开着，**同一时刻只取第一个匹配的浮层显示**（避免多个输入弹窗叠在一起抢键盘焦点）。
+/// 这个优先级顺序就是「弹窗模态层级」：跳行/Ex/另存为/文件树输入/重命名/编码/危险确认等**必须用户立即回答的小输入框**排在最前；代码操作、位置列表、Peek 预览、历史、分支选择居中；最下面是命令面板、替换预览和全局搜索面板。
 fn floating_layer(s: &App, t: &rune::tok::Theme, view_w: f32, view_h: f32) -> Option<El> {
     use overlays::*;
     let content = if s.goto.is_some() {
@@ -417,6 +428,7 @@ fn floating_layer(s: &App, t: &rune::tok::Theme, view_w: f32, view_h: f32) -> Op
         git_commit_view(s, t)
     } else if s.key_map_open {
         keymap_view(s, t)
+    // 从这一支起是「选择型列表弹窗」（代码操作、跳转位置列表、内联预览等），用户可以用方向键选择、Enter 确认、Esc 关闭，也可点击外部遮罩直接关闭。
     } else if s.code_actions.is_some() {
         code_actions_view(s, t)
     } else if s.locations.is_some() {
@@ -648,6 +660,9 @@ pub(crate) fn glass_sheen(s: &App, p: &liditor_ui::theme::Palette, radius: f32) 
 /// on: backdrop blur, tinted fill, top-lit border gradient, inner highlight/depth and a soft
 /// accent halo. Without glass it falls back to the opaque modern/classic surface.
 #[allow(clippy::too_many_arguments)]
+/// Liditor Modern 风格视觉的核心「配方函数」：把一个普通的布局容器 `el` 包装成一张有质感的毛玻璃卡片。
+/// 三种外观分支：① Modern + 毛玻璃开启：使用半透明底色 `glass_fill_alpha` + `.backdrop_blur()` 背景高斯模糊 + 上亮下暗渐变边框 `border_gradient`（模拟玻璃顶缘反光）+ 两条内阴影 `box_shadow(inset: true)`（顶部内高光、底部内暗部，做出玻璃厚度感）+ 双层外投影 + 连续曲率圆角 `continuous_corners` + 表面流光 `glass_sheen`；② Modern 无毛玻璃（如软件渲染降级时）：实色填充 + 细边框 + 阴影；③ Classic 经典风格：纯色卡片边框。
+/// 答辩一句话总结：毛玻璃不是靠一张静态贴图，而是用「背景模糊 + 半透明色调 + 渐变高光描边 + 内外双层阴影」四层材质参数实时组合出来的。
 pub(crate) fn glass_card(
     mut el: El,
     s: &App,
@@ -694,6 +709,7 @@ pub(crate) fn glass_card(
 }
 
 /// A reusable centered modal card used by the overlay views.
+/// 弹窗专用卡片构造器：内部调用 `glass_card` 并给定统一宽度、14 像素内边距、8 像素垂直间距和稍大的模糊系数（`1.55` 倍模糊让弹窗背后的代码虚得更明显、前景更聚焦）。
 pub(crate) fn modal_card(width: f32, t: &rune::tok::Theme, s: &App) -> El {
     let sf = s.surface_style();
     let p = s.palette_colors();
@@ -704,6 +720,7 @@ pub(crate) fn modal_card(width: f32, t: &rune::tok::Theme, s: &App) -> El {
 
 /// Background layers behind the glass panels: colour-preset blobs (aurora / sunset / ocean), the
 /// user wallpaper (`background = "image"`) or nothing (`solid`), plus an optional dim veil.
+/// 绘制窗口最底层的背景图层（毛玻璃质感的效果底色）：支持纯色 `Solid`（返回空，直接用主题底色）、自定义壁纸 `BackgroundStyle::Image`（铺满 `pixels_fit(..., Fill)` 并叠一层可调透明度的暗色遮罩 `background_dim` 保证代码可读性）以及几种渐变氛围色背景（按 `glass_ambient` 参数调节环境光强度）。
 fn background_layers(s: &App, p: &liditor_ui::theme::Palette, osg: bool) -> Vec<El> {
     use liditor_core::config::BackgroundStyle;
     let dim = s.config.background_dim.clamp(0.0, 0.85);
@@ -712,6 +729,7 @@ fn background_layers(s: &App, p: &liditor_ui::theme::Palette, osg: bool) -> Vec<
     match s.config.background {
         BackgroundStyle::Solid => return out,
         BackgroundStyle::Image => {
+            // 自定义壁纸层：图片以 `Fill` 模式铺满窗口（等比放大填满、多余裁掉），上面盖一层主题背景色半透明遮罩，避免壁纸太花导致代码看不清。
             if let Some((_, img)) = &s.bg_image {
                 out.push(
                     el()

@@ -1,5 +1,9 @@
 //! Buffer commands driven by keys, menus and the palette: line moves, comments, multi-cursor
 //! helpers, folding and the sidebar outline.
+//!
+//! 中文模块导读（激活文档上的编辑操作与结构化视图：脏标记、行操作、多光标、代码折叠、大纲/面包屑）：
+//! - 定位：`editor_ops.rs` 是 `impl App` 的一层**薄适配胶水**——真正直接操作文本缓冲区（`TextEdit`）的纯算法在 `liditor-editor` crate 的 `ops`（行移动/复制/多光标/注释）、`folding`（折叠显示映射）、`decorations`（括号匹配/高亮）里；本文件负责把「当前激活文档 `App.docs[self.active]`」取出来调用那些算法，并在操作后更新 `App` 层的脏标记、预览、折叠缓存与状态栏提示。
+//! - 读代码主线：先看 `mark_edited` 与 `after_editor_change`（所有编辑后状态同步的总开关），再看折叠三件套 `refresh_folds_at` / `toggle_fold_at_cursor` / `unfold_for_line` 以及大纲 `refresh_outline` / `sticky_scope_lines` / `symbol_trail`。
 
 use liditor_core::fold::{compute_folds, FoldKind, FoldRange};
 use liditor_core::text::line_of_byte;
@@ -9,6 +13,7 @@ use crate::app::{App, OutlineItem};
 
 impl App {
     /// Common bookkeeping after an explicit edit command changed the active buffer.
+    /// 标记当前文档发生了编辑的标准后处理：置 `edit_stamp_pending = true`（让下一帧 `poll` 更新自动保存计时起点 `last_edit_at`）、`preview_dirty = true`（通知 Markdown 预览重算）、`folds_dirty = true`，并用 `d.edit.text != d.saved` 精确刷新 `dirty` 标志。
     pub(crate) fn mark_edited(&mut self) {
         self.edit_stamp_pending = true;
         self.preview_dirty = true;
@@ -19,6 +24,7 @@ impl App {
     }
 
     /// Called by the code editor after any change (typing, paste, built-in shortcuts).
+    /// 对指定下标 `idx` 的文档执行编辑后的状态同步（比 `mark_edited` 多了：编辑过的预览标签自动转正 `preview = false`、清空底部旧提示 `note`、若激活的是 Markdown 文档顺带刷新本地大纲）。
     pub(crate) fn after_editor_change(&mut self, idx: usize) {
         if let Some(d) = self.docs.get_mut(idx) {
             d.dirty = d.edit.text != d.saved;
@@ -53,6 +59,8 @@ impl App {
     /// Expand the snippet whose prefix ends at the caret (`fn` + Tab -> a function template
     /// with the caret inside, continuation lines indented like the current line). Returns false
     /// when the prefix is not a known snippet, so Tab keeps its normal indent behaviour.
+    /// 内置代码片段展开（如输入 `fn` 按 Tab 变成完整函数模板）：从光标处向左扫描字母数字下划线取出前缀词，取该行前缀之前的空白缩进 `indent` 传给 `snippets::expand`；命中模板则选中前缀区间插入展开文本，并把光标精确放到模板里标记的落点位置。
+    /// 内置片段优先于触发字符补全：在本模块或按键流里先尝试展开片段，展开不了再走普通 Tab 缩进。
     pub(crate) fn expand_snippet_at_caret(&mut self) -> bool {
         let i = self.active;
         let Some(d) = self.docs.get(i) else { return false };
@@ -78,6 +86,7 @@ impl App {
         let indent: String = text[line_start..start].chars().take_while(|c| *c == ' ' || *c == '\t').collect();
         let Some((body, rel2)) = crate::snippets::expand(d.lang.as_deref(), &prefix, &indent) else { return false };
         let d = &mut self.docs[i];
+        // 用 `set_selection(start, caret)` 选中刚输入的触发词（如 `fn`），随后 `insert(&body)` 一次替换掉，撤销时一步还原。
         d.edit.set_selection(start, caret);
         d.edit.insert(&body);
         d.folds_dirty = true;
@@ -122,6 +131,7 @@ impl App {
         }
     }
 
+    /// 软 Tab 缩进（把 Tab 键按 `config.tab_width` 转成等宽空格插入，而不是插入制表符 `\t`），调用 `liditor_editor::ops::insert_soft_tab` 处理多选区/光标对齐。
     pub(crate) fn insert_soft_tab(&mut self) -> bool {
         let width = self.config.tab_width.max(1);
         let i = self.active;
@@ -144,6 +154,7 @@ impl App {
         ok
     }
 
+    /// 行注释切换（Ctrl+/）：把语言标识传给 `editor_ops` 外的 `ops::toggle_comment`（内部用 `core::comment` 按语言取 `//` 或 `#` 等注释前缀），若语言不支持注释（如纯文本）给出友好提示而非静默无反应。
     pub(crate) fn toggle_comment(&mut self) {
         let lang = self.docs.get(self.active).and_then(|d| d.lang).unwrap_or("plaintext");
         let i = self.active;
@@ -172,6 +183,7 @@ impl App {
 
     // ---------------------------------------------------------------- multi cursor
 
+    /// 多光标「选中下一个相同词」（Ctrl+D）：把光标处单词的下一个全词匹配也加入多光标选区，之后同时打字批量改名。
     pub(crate) fn select_next_occurrence(&mut self) {
         let i = self.active;
         if let Some(d) = self.docs.get_mut(i) {
@@ -196,6 +208,7 @@ impl App {
         self.docs.get_mut(i).is_some_and(|d| ops::add_caret_below(&mut d.edit))
     }
 
+    /// 撤销最后一个附加光标（Ctrl+U，多光标时使用）：调 `ops::clear_extra_carets` 保留主光标，避免只能靠 Ctrl+Z 撤销文本才能去掉多光标。
     pub(crate) fn undo_last_cursor(&mut self) {
         let i = self.active;
         let removed = self.docs.get_mut(i).is_some_and(|d| ops::clear_extra_carets(&mut d.edit));
@@ -215,6 +228,8 @@ impl App {
     }
 
     /// Recompute folds and apply the collapsed display for buffer `i` when stale.
+    /// 折叠计算与视图刷新（脏标记惰性计算：只有 `d.folds_dirty` 为 true 才重算，平时打字没换行就不重算）：
+    /// 调用 `core::fold::compute_folds` 融合**三种折叠来源**（LSP 返回的 `lsp_folds`、缩进层级计算、Markdown 标题层级），去重后用 `fold_state.retain_valid` 把旧的折叠展开/收起状态映射到新区间（尽量保留用户已折叠的状态不丢），最后调 `editor::folding::apply_fold_display` 把折叠应用到 `TextEdit` 的显示折叠区间（**注意：折叠只是隐藏显示，模型文本 `edit.text` 一个字节都没少！**）。
     pub(crate) fn refresh_folds_at(&mut self, i: usize) -> bool {
         let tab_width = self.config.tab_width.max(1);
         let Some(d) = self.docs.get_mut(i) else { return false };
@@ -278,6 +293,8 @@ impl App {
 
     /// Toggle the fold at the caret line (an exact header wins; otherwise the innermost enclosing
     /// fold). Returns false when the line is not foldable.
+    /// 光标处折叠切换：优先选以当前行为起始行的折叠区间，没有则选**包含当前行的最内层**折叠区间（`min_by_key(|r| r.end_line - r.start_line)` 即跨度最小者）。
+    /// 细节体验：折叠后把光标夹到折叠首行的行尾（`hdr_end`），防止光标留在已被隐藏的代码行里导致用户接着打字「凭空插入看不见的地方」。
     pub(crate) fn toggle_fold_at_cursor(&mut self) -> bool {
         let i = self.active;
         let Some(d) = self.docs.get_mut(i) else { return false };
@@ -298,6 +315,7 @@ impl App {
         let Some(r) = target else { return false };
         d.fold_state.toggle(r.start_line);
         let collapsed = d.fold_state.is_collapsed(r.start_line);
+        // 把光标收拢到折叠标题行末尾：若继续敲字符会直接落在可见标题上（通常这会触发自动展开），绝不会悄悄写进折叠隐藏的代码块里。
         // Put the caret on the fold header so subsequent typing does not land in hidden lines.
         let starts = liditor_core::text::line_starts(&d.edit.text);
         if let Some(&at) = starts.get(r.start_line as usize + 1) {
@@ -336,6 +354,7 @@ impl App {
     }
 
     /// Expand every collapsed fold that hides `line` (0-based); jumps into folded code reveal it.
+    /// 展开所有覆盖了目标行 `line` 的已折叠区间（0 起行号）：F12 跳转定义、Ctrl+P 跳文件后，目标行如果原本在折叠块里，靠它先把外层折叠展开让目标行可见。
     pub(crate) fn unfold_for_line(&mut self, line: u32) {
         let Some(d) = self.docs.get_mut(self.active) else { return };
         let mut changed = false;
@@ -369,6 +388,7 @@ impl App {
         true
     }
 
+    /// 全部折叠：把 `d.folds` 里所有区间标记收起，并立即重算显示折叠（嵌套折叠只显示最外层骨架）。
     pub(crate) fn fold_all(&mut self) {
         let i = self.active;
         let Some(d) = self.docs.get_mut(i) else { return };
@@ -397,6 +417,7 @@ impl App {
     }
 
     /// Convert language-server `foldingRange` results into fold ranges on the active document.
+    /// 把 LSP `textDocument/foldingRange` 返回的服务器语义折叠区间转换成内部 `FoldRange` 存入 `d.lsp_folds` 并标脏，下一次 `refresh_folds` 时会与缩进折叠合并。
     pub(crate) fn apply_lsp_folds(&mut self, items: &[liditor_lsp::FoldingRangeItem]) {
         let mut out = Vec::new();
         for it in items {
@@ -419,6 +440,7 @@ impl App {
 
     /// Rebuild the outline for the active document: Markdown headings locally, other languages
     /// from the language server's `documentSymbol` (requested on demand).
+    /// 刷新左侧「大纲（Outline）」面板数据：Markdown 文件直接本地扫描标题行 `markdown_outline`（不依赖 LSP，秒出）；其他语言则走 LSP `textDocument/documentSymbol`（用 `outline_requested` 记录已请求过的 URI，保证**每个文件只按需请求一次**，除非文件切换或手动刷新，避免每帧发请求）。
     pub(crate) fn refresh_outline(&mut self) {
         let Some(d) = self.docs.get(self.active) else {
             self.outline.clear();
@@ -450,6 +472,7 @@ impl App {
     }
 
     /// Enclosing fold headers to pin at the top of the editor for the current scroll offset.
+    /// 计算「编辑器顶部吸顶作用域头」（Sticky Scroll，像 VS Code 滚到函数中间时顶部仍钉着 `impl Foo` / `fn bar` 那几行）：把当前像素滚动偏移 `editor_scroll` 除以行高换算成显示行号，再经 `folding::model_line_at_display` 折算成模型行号（跨过折叠区不偏差），取包含它的最多 3 层外层折叠首行。
     pub(crate) fn sticky_scope_lines(&self) -> Vec<u32> {
         let Some(d) = self.docs.get(self.active) else { return Vec::new() };
         if d.edit.text.len() > 512 * 1024 || d.folds.is_empty() {
@@ -464,6 +487,7 @@ impl App {
 
     /// The chain of outline symbols containing the caret line, outermost first. Used by the
     /// breadcrumbs bar.
+    /// 面包屑导航（编辑器上方的 `文件名 > 结构体 > 方法` 路径条）算法：用一个小栈遍历 `outline`（按行号排序的符号列表），跳过在当前光标行之后的符号；每遇到新符号就把栈顶所有「深度大于等于它」的项弹掉再压入自己——扫到光标行时栈里剩下的恰好就是**从最外层到最内层包含光标的符号链**！
     pub(crate) fn symbol_trail(&self) -> Vec<String> {
         let Some(d) = self.docs.get(self.active) else { return Vec::new() };
         let line = d.edit.line_of_byte(d.edit.focus.min(d.edit.text.len())) as u32;
@@ -501,6 +525,7 @@ fn flatten_symbols(nodes: &[liditor_lsp::SymbolNode], depth: usize, out: &mut Ve
     }
 }
 
+/// 本地扫描 Markdown 标题生成大纲（支持 `#`~`######`）：用 `fence: Option<(char, usize)>` 状态机跟踪是否处在三反引号或三波浪号代码围栏内部——**围栏里面的 `# 注释` 是代码注释，绝不能误当成 Markdown 标题收进大纲**！
 fn markdown_outline(text: &str) -> Vec<OutlineItem> {
     let mut out = Vec::new();
     let mut fence: Option<(char, usize)> = None;

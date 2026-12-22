@@ -1,6 +1,11 @@
 //! Line-comment toggling: the token table per language and a pure algorithm over whole lines.
+//!
+//! 中文模块导读（切换行注释 `Ctrl+/`）：
+//! - 纯函数实现，输入全文和选区字节区间，输出新文本与调整后的选区，方便直接做单测（不依赖 `App`）。
+//! - 规则：选中非空行「全部已带注释符」→ 去掉注释符（及紧跟的一个空格）；否则 → 在组内最小缩进列处统一插入「注释符 + 空格」。
 
 /// The line-comment token for a Rune language name, or `None` when the language has none.
+/// 按 Rune 的语言名返回对应的单行注释符：C 系/Rust/JS 用 `//`，Python/Shell/TOML 用 `#`，Lua/SQL 用 `--`，MATLAB 用 `%`；未知语言返回 `None` 表示不支持。
 pub fn line_comment_token(lang: &str) -> Option<&'static str> {
     match lang {
         "rust" | "c" | "cpp" | "javascript" | "typescript" | "go" | "json" | "css" | "java" => Some("//"),
@@ -14,6 +19,7 @@ pub fn line_comment_token(lang: &str) -> Option<&'static str> {
 
 /// The result of toggling line comments over a selection.
 #[derive(Clone, Debug, PartialEq, Eq)]
+/// 注释切换结果：新文本、新的选区字节范围（保证切换后选区依然覆盖原来的那几整行）、是否处于加注释方向、修改行数。
 pub struct CommentEdit {
     pub text: String,
     /// Byte range to select afterwards (the same whole lines, adjusted for the edit).
@@ -31,6 +37,9 @@ pub struct CommentEdit {
 /// and one following space are removed; otherwise every non-blank line gets `token` inserted at
 /// the smallest indentation of the group. Returns `None` when no line changes (blank selection or
 /// a single-line empty file).
+/// 切换选区内所有非空行的注释状态。
+/// 细节 1：`scan_to` 处理「选区刚好结束在换行符后」的情况——末尾的 `\n` 属于上一行，不应把下一行也卷进注释范围。
+/// 细节 2：统一加在 `min_indent`（组内最小缩进）而不是第 0 列，缩进整齐的代码加注释后视觉依然对齐。
 pub fn toggle_comment_lines(text: &str, sel_start: usize, sel_end: usize, token: &str) -> Option<CommentEdit> {
     if token.is_empty() {
         return None;
@@ -65,12 +74,14 @@ pub fn toggle_comment_lines(text: &str, sel_start: usize, sel_end: usize, token:
         return None;
     }
     let indent_of = |l: &str| l.bytes().take_while(|b| *b == b' ' || *b == b'\t').count();
+    // 判断所有非空行是否都已注释：跳过各自前导空白后再比前缀；空行不参与判断也不被动刀。
     let all_commented = non_blank.iter().all(|&i| lines[i][indent_of(lines[i])..].starts_with(token));
     let min_indent = non_blank.iter().map(|&i| indent_of(lines[i])).min().unwrap_or(0);
 
     let mut out_lines: Vec<String> = lines.iter().map(|s| s.to_string()).collect();
     for &i in &non_blank {
         let line = &lines[i];
+        // 去注释分支：保留原缩进，去掉 `token` 及紧跟的一个可选空格（避免误吃用户代码原有的缩进空格）。
         if all_commented {
             let ind = indent_of(line);
             let rest = &line[ind + token.len()..];
