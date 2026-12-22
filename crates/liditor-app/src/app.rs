@@ -181,6 +181,11 @@ pub(crate) struct RenamePrompt {
 pub(crate) struct CompletionState {
     pub items: Vec<liditor_lsp::CompletionEntry>,
     pub index: usize,
+    /// Document URI that requested this list. Accepting a completion only touches this document
+    /// (and only while it is still the active document), never whichever tab was switched to later.
+    pub uri: String,
+    /// Monotonic popup generation so resolve results from an earlier list never touch a newer one.
+    pub popup_gen: u64,
 }
 
 /// A list of jump targets shown in an overlay (references, definitions, peek).
@@ -417,16 +422,31 @@ pub(crate) struct App {
     pub locations: Option<LocationList>,
     pub peek: Option<PeekState>,
     pub code_actions: Option<Vec<liditor_lsp::CodeActionItem>>,
+    /// Server key (`client.lang`) that produced the current code action list or single-item action.
+    pub code_actions_client: Option<String>,
     pub pending_folds_uri: Option<String>,
     pub pending_symbols_uri: Option<String>,
     pub folds_requested_uri: Option<String>,
-    pub pending_completion_item: Option<usize>,
+    /// Latest `textDocument/completion` request `(client.lang, id)`; older replies are ignored.
+    pub pending_completion_req: Option<(String, i64)>,
+    pub completion_gen: u64,
+    /// In-flight `completionItem/resolve` requests by `(client.lang, request_id)` -> `(popup_gen, item_index, label)`.
+    pub pending_completion_resolves: std::collections::HashMap<(String, i64), (u64, usize, String)>,
+    /// Deferred accept waiting for an item's `completionItem/resolve` (automatic imports):
+    /// `(popup_gen, item_index, label, doc_uri, expected_caret, started_at)`. Bounded by a short timeout in `poll`.
+    pub pending_accept_completion: Option<(u64, usize, String, String, usize, std::time::Instant)>,
+    pub pending_hover_req: Option<(String, i64)>,
+    pub pending_signature_req: Option<(String, i64)>,
+    pub pending_code_action_req: Option<(String, i64)>,
+    pub pending_code_action_resolves: std::collections::HashSet<(String, i64)>,
+    /// In-flight `textDocument/definition` requests `(client.lang, id)` -> `(origin_uri, is_peek)`.
+    pub pending_definition_reqs: std::collections::HashMap<(String, i64), (String, bool)>,
     /// In-flight LSP formatting requests keyed by `(client.lang, request_id)`.
     pub pending_formats: std::collections::HashMap<(String, i64), PendingFormat>,
     pub pending_focus: Option<String>,
     pub pending_font: Option<usize>,
     pub pending_peek: bool,
-    pub pending_rename_pos: Option<(String, u32, u32)>,
+    pub pending_rename_req: Option<(String, i64, String, u32, u32)>,
     /// Previous selections saved by smart expand (`Shift+Alt+Right`) for `Shrink Selection`.
     pub selection_history: Vec<(usize, usize)>,
     /// In-flight `textDocument/selectionRange` request: `(doc_index, sel_start, sel_end)`.
@@ -1310,15 +1330,24 @@ pub(crate) fn init() -> App {
         locations: None,
         peek: None,
         code_actions: None,
+        code_actions_client: None,
         pending_folds_uri: None,
         pending_symbols_uri: None,
         folds_requested_uri: None,
-        pending_completion_item: None,
+        pending_completion_req: None,
+        completion_gen: 0,
+        pending_completion_resolves: std::collections::HashMap::new(),
+        pending_accept_completion: None,
+        pending_hover_req: None,
+        pending_signature_req: None,
+        pending_code_action_req: None,
+        pending_code_action_resolves: std::collections::HashSet::new(),
+        pending_definition_reqs: std::collections::HashMap::new(),
         pending_formats: std::collections::HashMap::new(),
         pending_focus: None,
         pending_font: Some(config.font),
         pending_peek: false,
-        pending_rename_pos: None,
+        pending_rename_req: None,
         selection_history: Vec::new(),
         pending_selection: None,
         recent_workspaces: Vec::new(),
@@ -2011,9 +2040,19 @@ impl App {
         self.folds_requested_uri = None;
         self.pending_folds_uri = None;
         self.pending_symbols_uri = None;
-        self.pending_completion_item = None;
+        self.pending_completion_req = None;
+        self.pending_completion_resolves.clear();
+        self.pending_accept_completion = None;
+        self.pending_hover_req = None;
+        self.pending_signature_req = None;
+        self.pending_code_action_req = None;
+        self.pending_code_action_resolves.clear();
+        self.pending_definition_reqs.clear();
+        self.pending_rename_req = None;
+        self.pending_peek = false;
         self.completions = None;
         self.code_actions = None;
+        self.code_actions_client = None;
         self.fs_prompt = None;
         self.rename_prompt = None;
         self.encoding_prompt = None;
@@ -2298,6 +2337,15 @@ pub(crate) fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
         changed |= fell_back;
         if let Some(wait) = next_wake {
             tx.wake_after(wait);
+        }
+    }
+    // Deferred completion accept: resolve normally lands in tens of ms; cap waiting so a slow
+    // server can never leave Enter/Tab feeling stuck.
+    if s.pending_accept_completion.is_some() {
+        changed |= s.flush_pending_completion_accept(std::time::Instant::now());
+        if let Some((_, _, _, _, _, since)) = &s.pending_accept_completion {
+            let remain = std::time::Duration::from_millis(800).saturating_sub(since.elapsed());
+            tx.wake_after(remain.max(std::time::Duration::from_millis(10)));
         }
     }
     // Transient notes are shown as a floating toast and dismiss themselves after a short read
