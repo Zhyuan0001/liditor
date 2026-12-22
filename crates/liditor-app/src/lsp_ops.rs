@@ -1,4 +1,9 @@
 //! Language-server lifecycle, requests, response handling and navigation history.
+//!
+//! 中文模块导读（LSP 应用层胶水：把 liditor-lsp 客户端接到编辑器 App 上）：
+//! - 本文件是 `impl App` 的一大块实现（约 2000 行生产代码 + 文件后半的测试模块），负责：语言服务器按需拉起（`ensure_lsp`）、文档同步、每帧消息泵与响应分发（`pump_lsp` / `pump_clients` / `handle_lsp_response`）、跳转/悬停/补全/签名/重命名/格式化/代码操作请求与回调，以及**跨文件安全编辑**（`apply_workspace_edit` 系列）和**补全落笔计划**（`apply_completion_entry` / `plan_completion_edit`）。
+//! - Wave 1 重点防线（答辩可讲）：异步 LSP 响应可能晚到、乱序到或发错窗口——所有交互型响应都必须通过三重校验：① 请求 ID 匹配当前挂起请求（且匹配发起客户端 `client_key`）→ ② 来源文件 `origin_uri` 仍是当前激活文档（防止切了标签后旧文件补全框弹到新文件上！）→ ③ 补全还有 `popup_gen` 弹窗代际号，防止旧弹窗的 resolve 结果覆盖新弹窗同名项。
+//! - 服务器未就绪时的兜底：跳转/引用找不到 LSP 时回退到 `lightweight_definition` / `lightweight_references`（基于 `search::find_definition` 的本地符号搜索）。
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -14,6 +19,7 @@ impl App {
     /// The server serving this file's language, if one is running. Headers (`.h`) share a C/C++
     /// server, and a file another server already reported diagnostics for resolves to it even if
     /// its extension maps to a different language id.
+    /// 按文件路径找到对应的语言服务器客户端：先按文件扩展名匹配语言名（C 与 C++ 共享同一个 clangd 客户端），找不到精确语言匹配时兜底找「诊断列表里包含此文件 URI」的客户端。
     pub(crate) fn lsp_for(&self, path: &Path) -> Option<&LspClient> {
         let lang = lang::lang_of_path(path)?;
         if let Some(c) = self.lsp.iter().find(|c| c.lang == lang) {
@@ -28,6 +34,7 @@ impl App {
         self.lsp.iter().find(|c| c.diagnostics.contains_key(&uri))
     }
 
+    /// 按指定文件路径找到可变 LSP 客户端引用（与 `lsp_for` 的匹配规则一致，用于通知保存/关闭事件）。
     pub(crate) fn lsp_for_path_mut(&mut self, path: &Path) -> Option<&mut LspClient> {
         let lang = lang::lang_of_path(path)?;
         if self.lsp.iter().any(|c| c.lang == lang) {
@@ -42,15 +49,18 @@ impl App {
         self.lsp.iter_mut().find(|c| c.diagnostics.contains_key(&uri))
     }
 
+    /// 返回当前激活文档对应的语言服务器客户端只读引用（不要求已完成握手）。
     pub(crate) fn lsp_for_active(&self) -> Option<&LspClient> {
         let path = self.docs.get(self.active)?.path.clone()?;
         self.lsp_for(&path)
     }
 
+    /// 返回当前激活文档对应、**且已完成 initialize 握手**（`is_initialized()`）的可变 LSP 客户端——发起跳转/补全等请求前统一用它过滤，未就绪不空发。
     fn ready_lsp_for_active_mut(&mut self) -> Option<&mut LspClient> {
         self.lsp_for_active_mut().filter(|c| c.is_initialized())
     }
 
+    /// 返回当前激活文档对应的语言服务器客户端可变引用。
     pub(crate) fn lsp_for_active_mut(&mut self) -> Option<&mut LspClient> {
         let path = self.docs.get(self.active)?.path.clone()?;
         self.lsp_for_path_mut(&path)
@@ -59,6 +69,9 @@ impl App {
     /// Start the server for the active file's language, once. Order of preference:
     /// `LIDITOR_LSP`/`EDITOR_LSP` override, the `[lsp]` config entry (`off` disables), then the
     /// built-in candidates. A language with no installed server is remembered as tried.
+    /// 按需拉起当前激活文件所需的 LSP 服务器（只对该语言尝试一次，避免反复 spawn 失败的进程）。
+    /// 服务器命令来源**三级优先级**（答辩常问「用户怎么自定义 LSP」）：① 环境变量 `LIDITOR_LSP`（兼容旧名 `EDITOR_LSP`）：设为 `off` 则关闭，设为命令行则用 `split_command_line` 分词；② 用户 `config.toml` 里的 `[lsp]` 表（支持语言名/扩展名，值 `off` 可单独关掉某语言）；③ 内置 `lang::default_servers` 候选列表（如 Python 依次尝试 pyright、basedpyright、pylsp）。
+    /// 对每个候选：先用 `lang::resolve` 找可执行文件路径，`clangd_args` 自动补 C/C++ 编译数据库参数，然后 `LspClient::spawn` 拉起并立即发 `initialize` 请求（注意此时文档还没 `didOpen`，由 `SyncTracker` 等握手回复后补发）。
     pub(crate) fn ensure_lsp(&mut self) {
         if !self.config.lsp_enabled {
             return;
@@ -73,6 +86,7 @@ impl App {
         let Some(wake) = self.wake.clone() else { return };
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_string();
         let cands: Vec<(String, Vec<String>)> = match liditor_core::config::env_any(&["LIDITOR_LSP", "EDITOR_LSP"]) {
+            // 环境变量显式设为 `off` 是最高优先级的禁用开关（方便用户在演示现场临时关掉某个语言服务器而不改配置文件）。
             Some(cmd) if cmd.trim() == "off" => return,
             Some(cmd) if !cmd.trim().is_empty() => {
                 let mut parts = liditor_core::config::split_command_line(&cmd).into_iter();
@@ -87,6 +101,7 @@ impl App {
                 None => lang::default_servers(lang_name),
             },
         };
+        // 在真正循环候选服务器**之前**就把语言名记入 `lsp_tried`：保证本工作区会话里每种语言只尝试拉起一轮，不会每个 tick 都重试崩溃的服务器。
         self.lsp_tried.push(lang_name.to_string());
         let root_uri = protocol::path_to_uri(&self.root);
         let root_path = self.root.to_string_lossy().to_string();
@@ -104,6 +119,7 @@ impl App {
         }
     }
 
+    /// 文件保存成功后通知 LSP：先确保文本同步到最新，再发 `didSave` 通知（部分服务器的格式化或 lint 依赖保存事件）。
     pub(crate) fn notify_saved(&mut self, path: &Path, text: &str) {
         if let Some(uri) = self.docs.iter().find(|d| d.path.as_deref() == Some(path)).and_then(|_| Some(protocol::path_to_uri(path))) {
             if let Some(c) = self.lsp_for_path_mut(path) {
@@ -113,6 +129,7 @@ impl App {
         }
     }
 
+    /// 标签页关闭时通知对应 LSP 发 `didClose`，释放服务器端打开文档状态（`SyncTracker` 内部保证只发一次且必须发过 `didOpen`）。
     pub(crate) fn notify_closed(&mut self, path: &Path) {
         if let Some(c) = self.lsp_for_path_mut(path) {
             let uri = protocol::path_to_uri(path);
@@ -122,6 +139,7 @@ impl App {
 
     /// Drain every running client: pump mail, collect responses and window messages, then
     /// handle the responses against the app state.
+    /// 驱动所有已连接 LSP 客户端的消息泵：收集三类事件并统一分发——① 普通响应 `(client_key, Response)` 交给 `handle_lsp_response`；② 服务器日志/提示消息更新到底栏 `note`；③ 服务器**主动请求**客户端应用编辑（`workspace/applyEdit` 反向请求）：解析为 `WorkspaceEdit` 调 `apply_workspace_edit` 执行，并用 `reply_apply_edit(id, ok)` 把执行结果回复给服务器！
     fn pump_clients(&mut self, t: f64) -> bool {
         let mut changed = false;
         let mut responses: Vec<(String, Response)> = Vec::new();
@@ -142,6 +160,7 @@ impl App {
             self.note = m.clone();
             changed = true;
         }
+        // 处理响应时把发起客户端的 `client_key`（语言名）一起传给分发函数——因为同一编辑器可能同时跑了 rust-analyzer 和 pyright，请求号 `id` 在两个进程里可能撞号（都从 1 开始递增）！所以挂起请求键统一是 `(client_key, request_id)` 元组。
         for (client_key, r) in responses {
             changed = true;
             self.handle_lsp_response(&client_key, r, t);
@@ -176,6 +195,7 @@ impl App {
         }
     }
 
+    /// 每帧 LSP 主入口（由 `app.rs` 的 `poll` 调用）：确保当前语言服务器已拉起 → 同步当前文档最新文本给服务器 → 按需请求折叠/大纲 → 泵消息处理异步结果。
     pub(crate) fn pump_lsp(&mut self, t: f64) -> bool {
         self.ensure_lsp();
         self.sync_active_document();
@@ -186,6 +206,7 @@ impl App {
 
     /// Ask a server that supports `foldingRange` once per document (after the handshake has
     /// filled in its capabilities) for its fold ranges.
+    /// 按需请求 LSP 折叠区间：只在「未发过请求、该文件还没有 LSP 折叠缓存、不在途、服务器声明支持 foldingRange」时发一次，避免每帧重复轰炸服务器。
     fn maybe_request_folding_ranges(&mut self) {
         if self.pending_folds_uri.is_some() {
             return;
@@ -236,7 +257,10 @@ impl App {
         }
     }
 
+    /// 所有 LSP 响应的统一路由中心（按 `r.kind` 分支分发）。
+    /// 读代码时重点看每个分支开头的**守卫检查（guard）**：`pending_*_req` 是否匹配 `(client_key, r.id)`、`origin_uri_matches_active(r.uri)` 是否仍指向当前激活文档。不匹配的旧响应/过期响应直接 `return` 丢弃，界面绝不被迟到消息污染。
     fn handle_lsp_response(&mut self, client_key: &str, r: Response, t: f64) {
+        // 格式化响应单独走 `pending_formats`（键为 `(client_key, id)`，值含目标 URI 与是否为「保存时格式化 save_after」），支持格式超时回退机制。
         if matches!(r.kind, PendingKind::Formatting | PendingKind::RangeFormatting) {
             // Match by (server, request id) so a formatting reply (or timeout) always resolves to
             // the originating request. Late replies after a timeout fallback are ignored.
@@ -288,6 +312,7 @@ impl App {
                 self.note = note;
             }
             PendingKind::Hover => {
+                // 悬停响应三重校验示例：请求来源客户端与请求号必须与挂起的一致（`req_ok`），且发起悬停的文件现在仍是激活文件（下一行 `origin_uri_matches_active`）。旧的迟到悬停不会盖住新悬停。
                 let req_ok = self.pending_hover_req.as_ref().is_some_and(|(k, id)| k == client_key && *id == r.id);
                 if !req_ok || !self.origin_uri_matches_active(r.uri.as_deref()) {
                     return;
@@ -314,16 +339,19 @@ impl App {
                     self.note = self.t("lsp.no_completions").to_string();
                 } else {
                     self.pending_accept_completion = None;
+                    // 补全列表返回并通过守卫后：清空旧的 `pending_accept_completion`、递增 `completion_gen` 代际计数并记入新弹窗 `popup_gen`，立刻对第 0 项预请求 `completionItem/resolve` 拉取详细文档和自动 import 编辑。
                     self.completion_gen += 1;
                     let popup_gen = self.completion_gen;
                     self.completions = Some(CompletionState { items: list.items, index: 0, uri: active_uri, popup_gen });
                     self.request_completion_resolve(0);
                 }
             }
+            // 补全详情（resolve）响应：靠 `pending_completion_resolves` 查回 `(popup_gen, idx, label)` 三元组，**三重比对**当前弹窗的 `popup_gen` 相同、下标 `idx` 处元素 `label` 也相同才回填 detail/documentation/additionalTextEdits——彻底解决用户狂按上下键时详情张冠李戴的问题！
             PendingKind::CompletionResolve => {
                 let Some((popup_gen, idx, label)) = self.pending_completion_resolves.remove(&(client_key.to_string(), r.id)) else { return };
                 let (detail, doc, adds) = protocol::parse_completion_resolve(&r.result);
                 if let Some(cs) = self.completions.as_mut() {
+                    // 代际号与下标双重校验后再按 label 复核：只有完全对上号才更新这一项，并把 `resolved = true` 标记好（随后 `flush_pending_completion_accept` 看用户是不是在等这个 resolve 结果按下了 Enter）。
                     if cs.popup_gen == popup_gen {
                         if let Some(item) = cs.items.get_mut(idx).filter(|it| it.label == label) {
                             if detail.is_some() {
@@ -479,6 +507,7 @@ impl App {
 
     // ---------------------------------------------------------------- requests
 
+    /// LSP 返回错误（`r.error.is_some()`）时的清理逻辑：对应请求若仍是当前挂起的那一条，清掉挂起标记让 UI 退出「请求中」状态（补全失败关闭弹窗、签名失败隐藏签名框），并注意 `CompletionResolve` 失败也要唤醒 `flush_pending_completion_accept` 以便兜底落笔。
     fn on_lsp_request_failed(&mut self, client_key: &str, id: i64, kind: PendingKind) {
         match kind {
             PendingKind::Completion => {
@@ -533,11 +562,13 @@ impl App {
         }
     }
 
+    /// 计算当前激活文档的规范化 `file://` URI 字符串（无文档或无路径返回 `None`）。
     fn active_doc_uri(&self) -> Option<String> {
         let path = self.docs.get(self.active)?.path.as_ref()?;
         Some(protocol::path_to_uri(path))
     }
 
+    /// 防串台守卫核心：检查异步响应里记录的 `origin_uri`（发起请求时所在文件）是否**仍然等于当前激活文档的 URI**——`None` 表示请求未绑定特定文件（放行），`Some(uri)` 则要求当前激活文件与它 `same_uri` 相等，否则返回 false 丢弃该迟到响应。
     fn origin_uri_matches_active(&self, req_uri: Option<&str>) -> bool {
         match (req_uri, self.active_doc_uri()) {
             (Some(ru), Some(au)) => same_uri(ru, &au),
@@ -545,6 +576,7 @@ impl App {
         }
     }
 
+    /// 在 `self.docs` 里查找文件 URI 等于给定 `uri`（经 `same_uri` 归一化比较）的已打开文档下标，供格式化响应按发起 URI 找回目标文档。
     fn doc_index_for_uri(&self, uri: &str) -> Option<usize> {
         let key = protocol::normalize_uri_key(uri);
         self.docs.iter().position(|d| d.path.as_ref().is_some_and(|p| protocol::normalize_uri_key(&protocol::path_to_uri(p)) == key))
@@ -559,6 +591,7 @@ impl App {
         Some(d.edit.text[a..b].to_string())
     }
 
+    /// 获取当前主光标位置的 LSP 三元组 `(uri, line, col_utf16)`：内部用 `byte_line_col` 把 UTF-8 字节光标换算成 LSP 的 UTF-16 列。
     pub(crate) fn active_position(&self) -> Option<(String, u32, u32)> {
         let d = self.docs.get(self.active)?;
         let path = d.path.as_ref()?;
@@ -566,6 +599,8 @@ impl App {
         Some((protocol::path_to_uri(path), line, col))
     }
 
+    /// F12 跳到定义入口（异步）。先 `sync_active_document()` 确保服务器看到的是最新代码，再发 `textDocument/definition`，并把 `(client_key, 返回的请求id) -> (发起uri, 是否peek)` 存进 `pending_definition_reqs` 供响应回来时核对。
+    /// 若服务器还没准备好则调用 `lightweight_definition()` 做纯文本本地定义猜测兜底（保证演示现场即使 LSP 未装也能演示 F12！）。
     pub(crate) fn request_definition(&mut self) {
         self.sync_active_document();
         let Some((uri, line, col)) = self.active_position() else { return };
@@ -578,6 +613,7 @@ impl App {
         }
     }
 
+    /// 预览定义（Peek Definition）：同样发 definition 请求，但标记 `peek = true`，响应回来只在底部/内联弹出 24 行上下文预览窗口（`open_peek`）而不切走当前文件。
     pub(crate) fn request_peek_definition(&mut self) {
         self.sync_active_document();
         let Some((uri, line, col)) = self.active_position() else { return };
@@ -592,6 +628,7 @@ impl App {
         }
     }
 
+    /// 请求符号声明（LSP `textDocument/declaration`，区别于定义 `definition`：如 C++ 的头文件声明 vs 源文件定义）。
     pub(crate) fn request_declaration(&mut self) {
         self.sync_active_document();
         let Some((uri, line, col)) = self.active_position() else { return };
@@ -602,6 +639,7 @@ impl App {
         }
     }
 
+    /// 请求类型定义（LSP `textDocument/typeDefinition`：跳到变量类型的结构体/类定义，而不是变量声明本身）。
     pub(crate) fn request_type_definition(&mut self) {
         self.sync_active_document();
         let Some((uri, line, col)) = self.active_position() else { return };
@@ -612,6 +650,7 @@ impl App {
         }
     }
 
+    /// 请求接口实现（LSP `textDocument/implementation`：从 trait/接口定义跳到具体实现处）。
     pub(crate) fn request_implementation(&mut self) {
         self.sync_active_document();
         let Some((uri, line, col)) = self.active_position() else { return };
@@ -622,6 +661,7 @@ impl App {
         }
     }
 
+    /// 请求符号的全部引用位置（Shift+F12，`textDocument/references`，含声明 `includeDeclaration`），多个结果在列表中供选择或单结果直接跳转。
     pub(crate) fn request_references(&mut self) {
         self.sync_active_document();
         let Some((uri, line, col)) = self.active_position() else { return };
@@ -633,6 +673,7 @@ impl App {
         }
     }
 
+    /// 请求鼠标/光标处悬停说明：先清空旧 `hover` 状态防止残留，发出请求并把 `(client_key, id)` 记入 `pending_hover_req` 以便精确匹配响应。
     pub(crate) fn request_hover(&mut self) {
         self.sync_active_document();
         let Some((uri, line, col)) = self.active_position() else { return };
@@ -648,6 +689,7 @@ impl App {
         }
     }
 
+    /// 手动触发代码补全（如 `Ctrl+Space`）：先同步文档、关掉旧补全框，向就绪 LSP 发 `completion` 请求并记录挂起请求 `(client_key, id)`。
     pub(crate) fn request_completion(&mut self) {
         self.sync_active_document();
         let Some((uri, line, col)) = self.active_position() else { return };
@@ -660,6 +702,7 @@ impl App {
         }
     }
 
+    /// 请求函数参数签名提示（如输入 `(` 或 `,` 时触发，`textDocument/signatureHelp`），显示参数列表、当前正在填第几个参数高亮与文档。
     pub(crate) fn request_signature_help(&mut self) {
         self.sync_active_document();
         let Some((uri, line, col)) = self.active_position() else { return };
@@ -671,6 +714,7 @@ impl App {
         }
     }
 
+    /// 请求当前文件的文档符号树（`textDocument/documentSymbol`），用于填充大纲面板。
     pub(crate) fn request_document_symbol(&mut self) {
         self.sync_active_document();
         let Some((uri, _, _)) = self.active_position() else { return };
@@ -680,6 +724,7 @@ impl App {
         }
     }
 
+    /// 按关键词请求全工作区符号搜索（`workspace/symbol`），用于命令面板 `#` 模式跨文件按函数/类型名搜符号。
     pub(crate) fn request_workspace_symbols(&mut self, query: &str) {
         for c in self.lsp.iter_mut() {
             if c.caps.workspace_symbol {
@@ -688,6 +733,7 @@ impl App {
         }
     }
 
+    /// F2 重命名符号入口：若服务器支持 `prepareRename` 先发预检查（返回可重命名范围与占位符），否则若支持 `rename` 直接弹出输入框（预填光标下单词）并聚焦 `rename-input` 输入控件。
     pub(crate) fn request_rename(&mut self, tx: &mut rune::Tx) {
         self.sync_active_document();
         let Some((uri, line, col)) = self.active_position() else { return };
@@ -713,6 +759,7 @@ impl App {
         }
     }
 
+    /// 确认重命名输入框：按原发起 URI 找回对应 LSP 客户端发 `rename` 请求，拿到 `WorkspaceEdit` 后走统一的安全跨文件应用管线。
     pub(crate) fn submit_rename(&mut self, tx: &mut rune::Tx) {
         let Some(p) = self.rename_prompt.take() else { return };
         let new_name = p.input.text.trim().to_string();
@@ -727,6 +774,8 @@ impl App {
         tx.focus("editor", false);
     }
 
+    /// 格式化全文入口（快捷键如 Shift+Alt+F）：优先发 LSP `textDocument/formatting` 并登记 `pending_formats`；若服务器不支持格式化则回退到外部格式化器 `external_format_document()`（见 `fallback.rs`）。
+    /// 保存时格式化（format on save）会带 `save_after = true`，并配合 `App` 里的超时机制（超时未回就先存原稿防丢数据）——详见 `handle_formatting_response`。
     pub(crate) fn format_document(&mut self) {
         self.sync_active_document();
         let Some((uri, _, _)) = self.active_position() else { return };
@@ -745,6 +794,7 @@ impl App {
         }
     }
 
+    /// 格式化选区：若无选区（`a == b`）直接转全文格式化；若有选区把起止字节换算成 LSP Range 发 `rangeFormatting`；服务器不支持 rangeFormatting 则回退全文格式化。
     pub(crate) fn format_selection(&mut self) {
         self.sync_active_document();
         let Some((uri, _, _)) = self.active_position() else { return };
@@ -770,6 +820,7 @@ impl App {
         self.format_document();
     }
 
+    /// 请求代码操作/快速修复（灯泡菜单）：把当前选区 Range 与当前诊断列表 `context.diagnostics`（转成 LSP JSON）一起发给服务器，让 quickfix 知道要修哪个错误。
     pub(crate) fn request_code_actions(&mut self) {
         self.sync_active_document();
         let Some((uri, _, _)) = self.active_position() else { return };
@@ -797,6 +848,7 @@ impl App {
 
     /// Smart selection: expand asks the language server for `textDocument/selectionRange` when it
     /// supports it (falling back to word → line → document), shrink walks the saved history back.
+    /// 智能扩选/缩选（如 Shift+Alt+Right/Left）：优先用 LSP `selectionRange`（理解语法树结构，如先选表达式再选语句再选函数块）；不支持则用本地 `local_expand_selection` 按「单词 → 整行 → 全文」层级扩选，并把历史选区压栈支持逆向缩选。
     pub(crate) fn expand_selection(&mut self, expand: bool) {
         let Some(d) = self.docs.get(self.active) else { return };
         let (a, b) = d.edit.range();
@@ -831,6 +883,7 @@ impl App {
         self.local_expand_selection(lo, hi);
     }
 
+    /// 无 LSP 时的本地扩选算法：候选区间依次为光标下单词、所在整行（不含换行）、整个文件，挑第一个**严格包含**当前选区的候选扩上去并把旧选区压入 `selection_history`。
     pub(crate) fn local_expand_selection(&mut self, lo: usize, hi: usize) {
         let Some(d) = self.docs.get(self.active) else { return };
         let text = &d.edit.text;
@@ -861,6 +914,7 @@ impl App {
         }
     }
 
+    /// 本地缩选：优先缩到选区内光标下的单词区间，没有更合适的子区间则缩成光标本身。
     pub(crate) fn local_shrink_selection(&mut self, lo: usize, hi: usize) {
         let Some(d) = self.docs.get(self.active) else { return };
         let text = &d.edit.text;
@@ -878,6 +932,7 @@ impl App {
         }
     }
 
+    /// 从当前打开的代码操作列表中选中第 `i` 项执行：取出该条 action 及其来源 `client_key` 后交给 `apply_code_action_item_from` 统一应用。
     pub(crate) fn apply_code_action_at(&mut self, i: usize) {
         let Some(actions) = self.code_actions.take() else { return };
         let ck = self.code_actions_client.clone();
@@ -890,6 +945,8 @@ impl App {
         self.apply_code_action_item_from(a, None);
     }
 
+    /// 执行一条代码操作（可能来自灯泡菜单、重命名或快速修复）：
+    /// ① 若自带 `edit` 先应用 `WorkspaceEdit`；② 若带 `command` 则通过 `execute_action_command` 发回**当初提供该操作的那个 LSP 客户端**（注意 `client_key` 传递的意义——不能张冠李戴发给别的语言服务器执行 clangd 的命令！）；③ 若两者皆无但带懒加载 `data` 字段，发 `codeAction/resolve` 异步拉取编辑后再执行。
     fn apply_code_action_item_from(&mut self, a: &liditor_lsp::CodeActionItem, client_key: Option<&str>) {
         if a.disabled_reason.is_some() {
             return;
@@ -934,6 +991,7 @@ impl App {
         }
     }
 
+    /// 执行 LSP 命令：优先按 `client_key`（提供该 code action 的服务器语言名）找到对应客户端发 `workspace/executeCommand`，找不到才按当前激活文件语言兜底——保证 pyright 的 organize imports 命令不会误发给 rust-analyzer。
     fn execute_action_command(&mut self, cmd: &protocol::CommandItem, client_key: Option<&str>) -> bool {
         let active_lang = self.docs.get(self.active).and_then(|d| d.path.as_ref()).and_then(|p| lang::lang_of_path(p));
         let pos = client_key
@@ -949,6 +1007,8 @@ impl App {
 
     /// Apply text edits to document `idx` as one undoable edit, update dirty/fold state and sync
     /// that document to LSP (without stealing `self.active` from the user).
+    /// 把一组 LSP 文本编辑应用到指定已打开缓冲区 `idx`（格式化响应使用）。
+    /// 步骤：先用 `protocol::apply_text_edits` 在字符串副本上算出新全文（不重叠校验 + 逆序替换），再**一次全选 + insert** 替换进 `TextEdit`（只占一条撤销记录！），保留并修正光标到合法 UTF-8 边界，最后调 `after_editor_change` 更新 UI 状态并 `sync_doc_lsp` 同步回服务器。
     pub(crate) fn apply_text_edits_at(&mut self, idx: usize, edits: &[protocol::TextEditItem]) -> bool {
         let Some(d) = self.docs.get(idx) else { return false };
         let old_caret = d.edit.focus.min(d.edit.text.len());
@@ -970,6 +1030,8 @@ impl App {
         true
     }
 
+    /// 格式化响应处理：按发起时的 `req.uri` 找到目标文档（用 `doc_index_for_uri` 而不是直接用当前 `self.active`——因为等待格式化期间用户可能已经切换了标签页！）。
+    /// 保存联动：若 `req.save_after` 为 true（来自 format-on-save），无论格式化成功、无变化还是报错，最后都会执行 `save_doc_at` 保存文件，保证「保存」动作绝不会因为格式化服务异常而被吞掉导致丢保存！
     fn handle_formatting_response(&mut self, r: Response, req: PendingFormat) {
         // Find the document that issued the request by its URI, never by current `self.active`.
         let idx = self.doc_index_for_uri(&req.uri);
@@ -1021,6 +1083,7 @@ impl App {
     ///   checked against the server's known version and mismatches are skipped.
     /// - Closed files keep their encoding, BOM and line endings, and are written atomically.
     /// Returns true when no change failed (used for `workspace/applyEdit` replies).
+    /// 对外公开的跨文件编辑入口（重命名、代码修复、clangd/rust-analyzer 反向 applyEdit 共用）：调内部实现并生成状态栏提示，返回是否全部成功（供 `workspace/applyEdit` 回执 `applied` 字段）。
     pub(crate) fn apply_workspace_edit(&mut self, edit: &WorkspaceEdit) -> bool {
         let (applied, skipped, failed) = self.apply_workspace_edit_inner(edit);
         self.note = self.workspace_edit_note(self.t("msg.workspace_edit_done"), applied, skipped, failed);
@@ -1029,6 +1092,7 @@ impl App {
         failed == 0 && skipped == 0
     }
 
+    /// 生成 `WorkspaceEdit` 执行后的状态栏中文摘要提示（成功改了几处、跳过了几处、失败了几处，若有跳过/失败则醒目提示用户检查）。
     fn workspace_edit_note(&self, prefix: &str, applied: usize, skipped: usize, failed: usize) -> String {
         let mut note = if applied > 0 {
             format!("{}: {applied}", prefix)
@@ -1041,6 +1105,8 @@ impl App {
         note
     }
 
+    /// 跨文件编辑核心引擎，按 `edit.ordered_changes()`（严格保持 LSP `documentChanges` 原始顺序）依次处理三类变更，返回 `(applied 成功数, skipped 跳过数, failed 失败数)`。
+    /// 三类变更：① `Text` → `apply_file_edits_checked`（开着的文件改内存缓冲区、未开的文件改磁盘且保护编码/原子写）；② `Create` → 按 `overwrite`/`ignore_if_exists` 选项新建空文件（或覆盖）；③ `Rename` 与 `Delete` → 除了磁盘文件移动/删除外，还要**同步处理编辑器里所有受影响的已打开标签页**（包括文件夹被移动/删除时前缀匹配到的内部所有子文件）和对应 LSP 会话。
     fn apply_workspace_edit_inner(&mut self, edit: &WorkspaceEdit) -> (usize, usize, usize) {
         let mut applied = 0usize;
         let mut skipped = 0usize;
@@ -1107,6 +1173,7 @@ impl App {
                     // Match open buffers BEFORE moving on disk: once `old_path` is gone, `path_to_uri`
                     // can no longer canonicalize `d.path`, so paths opened via symlinks or Windows 8.3
                     // short names stop matching canonical LSP URIs. Compare normalized URI keys.
+                    // Rename 关键顺序（Wave 1 修过的真实 bug）：磁盘 `std::fs::rename` 之前，先用旧路径预收集好所有受影响的打开文档 `(下标, 旧路径, 旧URI, 新路径)`！因为一旦文件移走，`path_to_uri` 里的 `canonicalize` 就找不到旧文件了。
                     let old_key = protocol::normalize_uri_key(&protocol::path_to_uri(&old_path));
                     let new_key = protocol::normalize_uri_key(&new_uri);
                     let old_prefix = if old_key.ends_with('/') { old_key.clone() } else { format!("{old_key}/") };
@@ -1125,11 +1192,13 @@ impl App {
                             None
                         }
                     }).collect();
+                    // 真正执行磁盘移动；只有移动成功才回写编辑器里标签页的路径/名称/语言并重新 `didOpen` 给 LSP。
                     if std::fs::rename(&old_path, &new_path).is_err() {
                         failed += 1;
                         continue;
                     }
                     // Remap open buffers (including files inside a renamed directory) and re-open in LSP.
+                    // 移动成功后逐个迁移已打开缓冲区：向 LSP 关闭旧 URI、更新 `Doc` 的路径/显示名/语言/磁盘修改时间戳（防文件监视器误报外部修改）、再按新 URI 重新同步给 LSP。
                     for (i, old_p, closed_uri, new_p) in moves {
                         // Close by the pre-move URI key: `path_to_uri(&old_p)` after rename would no
                         // longer canonicalize `old_p` and could miss the server's open-document entry.
@@ -1206,12 +1275,14 @@ impl App {
         }
         // `mark_edited` recomputes `active`'s dirty flag from `text != saved`; buffers whose backing
         // file was deleted from disk must stay dirty regardless so Ctrl+S recreates the file.
+        // Delete 善后：文件已从磁盘删掉但标签页仍开着——把这些标签的磁盘时间戳 `stamp` 置空并强制标 `dirty = true`，这样用户按 Ctrl+S 就能把它们「复活」写回磁盘（且不会被磁盘监视器当成无变化覆盖掉）！
         for i in force_dirty {
             if let Some(d) = self.docs.get_mut(i) {
                 d.stamp = None;
                 d.dirty = true;
             }
         }
+        // 只要碰过磁盘，就刷新侧边文件树和 Git 状态缓存，让文件列表与 SCM 面板立即反映新增/删除/移动。
         if touched_disk {
             self.refresh_files();
             self.force_git_refresh();
@@ -1223,6 +1294,7 @@ impl App {
         self.replace_buffer_text_at_caret(i, new_text, None);
     }
 
+    /// 用一次 `edit.undo_group` 把指定缓冲区内容整体替换为 `new_text` 并设定光标，然后触发编辑后处理与 LSP 同步。包进 `undo_group` 保证 Ctrl+Z 一步撤回。
     fn replace_buffer_text_at_caret(&mut self, i: usize, new_text: &str, caret: Option<usize>) {
         if let Some(d) = self.docs.get_mut(i) {
             let len = d.edit.text.len();
@@ -1242,6 +1314,9 @@ impl App {
         self.sync_doc_lsp(i);
     }
 
+    /// 单文件文本编辑的安全闸门（保护未保存内容不被覆盖的核心逻辑，答辩强推）：
+    /// **情形 A：文件已在编辑器打开** → 检查 LSP 附带的 `version` 是否与当前同步版本一致（不一致说明基于旧文本算的编辑，跳过防止覆盖用户刚敲的字）；通过后基于**内存最新文本**（含用户未保存修改！）算新全文并在内存替换。
+    /// **情形 B：文件未打开** → 从磁盘读原始字节，用 `encoding::decode` 解码；若 `dec.lossy`（编码无法无损识别，如疑似 GBK）**直接判失败跳过，绝不写盘毁文件**！解码正常则应用编辑并按原编码/EOL/BOM 用 `write_bytes_atomic` 原子写回磁盘。
     fn apply_file_edits_checked(
         &mut self,
         file: &protocol::FileEdits,
@@ -1260,6 +1335,7 @@ impl App {
                 self.sync_doc_lsp(i);
                 if let Some(want_v) = file.version {
                     let have_v = self.lsp_for(&path).and_then(|c| c.doc_version(&file.uri));
+                    // 版本号护栏：服务器发来编辑时若指定了基于哪个文档版本，而当前文档版本已经变了（用户又打字了），宁可跳过也不硬套偏移。
                     if have_v.is_some_and(|hv| hv != want_v) {
                         *skipped += 1;
                         return;
@@ -1282,6 +1358,7 @@ impl App {
             *failed += 1;
             return;
         };
+        // 未打开文件走磁盘分支：读字节 → 解码 → 检查 `lossy` → 算新文本 → 按原编码重新编码 → 原子写，整条链无损闭环。
         let dec = liditor_core::encoding::decode(&bytes, None);
         // Never overwrite a file whose bytes decoded lossily (would corrupt its encoding).
         if dec.lossy {
@@ -1312,6 +1389,9 @@ impl App {
         self.pending_accept_completion = None;
     }
 
+    /// 用户按 Enter/Tab 或点击选中补全项时的入口（细节非常讲究，推荐演示讲代码）：
+    /// 1. 先校验补全弹窗属于当前激活文档（防跨文件误插）；2. 如果该项支持懒加载 `resolve` 且还没拉过详情（`additionalTextEdits` 自动 import 通常藏在 resolve 结果里！），**先发起 resolve 请求并把这次按键暂存进 `pending_accept_completion`**，而不是傻傻直接插入；3. 已 resolve 过的直接 `apply_completion_entry` 立即落笔。
+    /// 为什么这么做？像 rust-analyzer 输入 `Vec` 补全，自动 `use std::vec::Vec;` 的编辑往往在 resolve 里才返回；直接插入会丢掉自动 import，而无限等 resolve 又会卡手感——所以配了下面的超时兜底。
     pub(crate) fn accept_completion(&mut self, i: usize) {
         let Some(cs) = self.completions.as_ref() else { return };
         if !self.origin_uri_matches_active(Some(&cs.uri)) || i >= cs.items.len() {
@@ -1338,6 +1418,8 @@ impl App {
 
     /// Apply a completion once its item is resolved (or once its 800ms wait expires), provided
     /// the user has not typed/moved the caret, closed the popup or switched tabs in the meantime.
+    /// 「等待补全 resolve 后再插入」的超时与状态核对器（每帧 `poll` 与收到 resolve 响应时都会调用）：
+    /// 放行插入的两个条件之一：resolve 已完成（`resolved == true`），**或等待超过 800 毫秒超时**（防止服务器不响应导致用户按 Enter 失灵！）。但在真正插入前还要重新核对：弹窗代际 `popup_gen`、URI、条目 `label` 都没变，且**光标位置自按下 Enter 以来没动过**（用户若中途又敲了字就立刻取消这次延迟插入）。
     pub(crate) fn flush_pending_completion_accept(&mut self, now: std::time::Instant) -> bool {
         let Some((popup_gen, idx, label, uri, caret, since)) = self.pending_accept_completion.clone() else { return false };
         let item_ok = match self.completions.as_ref() {
@@ -1356,6 +1438,7 @@ impl App {
             return false;
         }
         let resolved = self.completions.as_ref().and_then(|cs| cs.items.get(idx)).is_some_and(|it| it.resolved);
+        // 800ms 体验底线：resolve 正常几十毫秒就回来，一旦服务器慢/挂起，最多等 800ms 也必须把字插进去，绝不卡死键盘输入。
         if resolved || now.duration_since(since) >= std::time::Duration::from_millis(800) {
             self.pending_accept_completion = None;
             self.apply_completion_entry(idx);
@@ -1364,6 +1447,9 @@ impl App {
         false
     }
 
+    /// 真正执行补全落笔：算出主替换区间 `main_range` 与插入文本 `insert`（支持 LSP `textEdit` 或回退到光标前单词范围替换 `insertText`/`label`），并处理 snippet 片段占位符提取光标停点（`snippet_text_and_caret`）。
+    /// 随后调 `plan_completion_edit` 把主插入与 `additional_edits`（如自动 import 语句插在文件顶部）合并成互不重叠的编辑集，放进**同一个 `edit.undo_group`** 一次写入——所以按一次 Ctrl+Z 能同时撤销「补全的函数名」和「自动加的 use/import 行」！
+    /// 容错：若 `plan_completion_edit` 发现附加 import 与主插入区间重叠导致计划失败，`.or_else(...)` 自动降级为**只插主代码不带附加编辑**重试，保证代码至少能插进去。
     fn apply_completion_entry(&mut self, i: usize) {
         let Some(cs) = self.completions.take() else { return };
         self.pending_accept_completion = None;
@@ -1404,6 +1490,7 @@ impl App {
             .or_else(|| plan_completion_edit(&text, main_range, &insert, caret_in_insert, &[]));
         let Some((rev_edits, final_caret)) = plan else { return };
         let d = &mut self.docs[doc_idx];
+        // 撤销分组闭包：闭包里无论做了多少次 `set_selection` + `insert`（主替换 + 顶部自动 import 等），Rune 都只记为一个撤销事务，一次 Ctrl+Z 全部回退。
         d.edit.undo_group(|e| {
             for (a, b, piece) in &rev_edits {
                 e.set_selection(*a, *b);
@@ -1416,6 +1503,7 @@ impl App {
         self.sync_doc_lsp(doc_idx);
     }
 
+    /// 上下移动补全选中项：用 `rem_euclid` 做首尾循环（最后一项按 ↓ 回到第一项），移动后立刻为新选中项请求详情预览。
     pub(crate) fn move_completion(&mut self, delta: isize) {
         let idx = {
             let Some(cs) = &mut self.completions else { return };
@@ -1433,6 +1521,7 @@ impl App {
     /// completion item `i`. Responses are matched by `(client, request id) -> (popup_gen, index, label)`
     /// so rapid arrow-key navigation (or duplicate labels) never writes one item's resolve result
     /// onto another item.
+    /// 为补全列表第 `i` 项异步请求详情（`completionItem/resolve`）。防重保护：若同一弹窗代际 `popup_gen` 的同一项已在请求中，不重复发；响应回来时记 `(popup_gen, i, label)` 供核对。
     pub(crate) fn request_completion_resolve(&mut self, i: usize) {
         let (popup_gen, label, raw, origin_uri) = {
             let Some(cs) = self.completions.as_ref() else { return };
@@ -1458,6 +1547,7 @@ impl App {
 
     // ---------------------------------------------------------------- navigation
 
+    /// 跳转到指定文件/行列位置，并维护**导航历史栈**（供 Alt+← / Alt+→ 前进后退）：跳转前把当前位置压入 `nav_back` 并清空 `nav_forward` 重做栈，打开目标文件、`unfold_for_line` 展开覆盖目标行的折叠、把 LSP 坐标换成字节偏移后设置光标。
     pub(crate) fn open_location(&mut self, loc: &Loc) {
         if let Some(d) = self.docs.get(self.active) {
             if let Some(p) = d.path.clone() {
@@ -1478,6 +1568,7 @@ impl App {
         }
     }
 
+    /// 当有多个定义/引用位置时，弹出统一的位置列表浮层（`LocationList`）让用户选择。
     pub(crate) fn open_locations(&mut self, title_key: &'static str, locs: &[protocol::Location], empty_note_key: &'static str) {
         if locs.is_empty() {
             self.note = self.t(empty_note_key).to_string();
@@ -1490,6 +1581,7 @@ impl App {
         self.locations = Some(LocationList { title_key, items, index: 0 });
     }
 
+    /// 从位置列表（定义多结果或引用列表）中确认选中第 `i` 条：关闭列表浮层、打开目标位置并聚焦编辑器。
     pub(crate) fn accept_location(&mut self, i: usize) {
         let Some(list) = self.locations.take() else { return };
         if let Some(loc) = list.items.get(i).cloned() {
@@ -1500,6 +1592,7 @@ impl App {
     }
 
     /// Read the target lines for the Peek overlay and show it.
+    /// 内联预览定义：从磁盘读出目标行前后各约 8~16 行共 24 行文本并格式化行号，生成 `PeekState` 在编辑器内浮窗显示（不切标签页）。
     pub(crate) fn open_peek(&mut self, loc: Loc) {
         let start = loc.line.saturating_sub(8);
         let (lines, focus): (Vec<String>, usize) = match std::fs::read_to_string(&loc.path) {
@@ -1517,6 +1610,7 @@ impl App {
         self.peek = Some(PeekState { loc, lines, focus });
     }
 
+    /// 导航后退（类似浏览器后退）：弹出 `nav_back` 栈顶位置，同时把当前位置压入 `nav_forward` 供「前进」恢复，最后打开目标文件并移动光标。
     pub(crate) fn nav_back(&mut self) {
         let Some(prev) = self.nav_back.pop() else { return };
         if let Some(d) = self.docs.get(self.active) {
@@ -1532,6 +1626,7 @@ impl App {
         }
     }
 
+    /// 导航前进：与 `nav_back` 对称，把当前位置压回 `nav_back`，跳到 `nav_forward` 弹出的目标。
     pub(crate) fn nav_forward(&mut self) {
         let Some(next) = self.nav_forward.pop() else { return };
         if let Some(d) = self.docs.get(self.active) {
@@ -1604,6 +1699,7 @@ impl App {
     }
 
     /// Walk diagnostics: `delta = 1` next, `-1` previous.
+    /// 跳到下一条/上一条诊断问题（Problems 面板 F8 类快捷键）：在排序后的诊断列表里循环步进并选中其错误范围。
     pub(crate) fn step_diagnostic(&mut self, delta: isize, shift: bool) {
         let list = self.diag_list();
         if list.is_empty() {
@@ -1648,6 +1744,8 @@ impl App {
 /// If none exists and the project carries a VS Code `.vscode/c_cpp_properties.json` (including
 /// MPLAB C projects), translate its includePath/defines/forcedInclude/standards/compilerPath
 /// into a private compilation database under Liditor's state folder and hand clangd that instead.
+/// clangd 专属参数自动补全（展示项目对 C/C++ 体验的细致打磨）：
+/// 若服务器是 clangd 且用户没显式指定 `--compile-commands-dir`，先看根目录有没有 `compile_commands.json`/`compile_flags.txt`，再看 `build`/`cmake-build-*`/`out` 等常见构建子目录；都没有则尝试读 VS Code 的 `.vscode/c_cpp_properties.json` 自动合成一份 `compile_commands.json` 喂给 clangd（解决没装 CMake 的小 C 项目 clangd 报找不到头文件的问题！）。
 fn clangd_args(root: &Path, prog: &str, args: &[String]) -> Vec<String> {
     let is_clangd = Path::new(prog).file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("clangd"));
     if !is_clangd || args.iter().any(|a| a.starts_with("--compile-commands-dir")) {
@@ -1705,6 +1803,7 @@ fn generate_vscode_clangd_db(root: &Path) -> Option<(PathBuf, Option<String>)> {
     generate_vscode_clangd_db_in(root, &raw, &out_dir).map(|driver| (out_dir, driver))
 }
 
+/// 把 VS Code `c_cpp_properties.json` 翻译成 clangd 认识的 `compile_commands.json`：展开 `${workspaceFolder}` 和 `${env:...}` 变量、收集 includePath/defines/forcedInclude/编译标准与编译器路径，遍历源码头文件为每个文件生成编译参数条目，原子写入状态目录。
 fn generate_vscode_clangd_db_in(root: &Path, raw: &str, out_dir: &Path) -> Option<Option<String>> {
     let json: serde_json::Value = serde_json::from_str(&strip_jsonc(raw)).ok()?;
     let configs = json.get("configurations")?.as_array()?;
@@ -1855,6 +1954,7 @@ fn generate_vscode_clangd_db_in(root: &Path, raw: &str, out_dir: &Path) -> Optio
 
 /// Recursively add directories under `dir` that contain at least one C/C++ header (for
 /// `includePath` entries ending in `/**`), bounded by depth and directory count.
+/// 递归收集含头文件的目录作为 `-I` 包含路径（深度上限 8、数量上限 220，跳过 `.git`/`build`/`target` 等目录避免膨胀）。
 fn collect_header_dirs(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
     if depth > 8 || out.len() >= 220 {
         return;
@@ -1885,6 +1985,8 @@ fn collect_header_dirs(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
 
 /// Strip `//` and `/* … */` comments and trailing commas from VS Code's JSONC config while
 /// preserving non-ASCII characters (paths may contain CJK).
+/// 把 JSONC（VS Code 配置文件常用的带注释 JSON 变体）清洗成标准 JSON 再交给 `serde_json` 解析：两遍状态机——第一遍剥掉引号外的 `//` 行注释和 `/* ... */` 块注释；第二遍删掉对象/数组末尾多余的尾逗号（trailing comma）。
+/// 细节：注释符 `/` 只有在字符串引号外才算注释，像 `"http://..."` 字符串里的 `//` 原样保留。
 fn strip_jsonc(raw: &str) -> String {
     let chars: Vec<char> = raw.chars().collect();
     let mut out: Vec<char> = Vec::with_capacity(chars.len());
@@ -1964,6 +2066,7 @@ fn strip_jsonc(raw: &str) -> String {
     cleaned.into_iter().collect()
 }
 
+/// URI 等价比较：不直接比字符串，而是两边都过 `normalize_uri_key` 归一化后比较（忽略盘符大小写、斜杠方向、percent 编码差异）。
 fn same_uri(a: &str, b: &str) -> bool {
     protocol::normalize_uri_key(a) == protocol::normalize_uri_key(b)
 }
@@ -1987,6 +2090,7 @@ fn snippet_text_and_caret(raw: &str) -> (String, usize) {
     }
 }
 
+/// 在原始 snippet 字符串里扫描 `$0` 或 `${0}`（含 `${0:默认}` 带花括号嵌套的情况）的字节位置，作为「简单片段模式」下光标最终停放点（当前版本不支持多步 Tab 跳占位，跳到 `$0` 完成输入）。
 fn find_final_tabstop(raw: &str) -> Option<(usize, usize)> {
     let b = raw.as_bytes();
     let mut i = 0;
@@ -2042,6 +2146,8 @@ fn find_final_tabstop(raw: &str) -> Option<(usize, usize)> {
 /// over the original text. Building the result forward and applying the spans in the exact
 /// reverse order guarantees the buffer equals the assembled string byte-for-byte, and `caret`
 /// is a char boundary in it. Returns `None` on overlapping edits.
+/// 补全落笔计划器（纯函数，极易单测）：把「主插入 `(ma, mb, insert)`」与「附加编辑 `additional`（如自动 import）」统一换算成字节区间，排序并检查互不重叠；然后从左到右扫描拼接预览出最终新文本，精确算出主插入后光标应停的位置 `caret`（`at + caret_in_insert`）。
+/// 返回值 `(rev_edits, caret)` 中的 `rev_edits` 是**逆序排列**的替换列表，方便调用方在 `undo_group` 里从后往前逐个替换（后面先改不影响前面区间坐标）。
 fn plan_completion_edit(
     text: &str,
     main_range: (usize, usize),
@@ -2096,6 +2202,7 @@ fn plan_completion_edit(
 
 /// Map a caret byte offset through LSP text edits so applying an edit elsewhere in the document
 /// does not jump the user's cursor (or place it inside a multibyte character).
+/// 当 LSP 格式化或其他编辑改动了文本后，估算光标应该挪到哪：位于编辑点之前的光标不动；位于已修改区间之后的光标累加所有修改的净长度变化 `delta`；正好落在被替换区间内部的光标落在替换文本末尾。
 fn mapped_caret_for_edits(text: &str, edits: &[protocol::TextEditItem], caret: usize) -> usize {
     let starts = line_starts(text);
     let mut spans: Vec<(usize, usize, usize)> = edits
@@ -2126,6 +2233,8 @@ fn mapped_caret_for_edits(text: &str, edits: &[protocol::TextEditItem], caret: u
 }
 
 /// Strip `$1`, `${1:default}` and `$0` snippet syntax down to plain text.
+/// 清洗 VS Code snippet 语法的纯函数：把 `$1`、`${2}` 这类占位符、`$0` 最终停点及 `\\$` 转义去掉，而 `${1:默认值}` 保留并递归清洗「默认值」文本。
+/// 例如 `fn ${1:name}(${2:args}) { $0 }` 清洗后变成 `fn name(args) {  }`。
 pub(crate) fn strip_snippet(text: &str) -> String {
     let mut out = String::new();
     let mut chars = text.chars().peekable();
