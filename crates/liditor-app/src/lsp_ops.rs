@@ -246,8 +246,7 @@ impl App {
         if self.outline_requested.as_deref() == Some(uri.as_str()) {
             return;
         }
-        let can = self.lsp_for_path_mut(&path).is_some_and(|c| c.caps.docume
-nt_symbol);
+        let can = self.lsp_for_path_mut(&path).is_some_and(|c| c.caps.document_symbol);
         if !can {
             return;
         }
@@ -470,8 +469,7 @@ nt_symbol);
                         d.edit.set_selection(a, b);
                     }
                 } else {
-                    self.local_expa
-nd_selection(lo, hi);
+                    self.local_expand_selection(lo, hi);
                 }
             }
             PendingKind::CodeAction => {
@@ -731,8 +729,7 @@ nd_selection(lo, hi);
         for c in self.lsp.iter_mut() {
             if c.caps.workspace_symbol {
                 c.workspace_symbol(query);
-    
-        }
+            }
         }
     }
 
@@ -995,8 +992,7 @@ nd_selection(lo, hi);
     }
 
     /// 执行 LSP 命令：优先按 `client_key`（提供该 code action 的服务器语言名）找到对应客户端发 `workspace/executeCommand`，找不到才按当前激活文件语言兜底——保证 pyright 的 organize imports 命令不会误发给 rust-analyzer。
-  
-  fn execute_action_command(&mut self, cmd: &protocol::CommandItem, client_key: Option<&str>) -> bool {
+    fn execute_action_command(&mut self, cmd: &protocol::CommandItem, client_key: Option<&str>) -> bool {
         let active_lang = self.docs.get(self.active).and_then(|d| d.path.as_ref()).and_then(|p| lang::lang_of_path(p));
         let pos = client_key
             .and_then(|k| self.lsp.iter().position(|c| c.lang == k))
@@ -1217,8 +1213,7 @@ nd_selection(lo, hi);
                             d.lang = lang_name;
                             d.stamp = std::fs::metadata(&new_p).ok().and_then(|m| m.modified().ok());
                         }
-   
-                     self.sync_doc_lsp(i);
+                        self.sync_doc_lsp(i);
                     }
                     applied += 1;
                     touched_disk = true;
@@ -1473,8 +1468,7 @@ nd_selection(lo, hi);
             let b = pos_byte(&text, &starts, te.range.end.line, te.range.end.character);
             if item.is_snippet {
                 let (s, off) = snippet_text_and_caret(&te.new_text);
- 
-               ((a.min(b), b.max(a)), s, off)
+                ((a.min(b), b.max(a)), s, off)
             } else {
                 ((a.min(b), b.max(a)), te.new_text.clone(), te.new_text.len())
             }
@@ -1749,8 +1743,7 @@ nd_selection(lo, hi);
 /// a build directory, so point clangd at the first common one unless the user already did.
 /// If none exists and the project carries a VS Code `.vscode/c_cpp_properties.json` (including
 /// MPLAB C projects), translate its includePath/defines/forcedInclude/standards/compilerPath
-/// into a private compilation database under Liditor's state folder an
-d hand clangd that instead.
+/// into a private compilation database under Liditor's state folder and hand clangd that instead.
 /// clangd 专属参数自动补全（展示项目对 C/C++ 体验的细致打磨）：
 /// 若服务器是 clangd 且用户没显式指定 `--compile-commands-dir`，先看根目录有没有 `compile_commands.json`/`compile_flags.txt`，再看 `build`/`cmake-build-*`/`out` 等常见构建子目录；都没有则尝试读 VS Code 的 `.vscode/c_cpp_properties.json` 自动合成一份 `compile_commands.json` 喂给 clangd（解决没装 CMake 的小 C 项目 clangd 报找不到头文件的问题！）。
 fn clangd_args(root: &Path, prog: &str, args: &[String]) -> Vec<String> {
@@ -2030,8 +2023,7 @@ fn strip_jsonc(raw: &str) -> String {
             i = (i + 2).min(chars.len());
         } else {
             out.push(c);
-       
-     i += 1;
+            i += 1;
         }
     }
     let mut cleaned: Vec<char> = Vec::with_capacity(out.len());
@@ -2350,8 +2342,7 @@ mod project_tests {
         assert!(argv.contains(&"-DSTM32F407xx=1"));
         assert!(argv.contains(&"-std=c11"));
         let force_at = argv.iter().position(|a| *a == "-include").unwrap();
-  
-      assert!(argv[force_at + 1].ends_with("force.h"));
+        assert!(argv[force_at + 1].ends_with("force.h"));
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&db_dir);
     }
@@ -2589,8 +2580,7 @@ mod lsp_context_and_edit_tests {
         let pa = dir.join("a.py");
         let pb = dir.join("b.py");
         std::fs::write(&pa, "aaa = 1\n").unwrap();
-        std::fs::write(&pb, "bbb = 2\n").un
-wrap();
+        std::fs::write(&pb, "bbb = 2\n").unwrap();
         let mut app = test_app(&dir);
         app.open(&pa);
         app.open(&pb); // active is b.py
@@ -2813,8 +2803,7 @@ wrap();
         app.handle_lsp_response("python", r(PendingKind::Hover, 20, json!({"contents": {"kind": "plaintext", "value": "fresh hover"}}), Some(uri_a.clone())), 1.0);
         assert_eq!(app.hover.as_ref().map(|h| h.text.as_str()), Some("fresh hover"));
         // Late stale reply id 19 must NOT overwrite fresh hover (regression for unwrap_or(true) bug).
-        app.handle_lsp_response("python", r(Pendin
-gKind::Hover, 19, json!({"contents": {"kind": "plaintext", "value": "stale hover"}}), Some(uri_a.clone())), 1.1);
+        app.handle_lsp_response("python", r(PendingKind::Hover, 19, json!({"contents": {"kind": "plaintext", "value": "stale hover"}}), Some(uri_a.clone())), 1.1);
         assert_eq!(app.hover.as_ref().map(|h| h.text.as_str()), Some("fresh hover"));
         // Reply for another file's URI must not show in active file.
         app.pending_hover_req = Some(("python".into(), 21));
@@ -3033,8 +3022,8 @@ gKind::Hover, 19, json!({"contents": {"kind": "plaintext", "value": "stale hover
         let we = protocol::parse_workspace_edit(&json!({"documentChanges": [
             {"kind": "create", "uri": protocol::path_to_uri(&created_p), "options": {"overwrite": false, "ignoreIfExists": false}},
             {"textDocument": {"uri": protocol::path_to_uri(&created_p), "version": null}, "edits": [text_edit(0, 0, 0, 0, "created-content\n")]},
-            {"kind": "rename", "oldUri": protocol::path_to_uri(&old_p), "newUri": protocol::path_to_uri(&renamed_p), "options": {"overwrite": false}}
-,            {"kind": "delete", "uri": protocol::path_to_uri(&del_p), "options": {"recursive": false, "ignoreIfNotExists": false}}
+            {"kind": "rename", "oldUri": protocol::path_to_uri(&old_p), "newUri": protocol::path_to_uri(&renamed_p), "options": {"overwrite": false}},
+            {"kind": "delete", "uri": protocol::path_to_uri(&del_p), "options": {"recursive": false, "ignoreIfNotExists": false}}
         ]}));
         assert!(!we.is_empty(), "resource-only workspace edits are not empty");
 
@@ -3304,8 +3293,7 @@ while True:
             script.to_string_lossy().to_string(), log.to_string_lossy().to_string(), "sync".into(),
         ]).unwrap();
         c.initialize(&dir.to_string_lossy(), "0.6.0-test");
-        app.lsp.push(c
-);
+        app.lsp.push(c);
 
         // Pre-handshake edits + close of a never-opened doc: must NOT send didOpen/didChange/didClose.
         let sel_len_a = app.docs[idx_a].edit.text.len();
