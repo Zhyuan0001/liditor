@@ -17,17 +17,17 @@ RUNE_REPO="${RUNE_REPO:-https://github.com/anomalyco/rune.git}"
 if [ -d "$RUNE_DIR/.git" ]; then
   have="$(git -C "$RUNE_DIR" rev-parse HEAD 2>/dev/null || true)"
   if [ "$have" = "$RUNE_REV" ]; then
-    echo "Rune already at $RUNE_REV in $RUNE_DIR"
-    exit 0
+    echo "Rune already at $RUNE_REV in $RUNE_DIR (verifying patches)"
+  else
+    echo "Checking out $RUNE_REV in $RUNE_DIR (was ${have:-unknown})"
+    git -C "$RUNE_DIR" fetch --depth 1 origin "$RUNE_REV"
+    git -C "$RUNE_DIR" checkout -f FETCH_HEAD
   fi
-  echo "Checking out $RUNE_REV in $RUNE_DIR (was ${have:-unknown})"
-  git -C "$RUNE_DIR" fetch --depth 1 origin "$RUNE_REV"
-  git -C "$RUNE_DIR" checkout FETCH_HEAD
 else
   mkdir -p "$(dirname "$RUNE_DIR")"
   git clone --filter=blob:none --no-checkout "$RUNE_REPO" "$RUNE_DIR"
   git -C "$RUNE_DIR" fetch --depth 1 origin "$RUNE_REV"
-  git -C "$RUNE_DIR" checkout FETCH_HEAD
+  git -C "$RUNE_DIR" checkout -f FETCH_HEAD
 fi
 
 if [ -x "$HERE/apply-rune-patches.sh" ]; then
