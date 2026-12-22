@@ -972,9 +972,7 @@ impl App {
 
     fn handle_formatting_response(&mut self, r: Response, req: PendingFormat) {
         // Find the document that issued the request by its URI, never by current `self.active`.
-        let idx = self.docs.iter().position(|d| {
-            d.path.as_ref().map(|p| protocol::path_to_uri(p)).as_deref() == Some(req.uri.as_str())
-        });
+        let idx = self.doc_index_for_uri(&req.uri);
         let Some(idx) = idx else {
             // The tab was closed (or renamed away from this URI) while formatting ran: do not
             // modify any other buffer and never save another tab in its place.
@@ -1106,19 +1104,38 @@ impl App {
                     if let Some(parent) = new_path.parent() {
                         let _ = std::fs::create_dir_all(parent);
                     }
+                    // Match open buffers BEFORE moving on disk: once `old_path` is gone, `path_to_uri`
+                    // can no longer canonicalize `d.path`, so paths opened via symlinks or Windows 8.3
+                    // short names stop matching canonical LSP URIs. Compare normalized URI keys.
+                    let old_key = protocol::normalize_uri_key(&protocol::path_to_uri(&old_path));
+                    let new_key = protocol::normalize_uri_key(&new_uri);
+                    let old_prefix = if old_key.ends_with('/') { old_key.clone() } else { format!("{old_key}/") };
+                    let moves: Vec<(usize, PathBuf, String, PathBuf)> = self.docs.iter().enumerate().filter_map(|(i, d)| {
+                        let p = d.path.as_ref()?;
+                        let closed_uri = protocol::path_to_uri(p);
+                        let key = protocol::normalize_uri_key(&closed_uri);
+                        if key == old_key || p == &old_path {
+                            Some((i, p.clone(), closed_uri, new_path.clone()))
+                        } else if let Some(rest) = key.strip_prefix(&old_prefix) {
+                            let np = protocol::uri_to_path(&format!("{new_key}/{rest}"));
+                            Some((i, p.clone(), closed_uri, np))
+                        } else if let Ok(rel) = p.strip_prefix(&old_path) {
+                            Some((i, p.clone(), closed_uri, new_path.join(rel)))
+                        } else {
+                            None
+                        }
+                    }).collect();
                     if std::fs::rename(&old_path, &new_path).is_err() {
                         failed += 1;
                         continue;
                     }
                     // Remap open buffers (including files inside a renamed directory) and re-open in LSP.
-                    let moves: Vec<(usize, PathBuf, PathBuf)> = self.docs.iter().enumerate().filter_map(|(i, d)| {
-                        let p = d.path.as_ref()?;
-                        let rel = p.strip_prefix(&old_path).ok()?;
-                        let np = if rel.as_os_str().is_empty() { new_path.clone() } else { new_path.join(rel) };
-                        Some((i, p.clone(), np))
-                    }).collect();
-                    for (i, old_p, new_p) in moves {
-                        self.notify_closed(&old_p);
+                    for (i, old_p, closed_uri, new_p) in moves {
+                        // Close by the pre-move URI key: `path_to_uri(&old_p)` after rename would no
+                        // longer canonicalize `old_p` and could miss the server's open-document entry.
+                        if let Some(c) = self.lsp_for_path_mut(&old_p) {
+                            c.close_doc(&closed_uri);
+                        }
                         let text = self.docs.get(i).map(|d| d.edit.text.clone()).unwrap_or_default();
                         let lang_name = crate::app::doc_language(&new_p, &text);
                         if let Some(d) = self.docs.get_mut(i) {
@@ -1141,6 +1158,22 @@ impl App {
                         continue;
                     }
                     let was_dir = path.is_dir();
+                    // Collect matching open buffers (and their pre-delete LSP URIs) BEFORE removing
+                    // on disk: after removal `canonicalize` fails on alias paths, breaking key match.
+                    let target_key = protocol::normalize_uri_key(&uri);
+                    let target_prefix = if target_key.ends_with('/') { target_key.clone() } else { format!("{target_key}/") };
+                    let targets: Vec<(usize, String)> = self.docs.iter().enumerate().filter_map(|(i, d)| {
+                        let p = d.path.as_ref()?;
+                        let closed_uri = protocol::path_to_uri(p);
+                        let key = protocol::normalize_uri_key(&closed_uri);
+                        if key == target_key || (was_dir && key.strip_prefix(&target_prefix).is_some())
+                            || p == &path || (was_dir && p.starts_with(&path))
+                        {
+                            Some((i, closed_uri))
+                        } else {
+                            None
+                        }
+                    }).collect();
                     let rm = if was_dir {
                         if recursive { std::fs::remove_dir_all(&path) } else { std::fs::remove_dir(&path) }
                     } else {
@@ -1149,13 +1182,11 @@ impl App {
                     match rm {
                         Ok(()) => {
                             // Keep open buffers' text in memory (dirty) so a delete never loses user text.
-                            let targets: Vec<usize> = self.docs.iter().enumerate().filter_map(|(i, d)| {
-                                let p = d.path.as_ref()?;
-                                if p == &path || (was_dir && p.starts_with(&path)) { Some(i) } else { None }
-                            }).collect();
-                            for i in targets {
+                            for (i, closed_uri) in targets {
                                 if let Some(p) = self.docs[i].path.clone() {
-                                    self.notify_closed(&p);
+                                    if let Some(c) = self.lsp_for_path_mut(&p) {
+                                        c.close_doc(&closed_uri);
+                                    }
                                 }
                                 if !force_dirty.contains(&i) {
                                     force_dirty.push(i);
@@ -2251,6 +2282,7 @@ mod format_routing_tests {
 
     #[test]
     fn format_reply_routes_to_origin_document_and_isolates_clients_with_same_id() {
+        let _io = SESSION_IO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = temp_ws("route");
         let pa = dir.join("a.rs");
         let pb = dir.join("b.rs");
@@ -2434,6 +2466,7 @@ mod lsp_context_and_edit_tests {
 
     #[test]
     fn completion_reply_is_isolated_by_client_id_and_origin_uri() {
+        let _io = SESSION_IO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = temp_dir("comp-iso");
         let pa = dir.join("a.py");
         let pb = dir.join("b.py");
@@ -2497,6 +2530,7 @@ mod lsp_context_and_edit_tests {
 
     #[test]
     fn completion_resolve_matches_duplicate_labels_by_index_and_popup_generation() {
+        let _io = SESSION_IO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = temp_dir("comp-dup-label");
         let pa = dir.join("a.py");
         std::fs::write(&pa, "x\n").unwrap();
@@ -2571,7 +2605,7 @@ mod lsp_context_and_edit_tests {
         // Caret at end of "hel" (byte 6).
         app.docs[idx].edit.set_caret(6);
 
-        let mut items = protocol::parse_completion(&json!([{
+        let items = protocol::parse_completion(&json!([{
             "label": "helper_value", "data": 1,
             "textEdit": {"range": range(1, 0, 1, 3), "newText": "helper_body"}
         }])).items;
@@ -2613,6 +2647,7 @@ mod lsp_context_and_edit_tests {
 
     #[test]
     fn resolve_error_flushes_waiting_accept_without_waiting_full_timeout() {
+        let _io = SESSION_IO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = temp_dir("comp-resolve-err");
         let pa = dir.join("a.py");
         std::fs::write(&pa, "hel").unwrap();
@@ -2639,6 +2674,7 @@ mod lsp_context_and_edit_tests {
 
     #[test]
     fn hover_signature_and_code_action_ignore_stale_and_cross_server_replies() {
+        let _io = SESSION_IO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = temp_dir("hover-iso");
         let pa = dir.join("a.py");
         std::fs::write(&pa, "foo()\n").unwrap();
@@ -2688,6 +2724,7 @@ mod lsp_context_and_edit_tests {
 
     #[test]
     fn definition_peek_from_inactive_origin_opens_list_not_inline_peek() {
+        let _io = SESSION_IO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = temp_dir("def-peek");
         let pa = dir.join("a.py");
         let pb = dir.join("b.py");
@@ -2785,6 +2822,7 @@ mod lsp_context_and_edit_tests {
 
     #[test]
     fn workspace_edit_closed_files_preserve_bom_crlf_and_utf16() {
+        let _io = SESSION_IO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = temp_dir("we-enc");
         let crlf = dir.join("win.py");
         let mut bom_crlf = vec![0xEF, 0xBB, 0xBF];
@@ -2823,6 +2861,7 @@ mod lsp_context_and_edit_tests {
 
     #[test]
     fn workspace_edit_version_mismatch_skips_and_reports_not_applied() {
+        let _io = SESSION_IO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = temp_dir("we-ver");
         let pa = dir.join("a.py");
         std::fs::write(&pa, "hello world\n").unwrap();
@@ -2905,6 +2944,61 @@ mod lsp_context_and_edit_tests {
         assert_eq!(app.docs[mi].edit.text, "inner body\n");
         assert!(app.docs[mi].dirty);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn workspace_edit_remaps_open_buffers_opened_via_symlink_alias() {
+        let _io = SESSION_IO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let base = temp_dir("we-alias");
+        let real = base.join("real");
+        let pkg_real = real.join("pkg");
+        std::fs::create_dir_all(&pkg_real).unwrap();
+        std::fs::write(pkg_real.join("m.py"), "body v1\n").unwrap();
+        std::fs::write(real.join("keep.py"), "keep me\n").unwrap();
+        let alias = base.join("alias");
+        std::os::unix::fs::symlink(&real, &alias).unwrap();
+
+        let mut app = test_app(&base);
+        // Open through the symlink alias: `d.path` stores the non-canonical alias path, whereas
+        // LSP URIs built by `path_to_uri` canonicalize to `real/...` (like 8.3 short paths on Windows).
+        let alias_m = alias.join("pkg/m.py");
+        app.open(&alias_m);
+        assert_eq!(app.docs[0].path.as_deref(), Some(alias_m.as_path()));
+        { let e = &mut app.docs[0].edit; e.set_caret(7); e.insert(" dirty"); }
+        app.docs[0].dirty = true;
+
+        let new_dir = base.join("moved_pkg");
+        let we = protocol::parse_workspace_edit(&json!({"documentChanges": [
+            {"kind": "rename", "oldUri": protocol::path_to_uri(&alias.join("pkg")), "newUri": protocol::path_to_uri(&new_dir), "options": {"overwrite": false}}
+        ]}));
+        assert!(app.apply_workspace_edit(&we), "directory rename via alias URI should succeed");
+        let expected_new_m = new_dir.join("m.py");
+        assert_eq!(app.docs[0].path.as_deref(), Some(expected_new_m.as_path()), "open buffer path must remap inside renamed directory");
+        assert_eq!(app.docs[0].name, "m.py");
+        assert_eq!(app.docs[0].edit.text, "body v1 dirty\n");
+        assert!(app.docs[0].dirty);
+
+        // Rename onto an existing file with overwrite=false must fail and leave open paths intact.
+        app.open(&alias.join("keep.py"));
+        let keep_idx = app.docs.iter().position(|d| d.name == "keep.py").unwrap();
+        let existing = new_dir.join("occupied.py");
+        std::fs::write(&existing, "occupied\n").unwrap();
+        let before_path = app.docs[keep_idx].path.clone();
+        let we_fail = protocol::parse_workspace_edit(&json!({"documentChanges": [
+            {"kind": "rename", "oldUri": protocol::path_to_uri(&alias.join("keep.py")), "newUri": protocol::path_to_uri(&existing), "options": {"overwrite": false}}
+        ]}));
+        assert!(!app.apply_workspace_edit(&we_fail));
+        assert_eq!(app.docs[keep_idx].path, before_path, "failed rename must not remap open buffer");
+
+        // Deleting a file via alias URI marks the open buffer dirty (its text stays in memory).
+        let we_del = protocol::parse_workspace_edit(&json!({"documentChanges": [
+            {"kind": "delete", "uri": protocol::path_to_uri(&alias.join("keep.py")), "options": {"recursive": false, "ignoreIfNotExists": false}}
+        ]}));
+        assert!(app.apply_workspace_edit(&we_del));
+        assert!(app.docs[keep_idx].dirty, "deleted backing file must leave open buffer dirty");
+        assert!(app.docs[keep_idx].stamp.is_none());
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

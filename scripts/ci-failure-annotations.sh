@@ -16,7 +16,7 @@ fi
 mapfile -t lines < <(
   {
     grep -E '^test .* FAILED$' "$log" || true
-    grep -F 'panicked at ' "$log" || true
+    awk '/panicked at / { print; if (getline nxt > 0 && nxt !~ /^ *(left|right):/) print nxt }' "$log" || true
     grep -E '^(error(\[[A-Z0-9]+\])?:|FAIL  )' "$log" || true
     awk '/^FAIL  / { if (getline nxt > 0) print nxt }' "$log" || true
     grep -E '^ +(left|right):' "$log" || true
