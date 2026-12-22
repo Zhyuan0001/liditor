@@ -1,4 +1,8 @@
 //! Session persistence, Hot Exit backups, local history, reload and conflict handling.
+//!
+//! 中文模块导读（会话持久化、Hot Exit 热退出备份、本地历史快照与外部修改冲突处理）：
+//! - 解决的真实问题：① 崩溃/强制关机/直接关窗口后，**未保存的修改不能丢**（Hot Exit 备份）；② 下次打开同一工作区时恢复上次打开的标签、光标、主题等现场；③ 本地历史（Local History）在不用 Git 的情况下也能找回历史保存快照。
+//! - 数据落地位置：会话 JSON 存在 `config::state_file()`（可用 `LIDITOR_STATE` 环境变量重定向，便于测试隔离）；脏缓冲区的未保存全文单独存成旁边的 `.bak` 备份文件，会话 JSON 里只记备份文件路径与光标位置（避免把巨大的文本直接塞进 JSON 元数据，加载更快）。
 
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -19,6 +23,7 @@ impl App {
     }
 
     /// A compact string that changes whenever anything worth persisting changes.
+    /// 计算一份「值得持久化的状态指纹」字符串（主题、语言、缩放、字体、自动换行、Vim 开关、激活下标，以及每个标签的路径/光标/脏标记/文本长度/文件名）：`poll` 里只要这个字符串和上次不同才触发 `save_session()` 写盘，实现零成本的变更检测防抖。
     pub(crate) fn fingerprint(&self) -> String {
         let mut f = format!(
             "{}|{}|{}|{}|{}|{}|{}|{}|",
@@ -40,12 +45,15 @@ impl App {
 
     /// Persist buffers, look, prefs and dirty-buffer backups. Called from `poll` when the
     /// fingerprint moves and after saves/renames/root switches.
+    /// 把当前工作现场写入会话文件与 Hot Exit 备份：
+    /// 遍历每个 `Doc`：若 `d.dirty == true`（有未保存修改），把内存全文写到独立 `.bak` 备份文件并在 `SessionBuffer.backup` 记下路径；若不脏了则顺手删掉旧 `.bak` 备份。最终连同 `root`、激活文档、主题、最近工作区等调用 `save_session_file` 保存。
     pub(crate) fn save_session(&self) {
         let path = self.session_path();
         let mut buffers = Vec::new();
         for d in &self.docs {
             let key = d.path.as_ref().map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|| d.name.clone());
             let backup_file = backup_path(&path, &key);
+            // Hot Exit 核心：只要缓冲区是脏的就把全文写入磁盘备份文件；文件干净时不写多余备份并清理可能残留的旧备份，确保备份永远对应最新未保存内容。
             let backup = if d.dirty {
                 if let Some(dir) = backup_file.parent() {
                     let _ = std::fs::create_dir_all(dir);
@@ -93,6 +101,8 @@ impl App {
     }
 
     /// Restore the previous session for the same workspace root.
+    /// 启动时恢复上次会话（在 `app::init` 里被调用，优先级高于默认配置）：
+    /// 1. 读会话 JSON，校验保存的 `root` 必须等于当前工作区根目录（不同工作区互不串现场），但 `recent_workspaces` 最近工作区列表是全局共享的；2. 恢复主题、语言、缩放、字体、自动换行、Vim 开关；3. 逐个恢复 `buffers`：磁盘文件还在则 `open` 读最新磁盘内容，**若发现该文件有 `.bak` 热退出备份，则用备份里的未保存文本覆盖缓冲区**并重新比较 `saved` 恢复 `dirty` 标记，再把光标恢复到备份时的位置；原路径已不存在的缓冲区（或当年未存盘的新建文件）则用备份文本重建 `untitled` 文档；4. 恢复激活标签并把光标夹紧到合法字节范围（`min(edit.text.len())` 防越界 panic）。
     pub(crate) fn restore_session(&mut self) {
         let primary = self.session_path();
         let file = load_session_file(&primary).or_else(|| {
@@ -150,6 +160,7 @@ impl App {
                     let idx = self.active;
                     if let Some(text) = backup_text {
                         let doc = &mut self.docs[idx];
+                        // Hot Exit 恢复时先新建一个干净 `TextEdit` 装入备份文本并替换 `doc.edit`，再把光标 `b.cursor` 夹紧后设回去——既恢复了未保存全文，又把光标精确放回用户上次敲字的位置。
                         let mut edit = TextEdit::new(text.clone());
                         edit.set_line_home_end(true);
                         doc.edit = edit;
@@ -213,6 +224,8 @@ impl App {
     }
 
     /// Replace buffer `i` with what is on disk, keeping the caret where it was (clamped).
+    /// 从磁盘重新读取第 `i` 个文档覆盖内存缓冲区：
+    /// 若重读出来的文本和当前内存**完全一样**，只更新时间戳 `stamp`、清冲突标志并返回 `false`（不打扰光标和撤销栈！）；若文本确实变了，新建 `TextEdit` 载入新文本并尽量保持原光标偏移（`clamp_char_boundary` 保证落在合法 UTF-8 字符边界且不超过新长度），同步 `saved`、清 `dirty`/`conflict` 并更新编码/EOL/BOM。
     pub(crate) fn reload_from_disk(&mut self, i: usize) -> bool {
         let Some(path) = self.docs.get(i).and_then(|d| d.path.clone()) else { return false };
         let decoded = match encoding::read_file(&path, None) {
@@ -233,6 +246,7 @@ impl App {
             doc.read_only = decoded.lossy;
             return false;
         }
+        // UTF-8 安全护栏：光标是字节偏移，旧文本里的某个偏移在新文本里可能正好落在某个多字节汉字的中间；`clamp_char_boundary` 向前回退到最近的合法字符起始字节，杜绝切片越界 panic。
         let caret = liditor_core::text::clamp_char_boundary(&doc.edit.text, doc.edit.focus.min(doc.edit.text.len()));
         let mut edit = TextEdit::new(decoded.text.clone());
         edit.set_line_home_end(true);
@@ -269,6 +283,7 @@ impl App {
 
     /// Keep a small local history of saved snapshots under the state directory. The newest 20
     /// snapshots per file are kept; failures are ignored so history never blocks a save.
+    /// 每次成功保存文件时顺手存一份「本地历史」快照到状态目录 `history/<路径哈希>/<毫秒时间戳>.txt`，每个文件最多保留最新 20 份（超出的删最老）；所有失败都静默忽略，绝不因为写历史失败而阻塞正常保存。
     pub(crate) fn save_local_history(&self, path: &Path, text: &str) {
         let key = path.to_string_lossy().to_string();
         let dir = self.session_path().parent().map(|p| p.join("history")).unwrap_or_else(|| PathBuf::from("history"));
@@ -331,6 +346,7 @@ impl App {
     }
 
     /// Show a diff between snapshot `i` and the current buffer text.
+    /// 对比某份历史快照与当前缓冲区内容：用 `FileDiff::from_texts` 生成差异并弹出内置 Diff 视图展示。
     pub(crate) fn history_compare(&mut self, i: usize) {
         let Some(view) = self.history.as_ref() else { return };
         let Some((_, file)) = view.entries.get(i).cloned() else { return };
@@ -355,6 +371,7 @@ impl App {
     }
 
     /// Replace the document's text with snapshot `i` (kept dirty; one undo step).
+    /// 把选中的历史快照恢复到当前文档：全选插入方式替换文本（因此只占**一步撤销**，按 Ctrl+Z 就能回到恢复前），保留 `dirty` 状态不自动写盘——让用户确认无误后再自己 Ctrl+S 保存，非常稳妥。
     pub(crate) fn history_restore(&mut self, i: usize) {
         let Some(view) = self.history.take() else { return };
         let Some((_, file)) = view.entries.get(i).cloned() else { return };
@@ -372,6 +389,7 @@ impl App {
     }
 
     /// Reopen the active file from disk with an explicitly chosen encoding.
+    /// 用用户在「按编码重新打开」弹窗里显式指定的编码重新解码磁盘文件，替换当前缓冲区并更新 `doc.encoding`（之后保存也会按这个新编码写回）。
     pub(crate) fn reopen_with_encoding(&mut self, encoding: TextEncoding) {
         let Some(path) = self.docs.get(self.active).and_then(|d| d.path.clone()) else { return };
         match encoding::read_file(&path, Some(encoding)) {

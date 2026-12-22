@@ -3,6 +3,10 @@
 //! `tr(lang, key)` looks the key up; an unknown key falls back to the key itself, so a view can
 //! never render empty just because a translation is missing. The unit test at the bottom checks
 //! that every command in [`crate::commands::COMMANDS`] has a non-empty entry in both languages.
+//!
+//! 中文模块导读（中英双语国际化文案表：一个键对应 `(中文, 英文)` 两个字符串的静态大表 `ENTRIES`）：
+//! - 结构极简但实用：每一行 `(key, "中文文案", "English text")` 都是编译期静态字符串，查表结果也是 `&'static str` 零内存分配。`App::t(key)` 内部就是调本文件的 `tr(self.lang, key)`。
+//! - 三个函数：`tr` 查翻译、`has_key` 判断键是否存在（供测试校验所有菜单/命令引用的 key 都在表里，防止漏翻译！）、`fill` 把带 `{name}` 占位符的模板填上动态值（如 `"已打开 {name}"` → `"已打开 main.rs"`）。
 
 use liditor_core::config::Language;
 
@@ -801,6 +805,8 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
 ];
 
 /// Look up `key` for `lang`; unknown keys fall back to the key itself.
+/// 按当前语言查文案：在 `ENTRIES` 中找到 `key` 对应的 `(zh, en)`，中文界面返回 `zh` 否则返回 `en`；**找不到时兜底返回 `key` 本身**（界面上至少显示可识别的标识符，绝不会 panic 或显示空白）。
+/// 性能说明：`ENTRIES` 约 790 条用线性 `iter().find()` 查找，现代 CPU 纳秒级完成；界面文案只在重绘时查询，完全够用（若未来词条上万可升级为 `phf` 完美哈希静态表）。
 pub fn tr<'a>(lang: Language, key: &'a str) -> &'a str {
     match ENTRIES.iter().find(|(k, _, _)| *k == key) {
         Some((_, zh, en)) => if lang.is_zh() { zh } else { en },
@@ -814,6 +820,7 @@ pub fn has_key(key: &str) -> bool {
 }
 
 /// Replace `{name}` placeholders in a translated pattern.
+/// 模板占位填充工具：把文案里的 `{name}` 替换成动态字符串 `value`（用占位符名字而不是 `%s` 位置，不同语序的中英文都能把变量放在正确位置）。
 pub fn fill(pattern: &str, name: &str, value: &str) -> String {
     pattern.replace(&format!("{{{name}}}"), value)
 }
