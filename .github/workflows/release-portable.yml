@@ -14,7 +14,6 @@ permissions:
 env:
   RUNE_REV: f118ed6f0aa1920ee2f3f773f9ad4f600658bff9
   RUNE_REPO: https://github.com/anomalyco/rune.git
-  VERSION: "0.6.0"
   CARGO_TERM_COLOR: always
 
 jobs:
@@ -92,6 +91,7 @@ jobs:
     needs: [linux, windows]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
@@ -101,212 +101,51 @@ jobs:
           cd artifacts
           sha256sum * > SHA256SUMS.txt
           cat SHA256SUMS.txt
+      # Release notes are bilingual (English + 简体中文), scoped to this version only, and read
+      # from release-notes/v<version>.md (falling back to release-notes/_template.md). VERSION is
+      # read from Cargo.toml so it can never drift from the archive names built by the two jobs above.
+      - name: Resolve version and bilingual release notes
+        id: notes
+        env:
+          REPO: ${{ github.repository }}
+          SERVER: ${{ github.server_url }}
+        run: |
+          set -euo pipefail
+          VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          if [ -z "$VERSION" ]; then
+            echo "::error::Could not read version from Cargo.toml"
+            exit 1
+          fi
+          TAG="v${VERSION}"
+          PRERELEASE="false"
+          case "$VERSION" in
+            *-*) PRERELEASE="true" ;;
+          esac
+
+          NOTES_FILE="release-notes/${TAG}.md"
+          if [ ! -f "$NOTES_FILE" ]; then
+            echo "::notice::${NOTES_FILE} not found; using fallback release-notes/_template.md"
+            NOTES_FILE="release-notes/_template.md"
+          fi
+
+          sed -e "s|{{VERSION}}|${VERSION}|g" \
+              -e "s|{{TAG}}|${TAG}|g" \
+              -e "s|{{REPO}}|${REPO}|g" \
+              -e "s|{{SERVER}}|${SERVER}|g" \
+              "$NOTES_FILE" > "$RUNNER_TEMP/release-notes.md"
+
+          {
+            echo "version=$VERSION"
+            echo "tag=$TAG"
+            echo "prerelease=$PRERELEASE"
+            echo "body_path=$RUNNER_TEMP/release-notes.md"
+          } >> "$GITHUB_OUTPUT"
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ env.VERSION }}
-          name: Liditor ${{ env.VERSION }} — portable
-          prerelease: false
-          body: |
-            Liditor 0.6.0 — a native lightweight code editor between Notepad4 and VS Code/Zed,
-            without plugins: Rust + Rune, one binary, no Electron, no WebView, no telemetry,
-            Chinese UI by default (English live-switchable).
-
-            Licence: starting with 0.6.0 Liditor is released under the MIT + NO CLAUDE License
-            (MITNC-1.0, SPDX LicenseRef-MITNC-1.0): MIT-style permissions for everyone except
-            Anthropic, PBC, its affiliates, agents acting for it, and its crawlers, training /
-            evaluation pipelines, products and internal research models, with an express
-            reservation of text-and-data-mining rights. It is source-available, not OSI open
-            source; releases up to 0.5.2 remain MIT.
-
-            New in 0.6.0:
-            - Syntax highlighting fixes: rainbow brackets now skip string, comment and regex
-              tokens (from Rune's lexer) instead of colouring brackets inside literals; the
-              theme maps all 17 Syntax kinds (Regex, Inserted, Deleted, Parameter and bold
-              Markdown headings included); custom theme `[syntax]` roles now actually apply;
-              Rune patch 0007 groups boolean/escape/namespace/variant/constant tokens with
-              sensible roles rather than all as numbers.
-            - Sticky Scroll: while scrolling, enclosing scope headers (nested fold chain, up to
-              3 lines, folded lines skipped) stay pinned at the top of the editor; click a
-              pinned row to jump back to its header.
-            - Git line staging and commit graph: expand "Lines" on an unstaged diff hunk, tick
-              individual + / - lines and stage just those (partial patches via git apply
-              --cached); commit history rows show a coloured lane graph (merges open new lanes).
-            - Vim block visual mode: Ctrl+V rectangular selection with highlight, d / y / c / x
-              on the block, and I / A block insert (typed text replicated on every line; c
-              deletes the block then replicates the replacement).
-            - LSP smart expand / shrink selection: Shift+Alt+Right / Shift+Alt+Left uses
-              textDocument/selectionRange when the server supports it, falling back to
-              word -> line -> document without a server, with history for shrinking.
-
-            Also in 0.5.2 — clangd reads VS Code / MPLAB projects: when a workspace has no
-            compile_commands.json / compile_flags.txt but has `.vscode/c_cpp_properties.json`,
-            Liditor translates includePath (including `/**` recursive paths), defines,
-            forcedInclude, cStandard/cppStandard and compilerPath (GCC/Clang/XC32 ->
-            `--query-driver`) into a private compile_commands.json under Liditor's state folder
-            and passes it to clangd without touching the project files (JSONC comments supported).
-
-            Also in 0.5.1 — Vim named registers (`"a`–`"z` for yank/delete/paste) and macro
-            recording/playback (`q{reg}` to record, `@{reg}` to replay), plus regression fixes
-            for menu hover-click swap and the rail-less editor column drag.
-
-            New in 0.5.0 — glass, layout and interaction overhaul plus advanced editor features:
-            - Liquid glass and background personalisation: external Windows 11 Desktop Acrylic
-              (live on/off in Settings), in-window liquid-glass menus/dialogs with specular sheen,
-              diagonal light band, conic wave caustics, gradient rim, inner depth and accent halo;
-              adjustable `glass_blur`, `glass_tint`, `glass_highlight`, `glass_ambient`,
-              `background` (aurora / sunset / ocean / solid / image), `background_image` (async
-              PNG/JPG/WebP/SVG wallpaper) and `background_dim`, plus a readable, tunable sidebar
-              (`sidebar_opacity`, default 0.82) and Reset button. Floating layers mount whole (no
-              fading ghost text or repeated blur), command palette builds 24 rows, and local font
-              lists collapse by default so opening Settings stays fast.
-            - Winc-style layout: no VS Code activity rail; compact underlined sidebar tabs; the
-              sidebar expand/collapse toggle moved to the tab row (collapsing hides all left
-              chrome, editor fills the window); closing the last tab keeps the explorer and shows
-              a right-pane "No file open" empty state; quick-open reveals nested files.
-            - Better feedback and navigation: transient notes (save/format/LSP/about/settings)
-              float as a bottom glass toast pill (auto-dismiss 3.5 s or click); about shows the
-              live version; Explorer keyboard navigation (arrows/Enter/Space) and right-click
-              context menu (open, reveal, new file/folder, rename, delete, copy path, refresh);
-              minimap click/drag jumps to proportional line and scrolls the viewport.
-            - Editor power-ups: built-in snippets (fn/def/for/if/main/log/table -> Tab expands
-              with indented caret; toggleable via `snippets`); save-time formatting prefers the
-              language server (3 s timeout falls back to external formatter/plain save); project
-              replace preview lists changed lines (-/+) before applying; Git commit history is
-              filterable and paginated; Vim gets `Y` and fixed linewise `p`; up to three split
-              panes (split again for a third pane with its own header/divider).
-            - Fixes: command palette stall/ghost fade, state-bar message clutter, light-theme
-              glass contrast, nested explorer selection, settings open hitch from 120 local font
-              rows.
-
-            Also in 0.4.5 — VS Code/Winc-style settings and real Git/LSP configuration:
-            - Settings rebuilt as compact preference rows: pill switches, segmented controls,
-              radio choice cards, section headers with hairlines, stable scrollable sections and
-              no more full-width blue toggle bars. Theme cards show mini editor previews; theme
-              templates/import moved to the right-pane header; all options still searchable and
-              written straight back to config.toml preserving comments.
-            - Settings → Git & LSP → Git is now a real configuration page: live repository status
-              (branch, staged, unstaged) with Refresh, switches for `git_blame` and
-              `git_gutter_marks`, a `git_program` field to pick the git executable explicitly
-              (empty/auto keeps auto-detection, e.g. Git for Windows), an Open config.toml button
-              and an inline explanation of every Git setting and where user.name/email live.
-            - Settings → Git & LSP → LSP shows the global `lsp_enabled` switch, a
-              `LIDITOR_LSP`/`EDITOR_LSP` environment-override notice, all 14 built-in languages
-              with extensions, default/custom command and live status (running / ready / not
-              installed / off), per-language switches (write `off` or clear the override),
-              a custom `[lsp]` entry list with Edit / Remove, an add form with validation
-              (key + command) that appends to `[lsp]`, Re-detect button, Open config.toml
-              and a full precedence/configuration guide (including clangd compile_commands.json
-              auto-detection and `--compile-commands-dir`).
-            - Core config gains `git_program`, safe `[lsp]` upsert/remove helpers preserving
-              other tables/comments, and Git resolves the configured executable before the
-              auto-detected one. Debug builds no longer warn about unkeyed settings rows.
-
-            Also in 0.4.4 — visible frosted glass:
-            - Windows 11 Desktop Acrylic window backdrop: Liditor now opens a transparent
-              DirectComposition window with the OS Acrylic backdrop, so frosted panels blur the
-              desktop and other windows behind the editor. Toggle in Settings -> 外观 ->
-              `窗口亚克力背景（Windows 11）` (`window_backdrop`, default on; applies on restart) or
-              set `LIDITOR_WINDOW_BACKDROP=off`. Unsupported systems (Windows 10, WARP-only,
-              X11, headless) fall back to the opaque in-app glass automatically.
-            - Much stronger in-app glass: panels are far more translucent (top bar 0.42 / 0.24
-              with the OS backdrop, sidebar 0.42 / 0.28, tab bar 0.42 / 0.20, editor 0.66 / 0.58,
-              menus, cards, settings, find bar 0.64 / 0.54–0.56), blur radius raised to
-              30–37σ, a fourth aurora layer (accent / control / success / warning) and a
-              brighter top sheen plus highlight borders on every glass panel.
-            - Settings -> 外观 shows `窗口亚克力背景：已生效` when DWM accepted the backdrop, and
-              diag logs `window backdrop os_glass=...`. If an old config.toml still carries
-              `glass_effects = false`, switch 磨砂玻璃与氛围特效 on in 设置 → 外观 (on by default
-              since 0.4.3).
-            - Crisp brand mark: the Liditor logo now comes from a 256px RGBA render of
-              `assets/icon.svg` (embedded via include_bytes) instead of a 32px bitmap scaled up,
-              so the welcome/empty surface, top bar and settings header stay sharp on HiDPI and
-              zoomed views.
-
-            Also in 0.4.3 (follow-up to the 0.4.2 Windows feedback):
-            - Fixed unfolding: a fold starting below the first line replaced from the previous
-              line's newline, swallowing its header and losing the gutter arrow; folds now keep
-              their arrow and unfold on the second click.
-            - Closing the last tab is allowed and shows the Liditor empty surface (large logo,
-              version, New File / Open File / Open Folder / Quick Open / Command Palette and
-              recent workspaces).
-            - Tabs are flush VS Code-style (no floating capsule or left gap); Markdown view
-              buttons moved into the tab bar and only shown for Markdown files; a C/C++/Rust
-              buffer never switches to a Markdown layout.
-            - Sidebar toggle moved off the logo: far-left 36pt activity rail (Explorer /
-              Outline / Source Control) plus a collapse button in the sidebar header.
-            - Settings is now a real two-pane preferences dialog: search box and vertical
-              category navigation on the left, section cards on the right; Ctrl+, focuses the
-              search. New VSync toggle (`vsync`: follow display 60/120 Hz, or uncapped).
-            - Status bar: fixed-width slots stop the language/encoding chips from jumping; the
-              breadcrumb row moved to a clickable path chip in the status bar, opening a
-              popover with clickable path segments/symbols, Copy Path, Copy Relative Path,
-              Reveal in Explorer and Quick Open.
-            - Find References, Peek, Code Actions, palette, project search, history, branches
-              and all prompts are floating frosted-glass cards over a soft scrim (the editor
-              stays visible behind them) instead of replacing the page; click the scrim or Esc.
-            - 16px colour-coded file badges for 35+ languages/types (C, H, C++, Py, Rs, Js,
-              Ts, Md, {}, Tm, CM, ...); Rune tooltips on every icon button (hover ~0.5s).
-            - Glass effects default on for every platform (gated per frame on the active
-              renderer: CPU rendering still falls back automatically), stronger blur, brighter
-              ambient aurora and a top sheen on glass panels; menu items use accent hover.
-
-            Highlights since 0.3.0-alpha:
-            - Interface: rounded modern style (frosted surfaces, ambient gradients, soft shadows)
-              and square classic style; 10 themes (6 dark / 4 light); colour mode follows the
-              system (`color_mode = auto|light|dark`, per-mode theme memory); custom TOML themes
-              with a template and VS Code colour-theme import; adaptive UI density; custom
-              primary/CJK font lists with a local font picker; 7 accent colours; Windows-safe
-              self-drawn title bar (Rune patch 0004, also on X11), seamless gutter (patch 0005).
-            - Start page: minimal single-column welcome tab on an empty workspace (actions with
-              shortcut chips, recent workspaces), hidden sidebar and tab strip; Ctrl+N opens a
-              plain untitled editor.
-            - Rendering & performance: Rune CPU-first renderer with renderer-aware glass (blur
-              and ambient effects pause while the CPU renderer is active, so software Vulkan
-              never takes the window); theme-aware scrims/shadows; floating find card; caret-
-              anchored completion/hover/signature popups; cached editor decorations; local fonts
-              discovered off the startup path. Measured on a software-Vulkan VM: keystroke to
-              present ~5-11 ms in the editor, cold first frame ~70-80 ms.
-            - Editor: Markdown source / split / live / preview with GFM tables, task lists,
-              Mermaid and LaTeX (view icon group in the breadcrumb bar); save-time trailing
-              whitespace trim and optional final newline (`insert_final_newline`); tab double-
-              click close, pin and drag reorder; editor context menu (definition, references,
-              rename, format, compare, command palette, cut/copy/paste); multi-cursor, fold
-              arrows, indent guides, rainbow brackets; Vim subset.
-            - Workspace & navigation: lazy file tree with name/modified ordering and optional
-              file sizes, path filter, new file/folder/rename/delete; project search with
-              include/exclude and replace; local history; UTF-16/GBK encodings; Hot Exit;
-              quick open with hit counts and relative paths; command palette with bilingual
-              Chinese/English subtitles, recent commands and shortcut hints.
-            - Git: source-control panel, per-file and per-hunk staging (`git apply --cached`),
-              commit/amend, local branch picker and switch, commit history, diff view, inline
-              blame and gutter change marks.
-            - Language services: full LSP client (diagnostics, hover, completion, signature
-              help, definition/declaration/type/implementation, references, peek, symbols,
-              rename, format, code actions, folding) with JSON/TOML defaults and clangd build
-              directory detection; lightweight definition/usages fallback and external
-              formatters (rustfmt, ruff/black, gofmt, prettier, clang-format) without a server.
-            - Settings: categorized glass modal with live search, module overview toggles, theme
-              preview cards, colour-mode chips, tab-width stepper, keybinding recorder and
-              persisted config.
-
-            Testing: 120 unit tests across the workspace, 182 headless smoke cases (fast subset
-            plus live pyright/LSP cases), layout-stability checks (`tests/layout.py`, 6/6),
-            frame-log feel budgets (`tests/feel.py`, 4/4) and a real desktop GUI pass on the
-            packaged Linux portable binary. Rune patches 0001-0007 are applied from
-            `patches/rune/` in CI.
-
-            Known limits: syntax highlighting and rainbow brackets cover the first 128 KiB
-            (cut at a line end); typing in one very large buffer (>300 KB) is slow because Rune
-            lays out the whole text on each edit; Git has line staging but no per-line unstage
-            yet; LSP inlay hints are not implemented; Windows builds are made and linked in CI
-            but this release still needs the manual checklist in `docs/windows-verification.md`
-            on a physical Windows machine.
-
-            - **Windows x64** — `liditor-${{ env.VERSION }}-windows-x64-portable.zip`.
-              Extract and run `liditor.exe`. Static MSVC runtime, Direct3D 12 (WARP without a GPU).
-            - **Linux x86_64** — `liditor-${{ env.VERSION }}-linux-x86_64-portable.tar.gz`.
-              Built on Ubuntu 22.04 (glibc 2.35+). Needs `libxkbcommon` and a Vulkan loader.
-            - `SHA256SUMS.txt` covers both archives.
+          tag_name: ${{ steps.notes.outputs.tag }}
+          name: Liditor ${{ steps.notes.outputs.version }}
+          prerelease: ${{ steps.notes.outputs.prerelease }}
+          body_path: ${{ steps.notes.outputs.body_path }}
           files: |
             artifacts/*.zip
             artifacts/*.tar.gz
