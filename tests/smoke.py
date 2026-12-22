@@ -2186,6 +2186,71 @@ CASES = [
         "relaunch_events": [key("p", 0.4, cmd=True, shift=True), typed("键位编辑器", 0.65), key("Enter", 1.05)],
         "relaunch_at": 1.6,
     },
+    {
+        "name": "w3-replace dirty open buffer keeps unsaved edit and disk untouched",
+        "events": [
+            *open_by_palette("be"),
+            click("editor", 1.0),
+            key("a", 1.2, cmd=True),
+            typed("kept rune here", 1.45),
+            key("f", 2.4, cmd=True, shift=True),
+            typed("rune", 2.75),
+            key("Tab", 3.25),
+            typed("*.rs", 3.5),
+            click("search-toggle-replace", 4.1),
+            typed("RUNE", 4.45),
+            click("search-replace-all", 5.1),
+            key("Escape", 5.7),
+        ],
+        "at": 6.4,
+        "zh": True,
+        "value_has": ["kept RUNE here"],
+        "value_lacks": ["let RUNE = 1", "fn main()"],
+        "has": ["已替换", "个文件已更新"],
+        "file_has": [("beta.rs", "fn main() { let rune = 1; }")],
+        "file_lacks": [("beta.rs", "RUNE")],
+    },
+    {
+        "name": "w3-replace preview apply preserves UTF-8 BOM CRLF closed file and notes",
+        "events": [
+            key("f", 0.4, cmd=True, shift=True),
+            typed("rune", 0.75),
+            key("Tab", 1.25),
+            typed("*.txt", 1.5),
+            click("search-toggle-replace", 2.3),
+            typed("RUNE", 2.65),
+            click("search-preview-replace", 3.6),
+            click("replace-preview-apply", 4.5),
+            key("Escape", 5.0),
+        ],
+        "at": 5.6,
+        "zh": True,
+        "has": ["已替换", "个文件已更新"],
+        "file_hex": [
+            ("bom.txt", (b"\xef\xbb\xbf" + "head\r\nbom RUNE line\r\n".encode("utf-8")).hex()),
+        ],
+        "file_has": [("notes.txt", "RUNE appears twice: RUNE")],
+        "extra_hex": {
+            "bom.txt": (b"\xef\xbb\xbf" + "head\r\nbom rune line\r\n".encode("utf-8")).hex(),
+        },
+    },
+    {
+        "name": "w3-vim block insert groups replicated lines so one u undoes all copies",
+        "events": [
+            *open_by_palette("blk3", 0.2),
+            key("v", 1.05, ctrl=True),
+            typed("jjI", 1.4),
+            typed("// ", 1.85),
+            key("Escape", 2.3),
+            typed("u", 2.75),
+        ],
+        "at": 3.3,
+        "cfg": "vim = true\n",
+        "extra": {"blk3.txt": "aa\nbb\ncc\n"},
+        "value_has": ["// aa\nbb\ncc"],
+        "value_lacks": ["// aa\n// bb\n// cc"],
+        "has": ["NORMAL"],
+    },
 ]
 
 
@@ -2220,6 +2285,11 @@ def main():
                 os.makedirs(os.path.dirname(dest), exist_ok=True)
                 with open(dest, "w", encoding="utf-8") as f:
                     f.write(body)
+            for name, hexbody in case.get("extra_hex", {}).items():
+                dest = os.path.join(root, name)
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                with open(dest, "wb") as f:
+                    f.write(bytes.fromhex(hexbody))
             for name, body in case.get("theme_files", {}).items():
                 dest = os.path.join(root, "themes", name)
                 os.makedirs(os.path.dirname(dest), exist_ok=True)
@@ -2359,6 +2429,16 @@ def main():
                         needle in open(os.path.join(root, n), encoding="utf-8").read()
                         for n in FILES
                     ), f"{needle!r} never reached disk"
+                for rel, needle in case.get("file_has", []):
+                    text = open(os.path.join(root, rel), encoding="utf-8").read()
+                    assert needle in text, f"{rel} missing {needle!r}: {text!r}"
+                for rel, needle in case.get("file_lacks", []):
+                    path = os.path.join(root, rel)
+                    text = open(path, encoding="utf-8").read() if os.path.exists(path) else ""
+                    assert needle not in text, f"{rel} should not contain {needle!r}: {text!r}"
+                for rel, hexbody in case.get("file_hex", []):
+                    raw = open(os.path.join(root, rel), "rb").read()
+                    assert raw.hex() == hexbody.lower(), f"{rel} bytes mismatch: {raw.hex()!r} != {hexbody!r}"
                 if case.get("hot"):
                     disk = open(os.path.join(root, "beta.rs"), encoding="utf-8").read()
                     assert "//hot" not in disk, "the buffer was saved instead of left dirty"
