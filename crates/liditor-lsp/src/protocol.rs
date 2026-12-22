@@ -2,6 +2,11 @@
 //!
 //! The wire format is JSON-RPC 2.0; parameters are built from the request types in `lsp-types`
 //! and responses are parsed defensively from JSON so one odd server field never breaks a feature.
+//!
+//! 中文模块导读（LSP 数据模型、JSON 解析、URI 规范化与文本编辑计算）：
+//! - 坐标类型 `Position`/`Range` 直接复用官方 `lsp_types` crate（行列都是 0 起，列是 UTF-16 码元）；`TextEditItem` 是 Liditor 自定义文本替换项（`range` + `new_text`）。注意区分三个相似名字：`lsp_types::Range`（位置区间）、`liditor_lsp::protocol::TextEditItem`（LSP 编辑指令）、`rune::TextEdit`（内存编辑器缓冲区）。
+//! - 防御性解析原则（文件顶部注释也强调）：所有 `parse_*` 函数面对服务器返回的异形 JSON 都不 panic——字段缺失就用 `?` 跳过或给默认值，因为现实中每个语言服务器的返回都有小差异（例如 `Location` 可能是单个对象也可能是数组，还可能是 `LocationLink` 新格式）。
+//! - 两个最容易考的核心函数：`normalize_uri_key`（把不同写法文件 URI 归一化成唯一 Map 键）与 `apply_text_edits`（逆序应用多个文本编辑防止偏移错位）。
 
 use std::path::{Path, PathBuf};
 
@@ -60,12 +65,14 @@ impl Diag {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+/// 单个文本替换指令：把 `range`（LSP 坐标区间）替换成 `new_text`。重命名符号、格式化、代码操作返回的都是一堆 `TextEditItem`。
 pub struct TextEditItem {
     pub range: Range,
     pub new_text: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+/// 针对某一个文件（`uri`）的一批文本编辑；`version` 若存在可用于校验缓冲区版本是否匹配（防止基于过期文本计算出的修改覆盖新编辑）。
 pub struct FileEdits {
     pub uri: String,
     pub version: Option<i64>,
@@ -76,6 +83,7 @@ pub struct FileEdits {
 /// resource operation (`create` / `rename` / `delete`). LSP requires applying entries in the
 /// array order they were sent (e.g. a `RenameFile` followed by `TextDocumentEdit` on the new URI).
 #[derive(Clone, Debug, PartialEq, Eq)]
+/// 工作区变更原子项（执行顺序敏感）：`Text` 改文本，或 `Create`/`Rename`/`Delete` 文件资源操作。LSP 规定 `documentChanges` 数组必须按顺序执行（例如先 `Rename` 重命名文件，再对新 URI 发 `Text` 修改其内容）。
 pub enum WorkspaceChange {
     Text(FileEdits),
     Create { uri: String, overwrite: bool, ignore_if_exists: bool },
@@ -87,6 +95,7 @@ pub enum WorkspaceChange {
 /// operations); `files` also lists every `TextDocumentEdit` (or all `changes` entries when only
 /// the plain map was sent) for callers that inspect files directly.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// 跨文件编辑结果：`ordered` 保存完整顺序的 `documentChanges`（含文件移动/新建/删除），`files` 汇总纯文本编辑便于快速预览。
 pub struct WorkspaceEdit {
     pub files: Vec<FileEdits>,
     pub ordered: Vec<WorkspaceChange>,
@@ -257,6 +266,7 @@ pub struct ServerCaps {
     pub execute_command: bool,
 }
 
+/// 判断服务器某个能力开关是否开启：`true` 或任何非 null 对象/配置值均视为开启，只有缺失、`null` 或 `false` 视为关闭。
 fn provider_on(cap: &Value, key: &str) -> bool {
     match cap.get(key) {
         None | Some(Value::Null) => false,
@@ -273,6 +283,8 @@ fn string_array(v: Option<&Value>) -> Vec<String> {
 
 impl ServerCaps {
     /// Read the capabilities from an `initialize` result.
+    /// 从 `initialize` 响应的 `capabilities` 字段解析服务器能力表 `ServerCaps`。
+    /// LSP 能力字段格式多变：可能是布尔 `true`，也可能是对象 `{ ... }`（对象也代表支持！），还可能是嵌套表（`completionProvider.resolveProvider`、`documentFormattingProvider` 等）——`provider_on` 辅助函数统一处理布尔/对象两种形态。
     pub fn from_initialize_result(result: &Value) -> ServerCaps {
         let cap = result.get("capabilities").cloned().unwrap_or(Value::Null);
         let mut c = ServerCaps {
@@ -373,6 +385,7 @@ fn documentation_text(v: Option<&Value>) -> Option<String> {
 }
 
 /// Parse a `textDocument/publishDiagnostics` notification's params.
+/// 解析 `textDocument/publishDiagnostics` 通知参数为 `(uri, Vec<Diag>)`，严重度限制在 1..=4 区间防异常值。
 pub fn parse_diagnostics(params: &Value) -> Option<(String, Vec<Diag>)> {
     let uri = params.get("uri")?.as_str()?.to_string();
     let list = params.get("diagnostics").and_then(Value::as_array).cloned().unwrap_or_default();
@@ -396,6 +409,7 @@ pub fn parse_diagnostics(params: &Value) -> Option<(String, Vec<Diag>)> {
 
 /// Parse a definition/declaration/type-definition/implementation/references response. Accepts a
 /// single `Location`, an array of `Location`, or an array of `LocationLink`.
+/// 解析跳转目标（定义/引用返回）：兼容 LSP 规定的三种输入形态——单个对象 `{}` 或数组 `[...]`；每个元素又兼容两种结构：标准 `Location`（`uri` + `range`）和 LSP 3.14 引入的 `LocationLink`（`targetUri` + `targetSelectionRange`，取不到再用 `targetRange`）。
 pub fn parse_locations(v: &Value) -> Vec<Location> {
     let mut out = Vec::new();
     let push_one = |item: &Value, out: &mut Vec<Location>| {
@@ -423,6 +437,7 @@ pub fn parse_locations(v: &Value) -> Vec<Location> {
 }
 
 /// Parse a hover response. MarkedString/MarkupContent arrays are flattened into one text.
+/// 解析悬停提示内容：兼容纯字符串、Markdown 标记对象 `{kind, value}`、带语言标注的代码片段对象 `{language, value}`（自动包成 Markdown 围栏代码块高亮）以及多段混合数组。空内容返回 `None` 不弹空框。
 pub fn parse_hover(v: &Value) -> Option<HoverInfo> {
     let contents = v.get("contents")?;
     let (text, is_markdown) = match contents {
@@ -464,6 +479,8 @@ pub fn parse_hover(v: &Value) -> Option<HoverInfo> {
 }
 
 /// Parse a completion response (either `CompletionItem[]` or a `CompletionList`).
+/// 解析补全列表响应：LSP 允许直接返回 `CompletionItem[]` 或返回 `CompletionList { isIncomplete, items }` 对象（`isIncomplete` 为 true 表示结果不完整，用户继续打字时要重新请求补全）。
+/// `textEdit` 解析兼容两种格式：普通 `{range, newText}` 和 LSP 3.16 的 `InsertReplaceEdit`（`insert` 与 `replace` 两个区间，取 `insert.start` 到 `replace.end` 合成统一区间方便编辑器直接替换）。
 pub fn parse_completion(v: &Value) -> CompletionList {
     let (items, is_incomplete) = if let Some(items) = v.as_array() {
         (items.clone(), false)
@@ -478,6 +495,7 @@ pub fn parse_completion(v: &Value) -> CompletionList {
         let text_edit = item.get("textEdit").and_then(|te| {
             let new_text = te.get("newText")?.as_str()?.to_string();
             let range = te.get("range").and_then(get_range).or_else(|| {
+                // 处理 `InsertReplaceEdit`：插入模式用 `insert` 起点，替换模式用 `replace` 终点，合成一个保守的替换区间。
                 let insert = te.get("insert").and_then(get_range)?;
                 let replace = te.get("replace").and_then(get_range).unwrap_or(insert);
                 Some(Range { start: insert.start, end: replace.end })
@@ -651,6 +669,8 @@ pub fn parse_text_edits(v: &Value) -> Vec<TextEditItem> {
 
 /// Parse a `WorkspaceEdit`, preferring `documentChanges` (preserving text and resource operation
 /// order) and falling back to the plain `changes` map only when `documentChanges` is absent.
+/// 解析跨文件编辑 `WorkspaceEdit`：LSP 定义了两种字段格式——新版数组 `documentChanges`（元素可为文本编辑 `{textDocument, edits}` 或带 `kind` 的资源操作 `create`/`rename`/`delete`）与旧版映射表 `changes`（`{uri: [edits]}`）。
+/// 代码同时提取两份视图：`ordered` 严格按 `documentChanges` 出现顺序存放所有变更（有资源操作时执行顺序至关重要！）；若 `documentChanges` 不存在则回退解析 `changes` 填进 `files`。
 pub fn parse_workspace_edit(v: &Value) -> WorkspaceEdit {
     let mut files: Vec<FileEdits> = Vec::new();
     let mut ordered: Vec<WorkspaceChange> = Vec::new();
@@ -688,6 +708,7 @@ pub fn parse_workspace_edit(v: &Value) -> WorkspaceEdit {
                     });
                 }
                 _ => {
+                    // `kind` 不是 create/rename/delete（或没有 `kind` 字段）时，按标准 `TextDocumentEdit` 解析其中的 `textDocument.uri`、`version` 与 `edits` 文本替换列表。
                     let Some(uri) = change.pointer("/textDocument/uri").and_then(Value::as_str) else { continue };
                     let version = change.pointer("/textDocument/version").and_then(Value::as_i64);
                     let edits = change.get("edits").map(parse_text_edits).unwrap_or_default();
@@ -721,6 +742,7 @@ fn parse_command(v: &Value) -> Option<CommandItem> {
 }
 
 /// Parse `textDocument/codeAction` results (Command or CodeAction objects).
+/// 解析灯泡代码操作列表：兼容「纯命令项」（有字符串 `command` 字段但无 `edit`，点击后走 `workspace/executeCommand`）与「代码操作项」（带 `edit`/`command` 对象、`kind` 分类如 `quickfix`、`isPreferred` 首选标记、`disabled` 禁用原因）。
 pub fn parse_code_actions(v: &Value) -> Vec<CodeActionItem> {
     let Some(items) = v.as_array() else { return Vec::new() };
     let mut out = Vec::new();
@@ -775,6 +797,7 @@ pub fn parse_prepare_rename(v: &Value) -> Option<PrepareRenameInfo> {
 }
 
 /// Convert a `file://` URI to a path, percent-decoding the way `Url` does.
+/// 把 `file://` URI 转换成本地文件系统路径：优先用标准 `url` crate 解析并做 percent 解码（如 `%20` 还原成空格），失败时兜底手动剥 `file://` 前缀并解码。
 pub fn uri_to_path(uri: &str) -> PathBuf {
     if let Ok(u) = Url::parse(uri) {
         if let Ok(p) = u.to_file_path() {
@@ -804,6 +827,8 @@ fn strip_verbatim(path: &Path) -> &Path {
 /// Windows drive-letter case: decodes `%XX`, unifies slashes, drops a `\\?\` verbatim prefix
 /// and leading `/` before a drive, lowercases the drive letter, trims trailing slashes and
 /// re-encodes spaces/percent/hash/query characters.
+/// 把五花八门的文件 URI 归一化成**唯一标准键**，供所有 HashMap（诊断缓存、LSP 同步账本、文档查找）当 key 使用——Windows 上同一个文件可能因为斜杠方向、盘符大小写、末尾斜杠、`\?\` 扩展长度前缀不同而被当成两个文件，这个函数把它们全部统一！
+/// 归一化步骤：percent 解码 → 反斜杠 `\` 全部换正斜杠 `/` → 剥掉 `?/`（来自 `\?\` 扩展路径）→ 去掉 `/C:/...` 多余的根斜杠 → 盘符字母转小写 → 去掉末尾多余斜杠（根目录保留）→ 重新 percent 编码特殊字符（`%`、` `、`#`、`?`）→ 补齐 `file://` 或 `file:///` 前缀。
 pub fn normalize_uri_key(uri: &str) -> String {
     let s = uri.trim();
     let raw = if let Some(rest) = s.strip_prefix("file://") {
@@ -857,6 +882,8 @@ fn encode_uri_path(p: &str) -> String {
 }
 
 /// Convert a path to a `file://` URI (normalized key form, without Windows `\\?\` prefixes).
+/// 把本地路径转成规范 URI：先 `canonicalize()` 解析符号链接和 `.`/`..`（Windows 上顺带解析 8.3 短路径如 `RUNNER~1` 为长路径！），再剥掉 Windows `\\?\` 扩展路径前缀，最后交给 `Url::from_file_path` 与 `normalize_uri_key` 统一格式化。
+/// 注意：正因为内部调用 `canonicalize` 要求文件**真实存在**，所以 Wave 1 在处理「删除/移动文件前」的 URI key 时必须提前算好或换用不依赖存在的规范化逻辑。
 pub fn path_to_uri(path: &Path) -> String {
     let abs = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     let abs = strip_verbatim(&abs);
@@ -867,6 +894,7 @@ pub fn path_to_uri(path: &Path) -> String {
     format!("file:///{}", encode_uri_path(slashed.trim_start_matches('/')))
 }
 
+/// 手写 URL percent 解码：把 `%20` 这类百分号加两位十六进制数还原为字节，最后 `from_utf8_lossy` 转回字符串（中文 URI 常被编码成 `%E4%B8%AD` 多字节序列，逐字节解码后再整体按 UTF-8 拼接即可）。
 fn percent_decode(s: &str) -> String {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -895,6 +923,9 @@ fn hex_val(b: u8) -> Option<u8> {
 }
 
 /// Apply LSP text edits to `text`, returning `None` when two edits overlap or a range is invalid.
+/// 把一组 LSP 文本替换应用到纯字符串 `text` 上并返回新字符串（格式化、纯文本批量修改使用）。
+/// 两步关键算法：① 先用 `pos_byte` 把所有 LSP `(line, utf16_col)` 一次性换算成**原文**的字节区间 `(a, b)` 并按起点升序排序，检查相邻区间是否有重叠（`pair[0].1 > pair[1].0` 有重叠则返回 `None` 拒绝应用——因为重叠替换在 LSP 里语义未定义，硬改必坏代码！）。② 应用时**逆序（从后往前）**调用 `replace_range`：先改文件后面的位置，后面文本长度怎么变都不会影响前面尚未修改位置的 `[a, b)` 字节下标！
+/// 一句话答辩总结：「先统一换算成字节坐标 + 校验不重叠，再从后往前替换，偏移量永不失效」。
 pub fn apply_text_edits(text: &str, edits: &[TextEditItem]) -> Option<String> {
     if edits.is_empty() {
         return Some(text.to_string());
@@ -919,6 +950,7 @@ pub fn apply_text_edits(text: &str, edits: &[TextEditItem]) -> Option<String> {
         }
     }
     let mut out = text.to_string();
+    // 核心逆序替换循环：倒着遍历已排好序的区间执行替换，保证每个待替换区间的下标 `a..b` 始终对应未改动的原文位置。
     for (a, b, new_text) in spans.into_iter().rev() {
         out.replace_range(a..b, new_text);
     }

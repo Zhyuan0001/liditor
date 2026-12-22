@@ -13,5 +13,7 @@ __pycache__/
 !/docs/windows-verification.zh-CN.md
 !/docs/ARCHITECTURE.md
 !/docs/ARCHITECTURE.en.md
+!/docs/CODE_WALKTHROUGH.md
+!/docs/CODE_WALKTHROUGH.en.md
 /docs/*.docx
 /docs/*.pdf
