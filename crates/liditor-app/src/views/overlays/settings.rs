@@ -1,6 +1,11 @@
 //! Settings window: a two-pane preferences dialog (search + category navigation on the left,
 //! VS Code / Winc style rows — title and description on the left, compact switch / segmented
 //! control on the right — on the right).
+//!
+//! 中文模块导读（设置中心面板 `settings_panel`：分类浏览/全局搜索所有偏好项，所有修改即时生效并无损写回 `config.toml`）：
+//! - 这个文件有 2000+ 行但**结构非常规整，完全不用逐行背**：`settings_panel` 开头定义了 4 个可复用的「行构件」闭包（`switch` 开关小滑块图形、`row_label` 标题+副标题说明、`row_toggle` 布尔开关行、`row_choice` 多选项切换行），后面按 `SettingsCat` 分类依次排列：外观 Appearance（主题/配色/毛玻璃/背景壁纸/界面密度）、编辑器 Editor（字号/tab 宽度/自动换行/自动保存/format on save）、文件与树 Files、键位 Keys、LSP、Markdown、关于 About。
+//! - 交互与持久化闭环（讲解设置系统看这里）：每个开关/按钮回调里改 `self.config.xxx` 内存字段（立刻重绘生效！）后调 `self.persist("key", value)` 写盘；`persist` 内部用 `liditor_core::config::save_value` **只替换 TOML 里对应键的那一行文本，绝不动其他行和用户手写的注释**——所以在设置面板里点点鼠标，打开 `config.toml` 能看到配置干干净净地实时更新且注释完好。
+//! - 文件后半的 `apply_glass_*` 六个滑块回调函数（2124 行往后）是**实时调参预览 + 防抖动写盘**的好例子：拖动滑块时每帧改 `config` 字段立即看到毛玻璃模糊度变化，同时把数值按精度四舍五入、夹在合法范围 `RANGE` 内，只有变化量超过 `1e-3` 才调 `persist` 写配置文件，避免滑块每 0.01 像素移动就狂写几十次硬盘。
 
 use liditor_core::config::{ColorMode, Language, ThemeChoice};
 use liditor_ui::i18n::tr;
@@ -10,6 +15,8 @@ use rune::{El, ScrollSpec, Tx, col, el, row, text, text_input};
 
 use crate::app::App;
 
+/// 设置中心主视图：左侧分类导航列表（带搜索框 `settings_search` 输入文字可跨分类搜索设置项名称关键词 `hit` 闭包），右侧滚动显示匹配分类的设置行。
+/// 开头定义的四个辅助闭包：`switch` 纯手绘 Modern 胶囊开关（圆角轨道 + 14px 圆形滑钮，`on` 时靠 `justify_end` 靠右，`off` 靠左，`a11y_hidden` 把纯装饰图形从屏幕阅读器里隐藏）；`row_label` 生成「主标题 + 灰色小字说明」左列；`row_toggle` 整行可点击切换布尔值；`row_choice` 用于多枚举值循环切换（如主题、语言、密度、Markdown 预览模式）。
 pub(crate) fn settings_panel(s: &App, t: &tok::Theme, view_w: f32, view_h: f32) -> El {
     use liditor_core::config::{BackgroundStyle, MarkdownMode, StyleChoice};
     use crate::app::SettingsCat;
@@ -18,6 +25,7 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme, view_w: f32, view_h: f32) 
     let sf = s.surface_style();
     let q = s.settings_search.text.trim().to_lowercase();
     let searching = !q.is_empty();
+    // 设置项搜索过滤逻辑：搜索框有字时，只要该项的中/英文名称 key 或 i18n key 本身包含搜索子串（转小写不区分大小写）就显示该项；没搜索词时按左侧选中的分类过滤（`SettingsCat::All` 显示全部）。
     let hit = |cat: SettingsCat, keys: &[&'static str]| -> bool {
         if searching {
             keys.iter().any(|k| tr(s.lang, k).to_lowercase().contains(&q) || k.to_lowercase().contains(&q))
@@ -1441,7 +1449,7 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme, view_w: f32, view_h: f32) 
         let lang_label = |name: &str| -> String {
             match name {
                 "shellscript" => {
-                    if s.is_zh() { "Shell 脚本".to_string() } else { "Shell Script".to_string() }
+                  if s.is_zh() { "Shell 脚本".to_string() } else { "Shell Script".to_string() }
                 }
                 "c" => "C".into(),
                 "cpp" => "C++".into(),
@@ -2121,6 +2129,7 @@ fn glass_slider_row(
         .child(ctl)
 }
 
+/// 毛玻璃模糊半径滑块回调：把值四舍五入并夹在 `GLASS_BLUR_RANGE` 合法区间内，若与当前值差超过 1e-3 则更新 `config.glass_blur`（界面下一帧立即变模糊度）并调用 `persist` 保注释写回 `config.toml`。
 fn apply_glass_blur(s: &mut App, v: f32) {
     let v = v.round().clamp(liditor_core::config::GLASS_BLUR_RANGE.0, liditor_core::config::GLASS_BLUR_RANGE.1);
     if (s.config.glass_blur - v).abs() > 1e-3 {
