@@ -66,7 +66,7 @@ docs/               公开文档（Windows 手工验证清单、架构与平台�
   **字体抗锯齿/平滑选择**（`font_smoothing = "auto" | "gray" | "dilated" | "rgb" | "off" | "slug"`，默认跟随系统；`Ctrl+Alt+A` 或设置“字体抗锯齿与平滑”循环切换，写入 `config.toml`）、
   文件类型彩色图标（资源管理器与标签页，可在设置关闭 `file_icons = false`）。
 - **跨平台窗口与性能** — 自绘标题栏（Windows/macOS 由 Rune 接管窗口框架与窗口按钮；Linux 在 Wayland 与 X11 下均去掉系统标题栏、由 Rune 绘制窗口按钮与 5pt 边缘缩放带，标题栏可拖动/双击最大化/右键窗口菜单；`RUNE_LINUX_FRAME=0` 可保留原生框架；左上角品牌与菜单为拖拽区）；
-  磨砂特效默认全平台开启（`glass_effects` 默认 true），每帧按 Rune 实际渲染后端（`Cx::renderer_kind()`）门控：CPU 渲染（软件 Vulkan/lavapipe/WARP 或 CPU-first 阶段）时自动停用磨砂与氛围特效，避免模糊层把窗口交给软件 GPU，硬件 GPU 接管后自动恢复；`LIDITOR_GLASS=on` 可强制开启（截图/视觉检查）；**Windows 11 窗口亚克力背景**（`window_backdrop` 默认 true，设置 → 外观可关，重启生效）：现代风格 + 磨砂开启时以透明 DirectComposition 窗口启动并请求系统 Desktop Acrylic（`WindowBackdrop::Acrylic`），磨砂面板因此能模糊桌面与背后窗口；DWM 接受后 `Cx::window_backdrop().is_active()` 为真，界面自动切到低不透明度（顶栏 0.24、侧栏 0.28、标签栏 0.20、编辑区 0.58、卡片 0.50–0.56）让亚克力透出，设置外观显示“窗口亚克力背景：已生效”，`diag.log` 记录 `window backdrop os_glass=...`；Win10/WARP/X11/无头环境自动回退为不透明界面内玻璃；`LIDITOR_WINDOW_BACKDROP=off` 可临时关闭请求；**垂直同步** `vsync`（默认 `true`：帧率跟随显示器刷新率 60/120Hz，空闲不重绘；`false`：不等待垂直消隐、不限帧率但可能撕裂；在设置外观中切换，重启后生效）；
+  磨砂特效默认全平台开启（`glass_effects` 默认 true），每帧按 Rune 实际渲染后端（`Cx::renderer_kind()`）门控：CPU 渲染（软件 Vulkan/lavapipe/WARP 或 CPU-first 阶段）时自动停用磨砂与氛围特效，避免模糊层把窗口交给软件 GPU，硬件 GPU 接管后自动恢复；`LIDITOR_GLASS=on` 可强制开启（截图/视觉检查）；**Windows 11 窗口亚克力背景**（`window_backdrop` 默认 true，设置 → 外观可即时开关）：现代风格 + 磨砂开启时以透明 DirectComposition 窗口启动并请求系统 Desktop Acrylic（`WindowBackdrop::Acrylic`），磨砂面板因此能模糊桌面与背后窗口；DWM 接受后 `Cx::window_backdrop().is_active()` 为真，界面自动切到低不透明度（顶栏 0.24、侧栏 0.28、标签栏 0.20、编辑区 0.58、卡片 0.50–0.56）让亚克力透出，设置外观显示“窗口亚克力背景：已生效”，`diag.log` 记录 `window backdrop os_glass=...`；Win10/WARP/X11/无头环境自动回退为不透明界面内玻璃；`LIDITOR_WINDOW_BACKDROP=off` 可临时关闭请求；**垂直同步** `vsync`（默认 `true`：帧率跟随显示器刷新率 60/120Hz，空闲不重绘；`false`：不等待垂直消隐、不限帧率但可能撕裂；在设置外观中切换，重启后生效）；
   Git 全部 CLI 调用在后台单线程执行（`git_worker`，UI 线程零阻塞，非仓库退避 10s）；所有子进程在 Windows 使用 `CREATE_NO_WINDOW`；
   Windows 字体栈默认 Segoe UI / Microsoft YaHei UI / Cascadia Mono / Consolas；URI 键归一化（盘符小写、`%3A`、`\?\`）；图标透明圆角。
 - **诊断日志** — `LIDITOR_DIAG=1` 或 `--diag` 将启动信息、渲染后端切换与慢 poll 阶段耗时写入状态目录 `diag.log`（`LIDITOR_DIAG_FILE` 可指定路径），供 `Windows 真机 30 秒黑匣子` 用；真实帧/交互耗时请用 Rune 自带工具（`RUNE_COMMIT_BUDGET_MS=8`、`RUNE_PERF=1`、`RUNE_FRAME_LOG`）。
@@ -106,7 +106,7 @@ docs/               公开文档（Windows 手工验证清单、架构与平台�
   **本地分支切换**：点击 SCM 头部当前分支 `⎇ main` 打开分支选择浮层（当前分支置顶、显示 upstream），点击即可 `git switch` 到其他本地分支。
   **范围边界**：只做编辑器内的本地 Git 工作流——状态/暂存（文件/全部/按 hunk/按行）/提交/amend/差异/放弃/blame/历史/本地分支切换；
   不做远程 fetch/pull/push/clone、凭据管理、合并/变基/冲突解决 UI、cherry-pick/revert/stash 栈、跨分支完整提交图、submodule/worktree/LFS。
-- **设置中心** — 两栏式居中模态窗口（`settings`，左栏：搜索框 + 全部/外观/编辑器/Markdown/Git 与 LSP/键位 垂直导航 + 配置提示；右栏：当前分类标题/关闭按钮 + 卡片滚动区；点击遮罩或 `Esc` 关闭；现代风格开启磨砂时为半透明毛玻璃卡片），外观分类含“垂直同步（跟随显示器刷新率）”开关（`vsync`）与“窗口亚克力背景（Windows 11）”开关（`window_backdrop`，重启生效）；磨砂开启且系统亚克力生效时显示“窗口亚克力背景：已生效”；
+- **设置中心** — 两栏式居中模态窗口（`settings`，左栏：搜索框 + 全部/外观/编辑器/Markdown/Git 与 LSP/键位 垂直导航 + 配置提示；右栏：当前分类标题/关闭按钮 + 卡片滚动区；点击遮罩或 `Esc` 关闭；现代风格开启磨砂时为半透明毛玻璃卡片），外观分类含“垂直同步（跟随显示器刷新率）”开关（`vsync`）与“窗口亚克力背景（Windows 11）”开关（`window_backdrop`，即时开关）；磨砂开启且系统亚克力生效时显示“窗口亚克力背景：已生效”；
   主题缩略预览卡（迷你编辑器背景/语法色条/强调色 + 深浅标记）、自定义主题区（新建模板 / 导入 VS Code 主题）、界面风格双卡（附说明）、语言、字体、缩放、平滑；换行/Vim/自动保存/修剪/参考线/空白/制表符宽度数字步进器（1–8）；“全部”页底部另有“模块”总览卡片，集中开关 Git blame、Gutter 变更条、LSP 自动启动、文件图标、磨砂玻璃；
   Markdown 四模式卡片；键位编辑器与快捷键帮助入口。**玻璃与背景**区提供磨砂总开关、窗口亚克力开关、可拖动滑块（模糊强度/着色浓度/液态高光）、背景样式卡片（极光/日落/海洋/纯色/图片）、背景图片路径输入框、背景压暗与光晕滑块和“恢复默认玻璃参数”按钮，均即时写回 `config.toml`；**Git 与 LSP 分类**为真正可配置页：Git 显示分支/已暂存/未暂存状态与刷新、`git_blame`/`git_gutter_marks` 开关、`git_program` 输入框、打开 config.toml 与配置说明；LSP 显示 `lsp_enabled` 总开关、`LIDITOR_LSP` 环境变量覆盖提示、14 种内置语言（扩展名、默认/自定义命令、运行中/就绪/未安装/已禁用状态及逐语言开关）、自定义 `[lsp]` 条目（编辑/删除/新增表单与校验）、重新探测、打开 config.toml 与优先级/`compile_commands.json` 说明。
   所有改动即时写回 `config.toml`（保留注释与其他表，如 `[lsp]` 的增删改）。键位编辑器支持录制下一组合键写入 `[keys]`、冲突标记与单条重置。
@@ -114,7 +114,7 @@ docs/               公开文档（Windows 手工验证清单、架构与平台�
   `左右双栏`（编辑与预览并排，可拖分隔条）；`Ctrl+E` 在源代码与上次预览布局间切换。Rune 原生渲染 GFM 标题/粗斜体/删除线/
   行内与围栏代码/引用/任务列表/表格/链接、Mermaid 图表与 LaTeX 公式（行内 `$…$` 与块级 `$$…$$`）。
 - **标签** — 预览标签单击复用、可固定（`◆` 标记，关闭其他/已保存时跳过固定标签）、分屏（`Ctrl+\`）、
-  指针拖拽重排与“标签左移/右移”命令（`Ctrl+Shift+PageUp/PageDown`）、关闭/重开/关闭其他/关闭已保存/关闭右侧。
+  指针拖拽重排与“标签左移/右移”命令（`Ctrl+Shift+PageUp/PageDown`）、关闭/重开/关闭其他/关闭已保存/关闭右侧（批量关闭不丢弃未保存修改：固定标签在关闭其他/已保存时跳过，被保留的未保存标签会有提示）。
 - **界面** — 默认简体中文、英文实时切换；可搜索的设置面板；十主题：极夜 Night（默认）、白昼 Day、幻境 Mirage、暖棕 Gruvbox、北境 Nord、东京夜 Tokyo Night、摩卡 Catppuccin Mocha、拿铁 Catppuccin Latte、日光 Solarized Light、素白 One Light；
   5 档等宽字体、缩放、平滑、换行；6 个下拉菜单（文件/编辑/选择/视图/转到/帮助）；Markdown 预览可拖分隔条、随输入 180 ms 防抖刷新。
 
@@ -154,8 +154,6 @@ custom_theme = ""        # 自定义主题 id（themes/*.toml 文件名）；非
 style = "modern"         # modern（圆角现代/玻璃）| classic（方正简洁）
 lang = "zh"              # zh | en（默认 zh）
 markdown_mode = "source" # source | preview | live（上下预览编辑）| split（左右双栏）
-git_blame = true         # 状态栏内联 blame
-git_gutter_marks = true  # gutter Git 新增/修改/删除变更条
 lsp_enabled = true       # 自动启动语言服务器
 glass_effects = true     # 磨砂玻璃/极光特效（默认开；CPU 渲染时自动停用；也可在设置中切换）
 vsync = true             # 垂直同步：true 跟随显示器刷新率（60/120Hz），false 不限帧率（重启生效）
@@ -173,7 +171,7 @@ file_icons = true        # 文件类型彩色图标
 font_smoothing = "auto"  # auto | gray | dilated | rgb | off | slug
 font_primary = ""        # 编辑器主字体列表，如 "JetBrains Mono, Fira Code"（空=用预设）
 font_fallback = ""       # 中文/回退字体列表，如 "Noto Sans CJK SC"（空=平台默认 CJK 回退）
-font = "system"          # system | dejavu | liberation | noto | lmmono
+font = "system"          # system | dejavu | liberation | noto | lmmono | jetbrains | fira | cascadia | sfmono
 zoom = 1.0               # 细调缩放（与 ui_density 相乘）
 ui_density = "auto"      # auto | compact | comfortable | large（整体界面尺寸）
 wrap = false
@@ -186,7 +184,7 @@ trim_on_save = false
 insert_final_newline = false
 show_minimap = true      # 编辑器右侧代码小地图
 sidebar_width = 248      # 左侧栏宽度（可拖动边缘调整）
-format_on_save = false   # 保存前调用外部格式化器（缺失则跳过）
+format_on_save = false   # 保存前优先调用 LSP 格式化，无 LSP 时回退外部格式化器（缺失则跳过）
 tree_sort = "name"       # name | modified（修改时间倒序）
 tree_details = false     # 文件树显示文件大小
 indent_guides = true
