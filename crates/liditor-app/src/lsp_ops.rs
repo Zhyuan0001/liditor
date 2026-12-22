@@ -8,7 +8,7 @@ use liditor_lsp::protocol::{self, Diag, WorkspaceEdit};
 use liditor_lsp::{LspClient, PendingKind, Response, lang};
 use rune::TextEdit;
 
-use crate::app::{App, CompletionState, Loc, LocationList, PeekState, RenamePrompt};
+use crate::app::{App, CompletionState, Loc, LocationList, PendingFormat, PeekState, RenamePrompt};
 
 impl App {
     /// The server serving this file's language, if one is running. Headers (`.h`) share a C/C++
@@ -120,27 +120,35 @@ impl App {
     /// handle the responses against the app state.
     fn pump_clients(&mut self, t: f64) -> bool {
         let mut changed = false;
-        let mut responses: Vec<Response> = Vec::new();
+        let mut responses: Vec<(String, Response)> = Vec::new();
         let mut notes: Vec<String> = Vec::new();
         for client in self.lsp.iter_mut() {
             changed |= client.pump();
-            responses.extend(client.take_responses());
+            // Tag each response with its server key: JSON-RPC request ids are per connection, so
+            // two different language servers both use ids 1, 2, 3...
+            let client_key = client.lang.clone();
+            responses.extend(client.take_responses().into_iter().map(|r| (client_key.clone(), r)));
             notes.extend(client.take_messages());
         }
         if let Some(m) = notes.last() {
             self.note = m.clone();
             changed = true;
         }
-        for r in responses {
+        for (client_key, r) in responses {
             changed = true;
-            self.handle_lsp_response(r, t);
+            self.handle_lsp_response(&client_key, r, t);
         }
         changed
     }
 
     /// Sync the active (and split) document before sending requests.
     pub(crate) fn sync_active_document(&mut self) {
-        let Some(doc) = self.docs.get(self.active) else { return };
+        self.sync_doc_lsp(self.active);
+    }
+
+    /// Sync a specific buffer (`idx`) to its language server, whether or not it is the active tab.
+    pub(crate) fn sync_doc_lsp(&mut self, idx: usize) {
+        let Some(doc) = self.docs.get(idx) else { return };
         let Some(path) = doc.path.clone() else { return };
         let Some(lang_name) = lang::lang_of_path(&path) else { return };
         let uri = protocol::path_to_uri(&path);
@@ -211,7 +219,15 @@ impl App {
         }
     }
 
-    fn handle_lsp_response(&mut self, r: Response, t: f64) {
+    fn handle_lsp_response(&mut self, client_key: &str, r: Response, t: f64) {
+        if matches!(r.kind, PendingKind::Formatting | PendingKind::RangeFormatting) {
+            // Match by (server, request id) so a formatting reply (or timeout) always resolves to
+            // the originating request. Late replies after a timeout fallback are ignored.
+            if let Some(req) = self.pending_formats.remove(&(client_key.to_string(), r.id)) {
+                self.handle_formatting_response(r, req);
+            }
+            return;
+        }
         if let Some(err) = &r.error {
             let msg = err.get("message").and_then(|m| m.as_str()).unwrap_or("error").to_string();
             self.note = format!("lsp: {msg}");
@@ -360,31 +376,6 @@ impl App {
                     }
                 } else {
                     self.local_expand_selection(lo, hi);
-                }
-            }
-            PendingKind::Formatting | PendingKind::RangeFormatting => {
-                let save_after = self.pending_format_save;
-                self.pending_format_save = false;
-                self.pending_format_since = None;
-                let edits = protocol::parse_text_edits(&r.result);
-                let formatted = if edits.is_empty() {
-                    if !save_after {
-                        self.note = self.t("msg.no_changes").to_string();
-                    }
-                    false
-                } else {
-                    self.apply_text_edits_active(&edits)
-                };
-                if save_after {
-                    if let Some(path) = self.docs.get(self.active).and_then(|d| d.path.clone()) {
-                        self.save_path_inner(path, false);
-                        if formatted {
-                            let name = self.docs.get(self.active).map(|d| d.name.clone()).unwrap_or_default();
-                            self.note = format!("{} {name}", self.t("msg.formatted_saved"));
-                        }
-                    }
-                } else if formatted {
-                    self.note = self.t("msg.formatted").to_string();
                 }
             }
             PendingKind::CodeAction => {
@@ -583,12 +574,13 @@ impl App {
         self.sync_active_document();
         let Some((uri, _, _)) = self.active_position() else { return };
         let tab_size = self.config.tab_width.max(1) as u32;
-        if let Some(c) = self.lsp_for_active_mut() {
-            if c.caps.document_formatting {
-                c.formatting(&uri, tab_size, true);
-                self.note = self.t("lsp.requesting").to_string();
-                return;
-            }
+        let sent = self.lsp_for_active_mut().and_then(|c| {
+            if c.caps.document_formatting { Some((c.lang.clone(), c.formatting(&uri, tab_size, true))) } else { None }
+        });
+        if let Some((client_key, id)) = sent {
+            self.pending_formats.insert((client_key, id), PendingFormat { uri, save_after: false, since: std::time::Instant::now() });
+            self.note = self.t("lsp.requesting").to_string();
+            return;
         }
         match self.external_format_document() {
             Some(false) => self.note = self.t("msg.no_server").to_string(),
@@ -610,12 +602,13 @@ impl App {
         let (sl, sc) = byte_line_col(&text, a);
         let (el, ec) = byte_line_col(&text, b);
         let range = serde_json::json!({"start": {"line": sl, "character": sc}, "end": {"line": el, "character": ec}});
-        if let Some(c) = self.lsp_for_active_mut() {
-            if c.caps.document_range_formatting {
-                c.range_formatting(&uri, range, tab_size, true);
-                self.note = self.t("lsp.requesting").to_string();
-                return;
-            }
+        let sent = self.lsp_for_active_mut().and_then(|c| {
+            if c.caps.document_range_formatting { Some((c.lang.clone(), c.range_formatting(&uri, range, tab_size, true))) } else { None }
+        });
+        if let Some((client_key, id)) = sent {
+            self.pending_formats.insert((client_key, id), PendingFormat { uri, save_after: false, since: std::time::Instant::now() });
+            self.note = self.t("lsp.requesting").to_string();
+            return;
         }
         self.format_document();
     }
@@ -749,22 +742,70 @@ impl App {
         self.note = self.t("lsp.no_actions").to_string();
     }
 
-    /// Apply edited text to the active buffer as one undoable insertion.
-    pub(crate) fn apply_text_edits_active(&mut self, edits: &[protocol::TextEditItem]) -> bool {
-        let Some(d) = self.docs.get(self.active) else { return false };
+    /// Apply text edits to document `idx` as one undoable edit, update dirty/fold state and sync
+    /// that document to LSP (without stealing `self.active` from the user).
+    pub(crate) fn apply_text_edits_at(&mut self, idx: usize, edits: &[protocol::TextEditItem]) -> bool {
+        let Some(d) = self.docs.get(idx) else { return false };
         let old_caret = d.edit.focus.min(d.edit.text.len());
         let text = d.edit.text.clone();
         let Some(new_text) = protocol::apply_text_edits(&text, edits) else { return false };
         if new_text == text {
             return false;
         }
-        let d = &mut self.docs[self.active];
+        let d = &mut self.docs[idx];
         d.edit.set_selection(0, d.edit.text.len());
         d.edit.insert(&new_text);
         d.edit.set_caret(old_caret.min(d.edit.text.len()));
-        d.folds_dirty = true;
-        self.mark_edited();
+        self.after_editor_change(idx);
+        self.sync_doc_lsp(idx);
         true
+    }
+
+    fn handle_formatting_response(&mut self, r: Response, req: PendingFormat) {
+        // Find the document that issued the request by its URI, never by current `self.active`.
+        let idx = self.docs.iter().position(|d| {
+            d.path.as_ref().map(|p| protocol::path_to_uri(p)).as_deref() == Some(req.uri.as_str())
+        });
+        let Some(idx) = idx else {
+            // The tab was closed (or renamed away from this URI) while formatting ran: do not
+            // modify any other buffer and never save another tab in its place.
+            return;
+        };
+
+        if !r.ok() {
+            // Server formatting failed: Ctrl+S must still write the file! Fall back to external
+            // formatting + save on the originating document; manual format shows the error.
+            if req.save_after {
+                if let Some(path) = self.docs.get(idx).and_then(|d| d.path.clone()) {
+                    self.save_doc_at(idx, path, true);
+                }
+            } else {
+                let msg = r
+                    .error
+                    .as_ref()
+                    .and_then(|e| e.get("message"))
+                    .and_then(|m| m.as_str())
+                    .unwrap_or("formatting failed");
+                self.note = format!("lsp: {msg}");
+            }
+            return;
+        }
+
+        let edits = protocol::parse_text_edits(&r.result);
+        let formatted = if edits.is_empty() { false } else { self.apply_text_edits_at(idx, &edits) };
+        if req.save_after {
+            if let Some(path) = self.docs.get(idx).and_then(|d| d.path.clone()) {
+                self.save_doc_at(idx, path, false);
+                if formatted {
+                    let name = self.docs.get(idx).map(|d| d.name.clone()).unwrap_or_default();
+                    self.note = format!("{} {name}", self.t("msg.formatted_saved"));
+                }
+            }
+        } else if formatted {
+            self.note = self.t("msg.formatted").to_string();
+        } else {
+            self.note = self.t("msg.no_changes").to_string();
+        }
     }
 
     /// Apply a `WorkspaceEdit`: open buffers change in memory (dirty), other files are rewritten.
@@ -877,7 +918,7 @@ impl App {
 
     pub(crate) fn open_locations(&mut self, title_key: &'static str, locs: &[protocol::Location], empty_note_key: &'static str) {
         if locs.is_empty() {
-            self.note = self.t(empty_note_key).to_string();
+          self.note = self.t(empty_note_key).to_string();
             return;
         }
         let items: Vec<Loc> = locs
@@ -905,7 +946,7 @@ impl App {
                     .skip(start as usize)
                     .take(24)
                     .enumerate()
-                    .map(|(k, l)| format!("{:>4}  {l}", start + k as u32 + 1))
+                    .map(|(k, l)| format!("{:4}  {l}", start + k as u32 + 1))
                     .collect(),
                 loc.line.saturating_sub(start) as usize,
             ),
@@ -1488,6 +1529,174 @@ mod project_tests {
         assert!(clangd_args(&dir, "pyright-langserver", &[]).is_empty());
         std::fs::write(dir.join("compile_commands.json"), "[]").unwrap();
         assert!(clangd_args(&dir, "clangd", &[]).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod format_routing_tests {
+    use super::*;
+    use crate::app::{PendingFormat, SESSION_IO_LOCK, test_app};
+    use liditor_lsp::PendingKind;
+
+    fn temp_ws(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("liditor-lsp-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn edit_json(old_len: u32, new_text: &str) -> serde_json::Value {
+        serde_json::json!([{
+            "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": old_len}},
+            "newText": new_text
+        }])
+    }
+
+    fn resp(id: i64, result: serde_json::Value, error: Option<serde_json::Value>) -> Response {
+        Response { id, kind: PendingKind::Formatting, result, error }
+    }
+
+    #[test]
+    fn format_reply_routes_to_origin_document_and_isolates_clients_with_same_id() {
+        let dir = temp_ws("route");
+        let pa = dir.join("a.rs");
+        let pb = dir.join("b.rs");
+        std::fs::write(&pa, "alpha one\nbeta\n").unwrap();
+        std::fs::write(&pb, "gamma keep\n").unwrap();
+
+        let mut app = test_app(&dir);
+        app.open(&pa);
+        app.open(&pb); // user switches to b.rs before formatting reply arrives
+        let uri_a = protocol::path_to_uri(&pa);
+
+        // Another server ("python") also has an in-flight request with numeric id 41.
+        app.pending_formats.insert(("python".to_string(), 41), PendingFormat {
+            uri: protocol::path_to_uri(&pb), save_after: false, since: std::time::Instant::now(),
+        });
+        // rust server's id=41 request belongs to a.rs.
+        app.pending_formats.insert(("rust".to_string(), 41), PendingFormat {
+            uri: uri_a.clone(), save_after: false, since: std::time::Instant::now(),
+        });
+
+        // Response from rust must NOT consume python's id=41, and must edit a.rs (not active b.rs).
+        app.handle_lsp_response("rust", resp(41, edit_json(5, "ALPHA"), None), 1.0);
+        assert!(app.pending_formats.contains_key(&("python".to_string(), 41)), "python's request id 41 was stolen by rust's reply");
+        assert!(!app.pending_formats.contains_key(&("rust".to_string(), 41)));
+        let a_idx = app.docs.iter().position(|d| d.path.as_deref() == Some(pa.as_path())).unwrap();
+        let b_idx = app.docs.iter().position(|d| d.path.as_deref() == Some(pb.as_path())).unwrap();
+        assert!(app.docs[a_idx].edit.text.starts_with("ALPHA one"), "a.rs was not formatted: {:?}", app.docs[a_idx].edit.text);
+        assert!(app.docs[a_idx].dirty, "a.rs should be dirty after manual format");
+        assert_eq!(app.docs[b_idx].edit.text, "gamma keep\n", "active b.rs must not receive a.rs's formatting edits");
+        assert_eq!(app.active, b_idx, "reply must not switch active tab");
+
+        // An untracked id (e.g. already timed out and handled) is ignored rather than re-applied.
+        let before = app.docs[a_idx].edit.text.clone();
+        app.handle_lsp_response("rust", resp(999, edit_json(5, "WRONG"), None), 2.0);
+        assert_eq!(app.docs[a_idx].edit.text, before);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn format_on_save_reply_saves_origin_file_even_after_tab_switch_or_close() {
+        let _io = SESSION_IO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = temp_ws("save-route");
+        let pa = dir.join("a.txt");
+        let pb = dir.join("b.txt");
+        std::fs::write(&pa, "draft original\n").unwrap();
+        std::fs::write(&pb, "keep b untouched\n").unwrap();
+
+        let mut app = test_app(&dir);
+        app.open(&pa);
+        // Dirty a.txt with user's text; press Ctrl+S (simulated by inserting deferred request).
+        let a_idx = app.docs.iter().position(|d| d.path.as_deref() == Some(pa.as_path())).unwrap();
+        { let e = &mut app.docs[a_idx].edit; let n = e.text.len(); e.set_selection(0, n); }
+        app.docs[a_idx].edit.insert("draft saved by lsp\n");
+        app.docs[a_idx].dirty = true;
+        let uri_a = protocol::path_to_uri(&pa);
+        app.pending_formats.insert(("plain".to_string(), 10), PendingFormat {
+            uri: uri_a.clone(), save_after: true, since: std::time::Instant::now(),
+        });
+
+        app.open(&pb); // switch to b.txt before reply arrives
+        app.handle_lsp_response("plain", resp(10, edit_json(5, "DRAFT"), None), 1.0);
+        assert_eq!(std::fs::read_to_string(&pa).unwrap(), "DRAFT saved by lsp\n", "origin file must get formatted save");
+        assert_eq!(std::fs::read_to_string(&pb).unwrap(), "keep b untouched\n", "active other file must not be saved/overwritten");
+        assert_eq!(app.docs[app.active].path.as_deref(), Some(pb.as_path()), "active tab must stay on b.txt");
+        let a_idx = app.docs.iter().position(|d| d.path.as_deref() == Some(pa.as_path())).unwrap();
+        assert!(!app.docs[a_idx].dirty && app.docs[a_idx].saved == "DRAFT saved by lsp\n");
+
+        // Now queue another format-on-save for a.txt, then close its tab before reply arrives.
+        { let e = &mut app.docs[a_idx].edit; let n = e.text.len(); e.set_selection(0, n); }
+        app.docs[a_idx].edit.insert("should never hit disk\n");
+        app.docs[a_idx].dirty = true;
+        app.pending_formats.insert(("plain".to_string(), 11), PendingFormat {
+            uri: uri_a, save_after: true, since: std::time::Instant::now(),
+        });
+        app.close(a_idx); // first click arms close confirmation
+        app.close(a_idx); // second click confirms closing the dirty tab
+        assert!(app.docs.iter().all(|d| d.path.as_deref() != Some(pa.as_path())), "a.txt tab should be closed");
+        app.handle_lsp_response("plain", resp(11, edit_json(5, "XX"), None), 2.0);
+        assert_eq!(std::fs::read_to_string(&pa).unwrap(), "DRAFT saved by lsp\n", "closed tab must not be written to disk by a late reply");
+        assert_eq!(std::fs::read_to_string(&pb).unwrap(), "keep b untouched\n", "active tab must not be saved in closed tab's place");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn format_on_save_timeout_and_error_fallback_save_origin_file() {
+        let _io = SESSION_IO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = temp_ws("timeout");
+        let pa = dir.join("a.txt");
+        let pb = dir.join("b.txt");
+        std::fs::write(&pa, "before\n").unwrap();
+        std::fs::write(&pb, "b stays\n").unwrap();
+
+        let mut app = test_app(&dir);
+        app.open(&pa);
+        let a_idx = app.docs.iter().position(|d| d.path.as_deref() == Some(pa.as_path())).unwrap();
+        { let e = &mut app.docs[a_idx].edit; let n = e.text.len(); e.set_selection(0, n); }
+        app.docs[a_idx].edit.insert("user text after timeout\n");
+        app.docs[a_idx].dirty = true;
+        let uri_a = protocol::path_to_uri(&pa);
+        app.pending_formats.insert(("srv".to_string(), 5), PendingFormat {
+            uri: uri_a.clone(),
+            save_after: true,
+            since: std::time::Instant::now().checked_sub(std::time::Duration::from_millis(3100)).unwrap_or_else(std::time::Instant::now),
+        });
+        app.open(&pb);
+
+        let (fell_back, next) = app.handle_pending_format_timeouts();
+        assert!(fell_back);
+        assert!(next.is_none(), "no remaining save_after entries -> no scheduled wake");
+        assert!(app.pending_formats.is_empty());
+        assert_eq!(std::fs::read_to_string(&pa).unwrap(), "user text after timeout\n", "timeout fallback must save origin file's current text");
+        assert_eq!(std::fs::read_to_string(&pb).unwrap(), "b stays\n", "timeout fallback must not touch active other file");
+
+        // Late reply after timeout is ignored (no double apply / overwrite).
+        app.handle_lsp_response("srv", resp(5, edit_json(4, "LATE"), None), 3.0);
+        assert_eq!(std::fs::read_to_string(&pa).unwrap(), "user text after timeout\n");
+
+        // Error reply on format-on-save must still save (never swallow Ctrl+S).
+        app.pending_formats.insert(("srv".to_string(), 6), PendingFormat {
+            uri: uri_a.clone(), save_after: true, since: std::time::Instant::now(),
+        });
+        { let e = &mut app.docs[a_idx].edit; let n = e.text.len(); e.set_selection(0, n); }
+        app.docs[a_idx].edit.insert("saved despite lsp error\n");
+        app.docs[a_idx].dirty = true;
+        app.handle_lsp_response("srv", resp(6, serde_json::Value::Null, Some(serde_json::json!({"code": -32603, "message": "server boom"}))), 4.0);
+        assert_eq!(std::fs::read_to_string(&pa).unwrap(), "saved despite lsp error\n", "LSP error during format-on-save must fall back to saving");
+        assert!(!app.docs[a_idx].dirty);
+
+        // Error on manual (non-save) format shows server error and does not write disk.
+        app.pending_formats.insert(("srv".to_string(), 7), PendingFormat {
+            uri: uri_a, save_after: false, since: std::time::Instant::now(),
+        });
+        app.handle_lsp_response("srv", resp(7, serde_json::Value::Null, Some(serde_json::json!({"message": "manual boom"}))), 5.0);
+        assert!(app.note.contains("manual boom"), "note was {:?}", app.note);
+        assert_eq!(std::fs::read_to_string(&pa).unwrap(), "saved despite lsp error\n");
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
