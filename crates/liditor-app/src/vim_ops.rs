@@ -33,7 +33,6 @@ pub(crate) struct BlockInsert {
     pub start_line: usize,
     pub end_line: usize,
     pub col: usize,
-    pub append: bool,
     pub ins_at: usize,
 }
 
@@ -141,7 +140,7 @@ impl App {
         let d = &mut self.docs[self.active];
         d.edit.set_selection(pos, pos);
         if op == 'c' {
-            self.vim_block_insert = Some(BlockInsert { start_line: l0, end_line: l1, col: c0, append: false, ins_at: pos });
+            self.vim_block_insert = Some(BlockInsert { start_line: l0, end_line: l1, col: c0, ins_at: pos });
             self.vim_mode = VimMode::Insert;
         } else {
             self.vim_mode = VimMode::Normal;
@@ -161,7 +160,7 @@ impl App {
         let pos = block_col_byte(text, l0, col).min(text.len());
         let d = &mut self.docs[self.active];
         d.edit.set_selection(pos, pos);
-        self.vim_block_insert = Some(BlockInsert { start_line: l0, end_line: l1, col, append, ins_at: pos });
+        self.vim_block_insert = Some(BlockInsert { start_line: l0, end_line: l1, col, ins_at: pos });
         self.vim_anchor = None;
         self.vim_mode = VimMode::Insert;
     }
@@ -170,30 +169,37 @@ impl App {
     /// the block column on every other selected line.
     fn vim_block_insert_finish(&mut self) {
         let Some(ins) = self.vim_block_insert.take() else { return };
-        let text = self.docs[self.active].edit.text.clone();
-        let caret = self.docs[self.active].edit.focus.min(text.len());
-        let inserted = if caret > ins.ins_at
-            && text.is_char_boundary(ins.ins_at)
-            && text.is_char_boundary(caret)
-            && !text[ins.ins_at..caret].contains('\n')
-        {
-            text[ins.ins_at..caret].to_string()
-        } else {
-            String::new()
-        };
-        if !inserted.is_empty() && ins.end_line > ins.start_line {
-            for line in (ins.start_line + 1..=ins.end_line).rev() {
-                let cur = &self.docs[self.active].edit.text;
-                let pos = block_col_byte(cur, line, ins.col).min(cur.len());
-                let d = &mut self.docs[self.active];
-                d.edit.set_selection(pos, pos);
-                d.edit.insert(&inserted);
-            }
+        let idx = self.active;
+        let d = &mut self.docs[idx];
+        let text = d.edit.text.clone();
+        let caret = d.edit.focus.min(text.len());
+        if ins.ins_at > caret || ins.ins_at > text.len() {
+            self.vim_anchor = None;
+            return;
         }
-        let d = &mut self.docs[self.active];
-        d.dirty = d.edit.text != d.saved;
-        d.folds_dirty = true;
+        let inserted = text[ins.ins_at..caret].to_string();
+        if inserted.is_empty() || inserted.contains('\n') {
+            self.vim_anchor = None;
+            return;
+        }
+        let first_caret = caret;
+        let positions: Vec<usize> = (ins.start_line + 1..=ins.end_line)
+            .map(|line| block_col_byte(&text, line, ins.col).min(text.len()))
+            .collect();
+        d.edit.undo_group(|e| {
+            for &pos in positions.iter().rev() {
+                e.set_selection(pos, pos);
+                e.insert(&inserted);
+            }
+        });
+        let mut fc = first_caret.min(d.edit.text.len());
+        while !d.edit.text.is_char_boundary(fc) {
+            fc -= 1;
+        }
+        d.edit.set_caret(fc);
         self.vim_anchor = None;
+        self.after_editor_change(idx);
+        self.sync_doc_lsp(idx);
     }
 
     pub(crate) fn vim_line_col(&self, pos: usize) -> (usize, usize) {
@@ -1358,5 +1364,72 @@ impl App {
             _ => self.run_ex(cmd),
         }
         tx.focus("editor", false);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::{SESSION_IO_LOCK, test_app};
+    use std::path::PathBuf;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let d = std::env::temp_dir().join(format!("liditor-w3-vim-{tag}-{}-{nanos}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn block_insert_replicates_as_one_undo_group_and_keeps_caret_on_first_line() {
+        let _io = SESSION_IO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = temp_dir("group");
+        let file = dir.join("block.txt");
+        std::fs::write(&file, "aa\nbb\ncc\n").unwrap();
+        let mut app = test_app(&dir);
+        app.open(&file);
+        let idx = app.docs.iter().position(|d| d.path.as_deref() == Some(file.as_path())).expect("opened doc");
+        let ins_at = block_col_byte(&app.docs[idx].edit.text, 0, 1);
+        app.docs[idx].edit.set_caret(ins_at);
+        app.docs[idx].edit.insert("!");
+        app.vim_block_insert = Some(BlockInsert { start_line: 0, end_line: 2, col: 1, ins_at });
+        app.vim_block_insert_finish();
+
+        assert_eq!(app.docs[idx].edit.text, "a!a\nb!b\nc!c\n");
+        assert_eq!(app.docs[idx].edit.focus, ins_at + 1, "caret stays after first line's insertion");
+        assert!(app.docs[idx].dirty, "buffer marked dirty via after_editor_change");
+        assert!(app.vim_block_insert.is_none());
+        assert!(app.vim_anchor.is_none());
+
+        app.docs[idx].edit.undo();
+        assert_eq!(
+            app.docs[idx].edit.text, "a!a\nbb\ncc\n",
+            "one undo reverts all replicated lines as one group while keeping the typed line"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn block_insert_multibyte_and_short_lines_clamp_to_char_boundaries() {
+        let _io = SESSION_IO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = temp_dir("cjk");
+        let file = dir.join("cjk.txt");
+        std::fs::write(&file, "中文x\na\n🦀z\n").unwrap();
+        let mut app = test_app(&dir);
+        app.open(&file);
+        let idx = app.docs.iter().position(|d| d.path.as_deref() == Some(file.as_path())).expect("opened doc");
+        let ins_at = block_col_byte(&app.docs[idx].edit.text, 0, 1);
+        app.docs[idx].edit.set_caret(ins_at);
+        app.docs[idx].edit.insert("|");
+        app.vim_block_insert = Some(BlockInsert { start_line: 0, end_line: 2, col: 1, ins_at });
+        app.vim_block_insert_finish();
+
+        assert_eq!(app.docs[idx].edit.text, "中|文x\na|\n🦀|z\n");
+        assert_eq!(app.docs[idx].edit.focus, ins_at + 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

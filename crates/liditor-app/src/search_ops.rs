@@ -1,6 +1,6 @@
 //! Find/replace, project search, quick open and the command palette.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
@@ -413,7 +413,7 @@ impl App {
     }
 
     pub(crate) fn step_find(&mut self, delta: isize) {
-        let Some(f) = &mut self.find else { return };
+        let Some(f) = &self.find else { return };
         if f.matches.is_empty() {
             return;
         }
@@ -657,51 +657,110 @@ impl App {
     /// `(matches, files)`.
     pub(crate) fn replace_in_project(&mut self) -> (usize, usize) {
         let Some(sr) = self.search.as_ref() else { return (0, 0) };
-        let Some(repl) = sr.replace.as_ref() else { return (0, 0) };
-        let query = sr.input.text.clone();
-        let opts = sr.options();
-        let replacement = repl.text.clone();
-        if query.trim().is_empty() {
+        let find = sr.input.text.clone();
+        let repl = sr.replace.as_ref().map(|r| r.text.clone()).unwrap_or_default();
+        if find.is_empty() {
             return (0, 0);
         }
-        let mut paths: Vec<PathBuf> = sr.hits.iter().map(|h| h.path.clone()).collect();
-        paths.sort();
-        paths.dedup();
-        let mut total_matches = 0usize;
-        let mut total_files = 0usize;
-        for path in paths {
-            let Ok(text) = std::fs::read_to_string(&path) else { continue };
-            let items = search::find_all_replacements(&text, &query, opts, &replacement, search::DEFAULT_FIND_LIMIT);
-            if items.is_empty() {
-                continue;
-            }
-            let mut out = text.clone();
-            for (a, b, with) in items.iter().rev() {
-                out.replace_range(*a..*b, with);
-            }
-            if out == text {
-                continue;
-            }
-            total_matches += items.len();
-            total_files += 1;
-            if let Some(i) = self.docs.iter().position(|d| d.path.as_deref() == Some(path.as_path())) {
-                let caret = self.docs[i].edit.focus;
-                let d = &mut self.docs[i];
-                d.edit.set_selection(0, d.edit.text.len());
-                d.edit.insert(&out);
-                d.edit.set_caret(caret.min(d.edit.text.len()));
-                d.dirty = d.edit.text != d.saved;
-                d.folds_dirty = true;
-            } else if std::fs::write(&path, out).is_err() {
-                total_files -= 1;
-                total_matches -= items.len();
+        let opts = sr.options();
+        let paths: Vec<PathBuf> = sr.hits.iter().map(|h| h.path.clone()).collect();
+        let mut uniq: Vec<PathBuf> = Vec::new();
+        for p in paths {
+            if !uniq.contains(&p) {
+                uniq.push(p);
             }
         }
+
+        let mut total_matches = 0usize;
+        let mut total_files = 0usize;
+        for path in uniq {
+            let open_idx = self.docs.iter().position(|d| d.path.as_deref() == Some(path.as_path()));
+            if let Some(i) = open_idx {
+                // Open buffers change in memory only (stay dirty, one undo step); a read-only
+                // buffer is never edited in memory nor bypassed on disk.
+                if self.docs[i].read_only {
+                    continue;
+                }
+                let text = self.docs[i].edit.text.clone();
+                let hits = search::find_all_replacements(&text, &find, opts, &repl, search::DEFAULT_FIND_LIMIT);
+                if hits.is_empty() {
+                    continue;
+                }
+                let mut out = String::with_capacity(text.len());
+                let mut last = 0usize;
+                for (a, b, with) in &hits {
+                    out.push_str(&text[last..*a]);
+                    out.push_str(with);
+                    last = *b;
+                }
+                out.push_str(&text[last..]);
+                if out != text {
+                    let len = text.len();
+                    self.docs[i].edit.undo_group(|e| {
+                        e.set_selection(0, len);
+                        e.insert(&out);
+                    });
+                    let new_len = self.docs[i].edit.text.len();
+                    let mut caret = self.docs[i].edit.focus.min(new_len);
+                    while !self.docs[i].edit.text.is_char_boundary(caret) {
+                        caret -= 1;
+                    }
+                    self.docs[i].edit.set_caret(caret);
+                    self.after_editor_change(i);
+                    self.sync_doc_lsp(i);
+                    total_matches += hits.len();
+                    total_files += 1;
+                }
+                continue;
+            }
+
+            // Closed files: decode with encoding detection so UTF-16/BOM/CRLF survive; never
+            // write back a lossy decode (that would corrupt non-UTF-8 bytes). Atomic write keeps
+            // permissions and avoids half-written files on crash.
+            let Ok(bytes) = std::fs::read(&path) else { continue };
+            let dec = liditor_core::encoding::decode(&bytes, None);
+            if dec.lossy {
+                continue;
+            }
+            let hits = search::find_all_replacements(&dec.text, &find, opts, &repl, search::DEFAULT_FIND_LIMIT);
+            if hits.is_empty() {
+                continue;
+            }
+            let mut out = String::with_capacity(dec.text.len());
+            let mut last = 0usize;
+            for (a, b, with) in &hits {
+                out.push_str(&dec.text[last..*a]);
+                out.push_str(with);
+                last = *b;
+            }
+            out.push_str(&dec.text[last..]);
+            if out == dec.text {
+                continue;
+            }
+            let encoded = liditor_core::encoding::encode(&out, dec.eol, dec.bom, dec.encoding);
+            if liditor_core::encoding::write_bytes_atomic(&path, &encoded).is_ok() {
+                total_matches += hits.len();
+                total_files += 1;
+            }
+        }
+
         if total_files > 0 {
             self.mark_edited();
             self.start_project_search();
         }
         (total_matches, total_files)
+    }
+
+    /// Text source for project search/replace preview: live buffer text for an editable open
+    /// buffer (`None` for read-only open buffers so preview and apply agree), and decoded disk
+    /// text (skipping lossy decodes) for closed files.
+    fn replace_source_text(&self, path: &Path) -> Option<String> {
+        if let Some(d) = self.docs.iter().find(|d| d.path.as_deref() == Some(path)) {
+            return if d.read_only { None } else { Some(d.edit.text.clone()) };
+        }
+        let bytes = std::fs::read(path).ok()?;
+        let dec = liditor_core::encoding::decode(&bytes, None);
+        if dec.lossy { None } else { Some(dec.text) }
     }
 
     /// Build a diff-like preview of `replace_in_project` without touching any file: one row per
@@ -723,7 +782,7 @@ impl App {
         let mut matches = 0usize;
         let mut files = 0usize;
         for path in paths {
-            let Ok(text) = std::fs::read_to_string(&path) else { continue };
+            let Some(text) = self.replace_source_text(&path) else { continue };
             let items = search::find_all_replacements(&text, &query, opts, &replacement, search::DEFAULT_FIND_LIMIT);
             if items.is_empty() {
                 continue;
@@ -791,5 +850,125 @@ impl App {
                 line_no += 1;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::{SESSION_IO_LOCK, test_app};
+    use liditor_core::encoding::{TextEncoding, decode, encode};
+    use liditor_core::text::Eol;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let d = std::env::temp_dir().join(format!("liditor-w3-replace-{tag}-{}-{nanos}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn search_state(find: &str, repl: &str, paths: &[PathBuf]) -> Search {
+        let mut sr = Search::with_replace(true);
+        sr.case = true;
+        sr.input = single_line(find);
+        sr.replace = Some(single_line(repl));
+        sr.hits = paths
+            .iter()
+            .map(|p| Hit { path: p.clone(), line: 1, col: 0, len: find.len(), text: find.to_string() })
+            .collect();
+        sr
+    }
+
+    #[test]
+    fn project_replace_uses_open_buffer_text_keeps_dirty_and_one_undo_step() {
+        let _io = SESSION_IO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = temp_dir("dirty");
+        let a = dir.join("a.txt");
+        let b = dir.join("b.txt");
+        let ro = dir.join("ro.txt");
+        std::fs::write(&a, "rune disk\n").unwrap();
+        std::fs::write(&b, "rune closed\n").unwrap();
+        std::fs::write(&ro, "rune readonly\n").unwrap();
+
+        let mut app = test_app(&dir);
+        app.open(&a);
+        app.open(&ro);
+        let a_idx = app.docs.iter().position(|d| d.path.as_deref() == Some(a.as_path())).unwrap();
+        let ro_idx = app.docs.iter().position(|d| d.path.as_deref() == Some(ro.as_path())).unwrap();
+
+        app.docs[a_idx].edit.undo_group(|e| {
+            let len = e.text.len();
+            e.set_selection(0, len);
+            e.insert("unsaved rune alpha\nsecond rune beta\n");
+        });
+        app.after_editor_change(a_idx);
+        app.docs[ro_idx].read_only = true;
+
+        app.search = Some(search_state("rune", "RUNE", &[a.clone(), b.clone(), ro.clone()]));
+        let pv = app.build_replace_preview().expect("preview");
+        assert_eq!(pv.matches, 3, "2 in open buffer + 1 in closed b.txt; read-only skipped");
+        assert_eq!(pv.files, 2);
+        assert!(pv.rows.iter().any(|r| r.after.contains("unsaved RUNE alpha")), "preview shows unsaved buffer text");
+        assert!(pv.rows.iter().any(|r| r.after.contains("second RUNE beta")), "preview includes second unsaved line");
+
+        let (m, f) = app.replace_in_project();
+        assert_eq!((m, f), (3, 2));
+        assert_eq!(app.docs[a_idx].edit.text, "unsaved RUNE alpha\nsecond RUNE beta\n");
+        assert!(app.docs[a_idx].dirty, "open buffer stays dirty after in-memory replace");
+        assert_eq!(
+            std::fs::read_to_string(&a).unwrap(),
+            "rune disk\n",
+            "open buffer is NOT written to disk on replace-all (existing contract)"
+        );
+        assert_eq!(std::fs::read_to_string(&b).unwrap(), "RUNE closed\n", "closed file updated on disk");
+        assert_eq!(app.docs[ro_idx].edit.text, "rune readonly\n", "read-only buffer untouched");
+        assert_eq!(std::fs::read_to_string(&ro).unwrap(), "rune readonly\n", "read-only disk file untouched");
+
+        app.docs[a_idx].edit.undo();
+        assert_eq!(
+            app.docs[a_idx].edit.text,
+            "unsaved rune alpha\nsecond rune beta\n",
+            "single undo reverts the whole cross-file replace in the open buffer"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn project_replace_closed_files_preserve_utf16_bom_and_crlf_and_skip_lossy() {
+        let _io = SESSION_IO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = temp_dir("enc");
+        let u16_path = dir.join("u16.txt");
+        let bom_crlf = dir.join("bom_crlf.txt");
+        let lossy_path = dir.join("lossy.bin");
+        std::fs::write(&u16_path, encode("rune u16\nkeep rune\n", Eol::Crlf, true, TextEncoding::Utf16Le)).unwrap();
+        std::fs::write(&bom_crlf, encode("rune a\nrune b\n", Eol::Crlf, true, TextEncoding::Utf8)).unwrap();
+        let lossy_bytes = b"rune\xff\xfe broken byte\n".to_vec();
+        std::fs::write(&lossy_path, &lossy_bytes).unwrap();
+        let dec_lossy = decode(&lossy_bytes, None);
+        assert!(dec_lossy.lossy, "fixture must exercise lossy decode path");
+
+        let mut app = test_app(&dir);
+        app.search = Some(search_state("rune", "RUNE", &[u16_path.clone(), bom_crlf.clone(), lossy_path.clone()]));
+        let (m, f) = app.replace_in_project();
+        assert_eq!((m, f), (4, 2));
+
+        let u16_bytes = std::fs::read(&u16_path).unwrap();
+        let dec_u16 = decode(&u16_bytes, None);
+        assert_eq!(dec_u16.text, "RUNE u16\nkeep RUNE\n", "inner text is LF-normalized by decode");
+        assert!(dec_u16.bom, "UTF-16 BOM preserved");
+        assert!(u16_bytes.starts_with(&[0xFF, 0xFE]), "UTF-16LE BOM bytes preserved");
+        let u16_units: Vec<u16> = u16_bytes[2..].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        let raw_utf16_str = String::from_utf16(&u16_units).unwrap();
+        assert_eq!(raw_utf16_str, "RUNE u16\r\nkeep RUNE\r\n", "CRLF line endings preserved on disk for UTF-16");
+
+        let crlf_bytes = std::fs::read(&bom_crlf).unwrap();
+        assert!(crlf_bytes.starts_with(&[0xEF, 0xBB, 0xBF]), "UTF-8 BOM preserved");
+        assert_eq!(&crlf_bytes[3..], b"RUNE a\r\nRUNE b\r\n", "CRLF preserved without BOM loss");
+        assert_eq!(std::fs::read(&lossy_path).unwrap(), lossy_bytes, "lossy-decodable binary left untouched");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
