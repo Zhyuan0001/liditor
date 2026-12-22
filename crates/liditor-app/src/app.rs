@@ -184,6 +184,15 @@ pub(crate) struct CompletionState {
 }
 
 /// A list of jump targets shown in an overlay (references, definitions, peek).
+/// An in-flight LSP formatting request. Request ids are only unique per server connection, so the
+/// map key is `(client.lang, request_id)`; `uri` binds both the reply and the timeout fallback to
+/// the file that asked for formatting, not whichever tab happens to be active later.
+pub(crate) struct PendingFormat {
+    pub uri: String,
+    pub save_after: bool,
+    pub since: std::time::Instant,
+}
+
 pub(crate) struct LocationList {
     pub title_key: &'static str,
     pub items: Vec<Loc>,
@@ -412,9 +421,8 @@ pub(crate) struct App {
     pub pending_symbols_uri: Option<String>,
     pub folds_requested_uri: Option<String>,
     pub pending_completion_item: Option<usize>,
-    pub pending_format_save: bool,
-    /// When the deferred LSP format-on-save request was sent, for the fallback timeout.
-    pub pending_format_since: Option<std::time::Instant>,
+    /// In-flight LSP formatting requests keyed by `(client.lang, request_id)`.
+    pub pending_formats: std::collections::HashMap<(String, i64), PendingFormat>,
     pub pending_focus: Option<String>,
     pub pending_font: Option<usize>,
     pub pending_peek: bool,
@@ -1306,8 +1314,7 @@ pub(crate) fn init() -> App {
         pending_symbols_uri: None,
         folds_requested_uri: None,
         pending_completion_item: None,
-        pending_format_save: false,
-        pending_format_since: None,
+        pending_formats: std::collections::HashMap::new(),
         pending_focus: None,
         pending_font: Some(config.font),
         pending_peek: false,
@@ -1547,10 +1554,10 @@ impl App {
         self.note = format!("{}: {saved}", self.t("msg.saved_all"));
     }
 
-    /// Replace the active buffer's text during save-side transforms, keeping the caret bounded.
-    fn replace_active_text(&mut self, text: &str) {
-        let caret = self.docs[self.active].edit.focus;
-        let d = &mut self.docs[self.active];
+    /// Replace buffer `idx`'s text during save-side transforms, keeping the caret bounded.
+    fn replace_doc_text(&mut self, idx: usize, text: &str) {
+        let Some(d) = self.docs.get_mut(idx) else { return };
+        let caret = d.edit.focus;
         d.edit.set_selection(0, d.edit.text.len());
         d.edit.insert(text);
         d.edit.set_caret(caret.min(d.edit.text.len()));
@@ -1582,21 +1589,49 @@ impl App {
         if !c.caps.document_formatting {
             return false;
         }
-        c.formatting(&uri, tab_size, true);
-        self.pending_format_save = true;
-        self.pending_format_since = Some(std::time::Instant::now());
+        let sent = self.lsp_for_active_mut().and_then(|c| {
+            if c.caps.document_formatting { Some((c.lang.clone(), c.formatting(&uri, tab_size, true))) } else { None }
+        });
+        let Some((client_key, id)) = sent else { return false };
+        self.pending_formats.insert(
+            (client_key, id),
+            PendingFormat { uri, save_after: true, since: std::time::Instant::now() },
+        );
         self.note = self.t("lsp.requesting").to_string();
         true
     }
 
-    /// Fallback when a deferred LSP format-on-save reply never arrives: run the external
-    /// formatter and write the file now.
-    pub(crate) fn fallback_pending_format_save(&mut self) {
-        self.pending_format_save = false;
-        self.pending_format_since = None;
-        if let Some(path) = self.docs.get(self.active).and_then(|d| d.path.clone()) {
-            self.save_path_inner(path, true);
+    /// Check deferred LSP format-on-save deadlines. Any `save_after` request unanswered after 3s
+    /// falls back to external formatting + save **on the file that requested it** (and only once).
+    /// Returns `(fell_back, next_wake_duration)` for the poll loop.
+    pub(crate) fn handle_pending_format_timeouts(&mut self) -> (bool, Option<std::time::Duration>) {
+        const TIMEOUT: std::time::Duration = std::time::Duration::from_millis(3000);
+        let expired: Vec<(String, i64)> = self
+            .pending_formats
+            .iter()
+            .filter(|(_, p)| p.save_after && p.since.elapsed() >= TIMEOUT)
+            .map(|(k, _)| k.clone())
+            .collect();
+        let mut fell_back = false;
+        for k in expired {
+            let Some(req) = self.pending_formats.remove(&k) else { continue };
+            let idx = self.docs.iter().position(|d| {
+                d.path.as_ref().map(|p| liditor_lsp::protocol::path_to_uri(p)).as_deref() == Some(req.uri.as_str())
+            });
+            if let Some(idx) = idx
+                && let Some(path) = self.docs[idx].path.clone()
+            {
+                self.save_doc_at(idx, path, true);
+                fell_back = true;
+            }
         }
+        let next = self
+            .pending_formats
+            .values()
+            .filter(|p| p.save_after)
+            .map(|p| TIMEOUT.saturating_sub(p.since.elapsed()))
+            .min();
+        (fell_back, next)
     }
 
     /// Write the active buffer to `path`, honouring its EOL, BOM and encoding, then adopt the
@@ -1605,7 +1640,13 @@ impl App {
     /// clang-format) first when no language server handled the formatting; a missing or
     /// unsupported formatter never blocks the save.
     pub(crate) fn save_path_inner(&mut self, path: PathBuf, allow_external_format: bool) {
-        let (_, eol, bom, encoding, read_only) = match self.docs.get(self.active) {
+        self.save_doc_at(self.active, path, allow_external_format);
+    }
+
+    /// Write buffer `idx` to `path`, honouring its EOL, BOM and encoding. Unlike an active-only
+    /// save, deferred format-on-save replies and timeouts pass the originating document index.
+    pub(crate) fn save_doc_at(&mut self, idx: usize, path: PathBuf, allow_external_format: bool) {
+        let (_, eol, bom, encoding, read_only) = match self.docs.get(idx) {
             Some(doc) => (doc.edit.text.clone(), doc.eol, doc.bom, doc.encoding, doc.read_only),
             None => return,
         };
@@ -1615,28 +1656,28 @@ impl App {
         }
         if allow_external_format
             && self.config.format_on_save
-            && self.docs[self.active].path.is_some()
-            && self.docs[self.active].dirty
+            && self.docs[idx].path.is_some()
+            && self.docs[idx].dirty
         {
-            let _ = self.external_format_document();
+            let _ = self.external_format_doc(idx);
         }
-        let mut text = match self.docs.get(self.active) {
+        let mut text = match self.docs.get(idx) {
             Some(doc) => doc.edit.text.clone(),
             None => return,
         };
         // Markdown uses two trailing spaces as a hard line break, so trim_on_save leaves it alone.
-        let markdown = self.docs[self.active].lang == Some("markdown")
+        let markdown = self.docs[idx].lang == Some("markdown")
             || path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown"));
         if self.config.trim_on_save && !markdown {
             if let Some(trimmed) = liditor_core::text::trim_trailing_whitespace(&text) {
                 text = trimmed;
-                self.replace_active_text(&text);
+                self.replace_doc_text(idx, &text);
             }
         }
         if self.config.insert_final_newline {
             if let Some(ended) = liditor_core::text::ensure_final_newline(&text) {
                 text = ended;
-                self.replace_active_text(&text);
+                self.replace_doc_text(idx, &text);
             }
         }
         if let Err(e) = encoding::write_file(&path, &text, eol, bom, encoding) {
@@ -1647,7 +1688,7 @@ impl App {
         let lang = doc_language(&path, &text);
         let saved_name;
         {
-            let doc = &mut self.docs[self.active];
+            let doc = &mut self.docs[idx];
             doc.path = Some(path.clone());
             doc.name = name;
             doc.lang = lang;
@@ -1682,36 +1723,108 @@ impl App {
             self.note = format!("{} — {}", self.docs[i].name, self.t("msg.unsaved_close"));
             return;
         }
-        self.close_armed = None;
-        let doc = self.docs.remove(i);
-        if let Some(p) = &doc.path {
-            let _ = std::fs::remove_file(backup_path(&self.session_path(), &p.to_string_lossy()));
-        }
-        self.closed_tabs.push(ClosedTab { path: doc.path.clone(), text: doc.edit.text.clone() });
-        if self.closed_tabs.len() > 20 {
-            self.closed_tabs.remove(0);
-        }
-        if let Some(p) = &doc.path {
-            self.notify_closed(p);
-        }
-        if self.active >= self.docs.len() {
-            self.active = self.docs.len().saturating_sub(1);
-        }
-        if self.split == Some(i) {
-            self.split = self.split_extra.take();
-        } else if let Some(sp) = self.split {
-            if sp > i {
-                self.split = Some(sp - 1);
-            }
-        }
-        if self.split_extra == Some(i) {
-            self.split_extra = None;
-        } else if let Some(ex) = self.split_extra {
-            if ex > i {
-                self.split_extra = Some(ex - 1);
-            }
-        }
+        self.remove_doc_indices(&[i], true);
         self.after_activate();
+    }
+
+    /// Remove the given original tab indices in one pass (callers handle dirty confirmation).
+    ///
+    /// Computes one `old -> new` index map up front so `active`, split panes (`split` /
+    /// `split_extra`), `preview_doc` and `close_armed` all keep pointing at the **same documents**
+    /// even when several tabs before them are removed. Sends LSP `didClose`, removes Hot Exit
+    /// backups and optionally records closed tabs for Ctrl+Shift+T.
+    pub(crate) fn remove_doc_indices(&mut self, indices: &[usize], record_history: bool) {
+        let n = self.docs.len();
+        if n == 0 || indices.is_empty() {
+            return;
+        }
+        let mut removed = vec![false; n];
+        for &i in indices {
+            if i < n {
+                removed[i] = true;
+            }
+        }
+        if !removed.iter().any(|r| *r) {
+            return;
+        }
+
+        let old_active = self.active.min(n - 1);
+        let mut next = 0usize;
+        let old_to_new: Vec<Option<usize>> = removed
+            .iter()
+            .map(|&r| {
+                if r {
+                    None
+                } else {
+                    let m = Some(next);
+                    next += 1;
+                    m
+                }
+            })
+            .collect();
+        let new_len = next;
+
+        let mut closed: Vec<ClosedTab> = Vec::new();
+        for (i, d) in self.docs.iter().enumerate() {
+            if removed[i] {
+                closed.push(ClosedTab { path: d.path.clone(), text: d.edit.text.clone() });
+            }
+        }
+        for i in (0..n).rev() {
+            if removed[i] {
+                let doc = self.docs.remove(i);
+                if let Some(p) = &doc.path {
+                    let _ = std::fs::remove_file(backup_path(&self.session_path(), &p.to_string_lossy()));
+                }
+            }
+        }
+        for ct in &closed {
+            if let Some(p) = &ct.path {
+                self.notify_closed(p);
+            }
+        }
+        if record_history {
+            self.closed_tabs.extend(closed);
+            while self.closed_tabs.len() > 20 {
+                self.closed_tabs.remove(0);
+            }
+        }
+
+        self.active = if new_len == 0 {
+            0
+        } else if !removed[old_active] {
+            old_to_new[old_active].unwrap_or(0)
+        } else {
+            // Active tab closed: next surviving tab at its position, else the last surviving tab.
+            (old_active..n)
+                .chain((0..old_active).rev())
+                .find(|&i| !removed[i])
+                .and_then(|i| old_to_new[i])
+                .unwrap_or(new_len - 1)
+        };
+
+        let map_pane = |p: Option<usize>| {
+            p.and_then(|i| old_to_new.get(i).copied().flatten()).filter(|&i| i < new_len && i != self.active)
+        };
+        let mapped_split = map_pane(self.split);
+        if self.split.is_some_and(|i| i < n && removed[i]) {
+            // Keep the prior single-close convention: if the second pane closed, promote the third.
+            self.split = map_pane(self.split_extra).or(mapped_split);
+            self.split_extra = None;
+        } else {
+            self.split = mapped_split;
+            self.split_extra = map_pane(self.split_extra).filter(|&ex| Some(ex) != self.split);
+        }
+        if self.split.is_none() {
+            self.split_extra = None;
+        }
+        self.preview_doc = old_to_new
+            .get(self.preview_doc.min(n - 1))
+            .copied()
+            .flatten()
+            .filter(|&i| i < new_len)
+            .unwrap_or(self.active);
+        self.close_armed = self.close_armed.and_then(|i| old_to_new.get(i).copied().flatten()).filter(|&i| i < new_len);
     }
 
     /// Reorder tab `from` to index `to`, keeping the active tab, split pane and preview pointing
@@ -1746,49 +1859,28 @@ impl App {
         }
     }
 
-    /// Close clean tabs other than the active one for which `should_close` holds. Tab indices
-    /// are the indices before any closing starts. The active tab stays active.
-    pub(crate) fn close_clean_tabs(&mut self, mut should_close: impl FnMut(usize) -> bool) {
-        let active_key = self.docs.get(self.active).map(|d| (d.path.clone(), d.name.clone()));
-        let mut selected: Vec<usize> = Vec::new();
-        for i in 0..self.docs.len() {
-            if i == self.active || i >= self.docs.len() {
+    /// Batch-close clean tabs selected by `should_close` (`i` is the pre-close index). Dirty tabs
+    /// are never discarded implicitly (they are kept open and reported via `msg.unsaved_kept`), and
+    /// pinned tabs are skipped when `skip_pinned` is true (README's documented rule for
+    /// close-other / close-saved). If `include_active` is false the active tab also stays open.
+    pub(crate) fn close_clean_tabs_matching(&mut self, include_active: bool, skip_pinned: bool, mut should_close: impl FnMut(usize) -> bool) {
+        let mut remove = Vec::new();
+        let mut skipped_dirty = 0usize;
+        for (i, d) in self.docs.iter().enumerate() {
+            if (!include_active && i == self.active) || (skip_pinned && d.pinned) || !should_close(i) {
                 continue;
             }
-            if !self.docs[i].pinned && should_close(i) && !self.docs[i].dirty {
-                selected.push(i);
+            if d.dirty {
+                skipped_dirty += 1;
+            } else {
+                remove.push(i);
             }
         }
-        for i in selected.into_iter().rev() {
-            if i >= self.docs.len() || i == self.active || self.docs.len() <= 1 {
-                continue;
-            }
-            let doc = self.docs.remove(i);
-            if let Some(p) = &doc.path {
-                let _ = std::fs::remove_file(backup_path(&self.session_path(), &p.to_string_lossy()));
-            }
-            self.closed_tabs.push(ClosedTab { path: doc.path.clone(), text: doc.edit.text.clone() });
-            if self.closed_tabs.len() > 20 {
-                self.closed_tabs.remove(0);
-            }
-            if let Some(sp) = self.split {
-                if sp == i {
-                    self.split = None;
-                } else if sp > i {
-                    self.split = Some(sp - 1);
-                }
-            }
-        }
-        if let Some((path, name)) = active_key {
-            if let Some(pos) = self.docs.iter().position(|d| d.path == path && d.name == name) {
-                self.active = pos;
-            }
-        }
-        if self.active >= self.docs.len() {
-            self.active = self.docs.len().saturating_sub(1);
-        }
-        self.save_session();
+        self.remove_doc_indices(&remove, true);
         self.after_activate();
+        if skipped_dirty > 0 {
+            self.note = self.t("msg.unsaved_kept").to_string();
+        }
     }
 
     pub(crate) fn reopen_closed_tab(&mut self) {
@@ -1905,9 +1997,6 @@ impl App {
             return;
         }
         for client in self.lsp.iter_mut() {
-            if let Some(wake) = &self.wake {
-                let _ = wake;
-            }
             client.shutdown();
         }
         self.lsp.clear();
@@ -1915,6 +2004,50 @@ impl App {
         self.docs.clear();
         self.active = 0;
         self.split = None;
+        self.split_extra = None;
+        self.pending_formats.clear();
+        self.pending_selection = None;
+        self.outline_requested = None;
+        self.folds_requested_uri = None;
+        self.pending_folds_uri = None;
+        self.pending_symbols_uri = None;
+        self.pending_completion_item = None;
+        self.completions = None;
+        self.code_actions = None;
+        self.fs_prompt = None;
+        self.rename_prompt = None;
+        self.encoding_prompt = None;
+        self.tree_menu = None;
+        self.tab_drag = None;
+        self.close_armed = None;
+        self.closed_tabs.clear();
+        // Clear Git state and in-flight flags from the old workspace: stale GitEvent replies from
+        // that root are ignored in apply_git_event, and new-root requests start from clean flags.
+        self.git = crate::git::GitStatus::default();
+        self.git_log.clear();
+        self.git_log_filter.set_selection(0, self.git_log_filter.text.len());
+        self.git_log_filter.insert("");
+        self.git_status_inflight = false;
+        self.git_blame_inflight = false;
+        self.git_marks_inflight = false;
+        self.git_at = -10.0;
+        self.git_amend = false;
+        self.git_prompt = false;
+        self.git_discard = None;
+        self.git_commit.set_selection(0, self.git_commit.text.len());
+        self.git_commit.insert("");
+        self.blame = None;
+        self.blame_key = None;
+        self.blame_at = -10.0;
+        self.git_marks.clear();
+        self.git_marks_path = None;
+        self.git_marks_at = -10.0;
+        self.branches = None;
+        self.diff_open = false;
+        self.diff_file = None;
+        self.diff_hunks.clear();
+        self.diff_line_open = None;
+        self.diff_title.clear();
         self.root = dir;
         self.remember_workspace(self.root.clone());
         self.files = scan_files(&self.root);
@@ -2159,14 +2292,12 @@ pub(crate) fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     }
     changed |= s.poll_search();
     // Deferred LSP format-on-save: if the server does not answer in time, fall back to the
-    // external formatter (or a plain save) so Ctrl+S always reaches the disk.
-    if s.pending_format_save {
-        let elapsed = s.pending_format_since.map(|i| i.elapsed().as_millis() as u64).unwrap_or(0);
-        if elapsed >= 3000 {
-            s.fallback_pending_format_save();
-            changed = true;
-        } else {
-            tx.wake_after(std::time::Duration::from_millis(3000 - elapsed));
+    // external formatter (or a plain save) on the originating file so Ctrl+S always reaches disk.
+    {
+        let (fell_back, next_wake) = s.handle_pending_format_timeouts();
+        changed |= fell_back;
+        if let Some(wait) = next_wake {
+            tx.wake_after(wait);
         }
     }
     // Transient notes are shown as a floating toast and dismiss themselves after a short read
@@ -2251,5 +2382,200 @@ mod language_tests {
         assert_eq!(doc_language(Path::new("main.rs"), ""), Some("rust"));
         assert_eq!(doc_language(Path::new("notes.md"), ""), Some("markdown"));
         assert_eq!(doc_language(Path::new("script.m"), "function y = f(x)\n"), Some("matlab"));
+    }
+}
+
+#[cfg(test)]
+pub(crate) static SESSION_IO_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Headless App for unit tests: no LSP spawning (`wake` is None and `lsp_enabled` false), no
+/// auto-save, empty buffer list rooted at `root`. Callers touching session/local-history disk IO
+/// must hold `SESSION_IO_LOCK` to serialize writes.
+#[cfg(test)]
+pub(crate) fn test_app(root: &Path) -> App {
+    let mut app = init();
+    app.root = root.to_path_buf();
+    app.files = crate::files::scan_files(root);
+    app.docs.clear();
+    app.active = 0;
+    app.split = None;
+    app.split_extra = None;
+    app.preview_doc = 0;
+    app.close_armed = None;
+    app.closed_tabs.clear();
+    app.lsp.clear();
+    app.lsp_tried.clear();
+    app.config.lsp_enabled = false;
+    app.config.auto_save = AutoSaveMode::Off;
+    app.config.format_on_save = false;
+    app.config.trim_on_save = false;
+    app.config.insert_final_newline = false;
+    app
+}
+
+/// In-memory document with matching `saved` text (clean unless edited afterwards).
+#[cfg(test)]
+pub(crate) fn test_doc(path: Option<PathBuf>, text: &str) -> Doc {
+    let name = path.as_ref().map(|p| crate::files::name_of(p)).unwrap_or_else(|| "untitled".to_string());
+    Doc::new(path, name, text.to_string(), None, Eol::Lf, false, TextEncoding::Utf8, false)
+}
+
+#[cfg(test)]
+mod tab_and_workspace_tests {
+    use super::*;
+
+    fn named_docs(root: &Path) -> Vec<Doc> {
+        ["a.rs", "b.rs", "c.rs", "d.rs", "e.rs"]
+            .iter()
+            .map(|n| test_doc(Some(root.join(n)), &format!("// {n}\n")))
+            .collect()
+    }
+
+    fn active_name(app: &App) -> String {
+        app.docs.get(app.active).map(|d| d.name.clone()).unwrap_or_default()
+    }
+
+    fn doc_names(app: &App) -> Vec<String> {
+        app.docs.iter().map(|d| d.name.clone()).collect()
+    }
+
+    #[test]
+    fn closing_a_background_tab_before_active_keeps_the_same_document_active() {
+        let _io = SESSION_IO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("liditor-close-idx-{}", std::process::id()));
+        let mut app = test_app(&dir);
+        app.docs = named_docs(&dir);
+        app.active = 2; // c.rs
+        app.split = Some(0);
+        app.split_extra = Some(3);
+        app.preview_doc = 3;
+        app.close_armed = Some(3);
+
+        app.remove_doc_indices(&[0], true); // closes a.rs, which sits before active
+
+        assert_eq!(doc_names(&app), vec!["b.rs", "c.rs", "d.rs", "e.rs"]);
+        assert_eq!(active_name(&app), "c.rs");
+        assert_eq!(app.active, 1);
+        // split pointed at removed a.rs -> promoted old split_extra (d.rs); preview/close_armed remap to surviving docs.
+        assert_eq!(app.split.map(|i| app.docs[i].name.as_str()), Some("d.rs"));
+        assert_eq!(app.split_extra, None);
+        assert_eq!(app.docs.get(app.preview_doc).map(|d| d.name.as_str()), Some("d.rs"));
+        assert_eq!(app.close_armed.map(|i| app.docs[i].name.as_str()), Some("d.rs"));
+
+        // End-to-end close() also runs after_activate() (which syncs preview to active).
+        app.close(0); // closes b.rs
+        assert_eq!(doc_names(&app), vec!["c.rs", "d.rs", "e.rs"]);
+        assert_eq!(active_name(&app), "c.rs");
+        assert_eq!(app.preview_doc, app.active);
+        assert_eq!(app.closed_tabs.len(), 2);
+    }
+
+    #[test]
+    fn close_dirty_tab_requires_second_confirmation_without_losing_it() {
+        let _io = SESSION_IO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("liditor-close-dirty-{}", std::process::id()));
+        let mut app = test_app(&dir);
+        app.docs = named_docs(&dir);
+        app.active = 1;
+        app.docs[1].dirty = true;
+
+        app.close(1);
+        assert_eq!(app.docs.len(), 5);
+        assert_eq!(app.close_armed, Some(1));
+        assert_eq!(active_name(&app), "b.rs");
+
+        app.close(1);
+        assert_eq!(app.docs.len(), 4);
+        assert_eq!(app.close_armed, None);
+        assert_eq!(active_name(&app), "c.rs", "active b.rs closed -> next surviving tab becomes active");
+    }
+
+    #[test]
+    fn batch_close_commands_keep_pinned_and_dirty_tabs_and_remap_indices() {
+        let _io = SESSION_IO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("liditor-close-batch-{}", std::process::id()));
+        let mut app = test_app(&dir);
+        app.docs = named_docs(&dir);
+        // a: pinned clean, b: dirty unpinned, c: clean active, d: clean, e: pinned clean
+        app.docs[0].pinned = true;
+        app.docs[1].dirty = true;
+        app.docs[4].pinned = true;
+        app.active = 2;
+        app.split = Some(0);
+        app.split_extra = Some(4);
+
+        // Close Other: closes clean unpinned tabs other than active (only d.rs), keeps dirty b.rs & pinned.
+        app.close_clean_tabs_matching(false, true, |_| true);
+        assert_eq!(doc_names(&app), vec!["a.rs", "b.rs", "c.rs", "e.rs"]);
+        assert_eq!(active_name(&app), "c.rs");
+        assert_eq!(app.note, app.t("msg.unsaved_kept"));
+        assert_eq!(app.split.map(|i| app.docs[i].name.as_str()), Some("a.rs"));
+        assert_eq!(app.split_extra.map(|i| app.docs[i].name.as_str()), Some("e.rs"));
+
+        // Close Other Tabs To The Right of active c.rs: only clean unpinned tabs right of active (none here, e pinned).
+        app.note.clear();
+        let cur_active = app.active;
+        app.close_clean_tabs_matching(false, true, |i| i > cur_active);
+        assert_eq!(doc_names(&app), vec!["a.rs", "b.rs", "c.rs", "e.rs"]);
+
+        // Close Saved: closes clean unpinned tabs including the active saved tab (c.rs), keeps b dirty + pinned.
+        app.close_clean_tabs_matching(true, true, |_| true);
+        assert_eq!(doc_names(&app), vec!["a.rs", "b.rs", "e.rs"]);
+        assert_eq!(app.active, 2);
+        assert_eq!(active_name(&app), "e.rs", "active c.rs closed -> next surviving tab to its right (e.rs)");
+
+        // Close All: closes all clean tabs including pinned, never dirty ones.
+        app.close_clean_tabs_matching(true, false, |_| true);
+        assert_eq!(doc_names(&app), vec!["b.rs"]);
+        assert_eq!(app.active, 0);
+        assert!(app.docs[0].dirty);
+    }
+
+    #[test]
+    fn switch_root_clears_git_panes_and_pending_formats() {
+        let _io = SESSION_IO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let base = std::env::temp_dir().join(format!("liditor-switch-root-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let dir_a = base.join("ws-a");
+        let dir_b = base.join("ws-b");
+        std::fs::create_dir_all(&dir_a).unwrap();
+        std::fs::create_dir_all(&dir_b).unwrap();
+        std::fs::write(dir_a.join("a.txt"), "from A\n").unwrap();
+        std::fs::write(dir_b.join("b.txt"), "from B\n").unwrap();
+
+        let mut app = test_app(&dir_a);
+        app.docs = named_docs(&dir_a);
+        app.active = 2;
+        app.split = Some(0);
+        app.split_extra = Some(1);
+        app.preview_doc = 3;
+        app.close_armed = Some(1);
+        app.git.is_repo = true;
+        app.git.branch = Some("old-branch".to_string());
+        app.git_status_inflight = true;
+        app.git_blame_inflight = true;
+        app.git_marks_inflight = true;
+        app.diff_open = true;
+        app.diff_file = Some((PathBuf::from("a.rs"), false));
+        app.branches = Some(Vec::new());
+        app.pending_formats.insert(
+            ("rust".to_string(), 7),
+            PendingFormat { uri: "file:///a.rs".into(), save_after: true, since: std::time::Instant::now() },
+        );
+
+        app.switch_root(dir_b.clone());
+        assert_eq!(app.root, dir_b);
+        assert!(!app.git.is_repo);
+        assert!(app.git.branch.is_none());
+        assert!(!app.git_status_inflight && !app.git_blame_inflight && !app.git_marks_inflight);
+        assert_eq!(app.split, None);
+        assert_eq!(app.split_extra, None);
+        assert!(app.diff_file.is_none() && !app.diff_open && app.branches.is_none());
+        assert!(app.pending_formats.is_empty());
+        assert!(app.close_armed.is_none());
+        assert!(app.docs.len() <= 1, "new root opens its first file, not the old workspace's tabs");
+        assert_eq!(active_name(&app), "b.txt");
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
