@@ -28,22 +28,24 @@ pub(crate) enum GitRequest {
     SwitchBranch { root: PathBuf, name: String },
 }
 
+/// Every event carries the workspace root it came from so stale replies from a previous root
+/// never touch the new workspace's state or clear its in-flight flags.
 #[derive(Debug)]
 pub(crate) enum GitEvent {
-    Status { status: GitStatus, log: Vec<GitLogEntry> },
-    Blame { rel: PathBuf, line: u32, text: Option<String> },
-    Marks { rel: PathBuf, marks: Vec<(u32, u8)> },
-    Stage { staged_section: bool, result: Result<(), String> },
-    StageAll(Result<(), String>),
-    UnstageAll(Result<(), String>),
-    Commit { message: String, result: Result<(), String> },
-    Discard { paths: Vec<(PathBuf, bool)>, result: Result<usize, String> },
-    Diff { rel: PathBuf, staged: bool, old: String, new: String, hunks: Vec<DiffHunk> },
-    DiffAll(Vec<(String, String, String)>),
-    CommitPatch { hash: String, subject: String, patch: String },
-    StageHunk { rel: PathBuf, result: Result<(), String>, lines: bool },
-    Branches(Vec<GitBranch>),
-    Switched { name: String, result: Result<(), String> },
+    Status { root: PathBuf, status: GitStatus, log: Vec<GitLogEntry> },
+    Blame { root: PathBuf, rel: PathBuf, line: u32, text: Option<String> },
+    Marks { root: PathBuf, rel: PathBuf, marks: Vec<(u32, u8)> },
+    Stage { root: PathBuf, staged_section: bool, result: Result<(), String> },
+    StageAll { root: PathBuf, result: Result<(), String> },
+    UnstageAll { root: PathBuf, result: Result<(), String> },
+    Commit { root: PathBuf, message: String, result: Result<(), String> },
+    Discard { root: PathBuf, paths: Vec<(PathBuf, bool)>, result: Result<usize, String> },
+    Diff { root: PathBuf, rel: PathBuf, staged: bool, old: String, new: String, hunks: Vec<DiffHunk> },
+    DiffAll { root: PathBuf, list: Vec<(String, String, String)> },
+    CommitPatch { root: PathBuf, hash: String, subject: String, patch: String },
+    StageHunk { root: PathBuf, rel: PathBuf, result: Result<(), String>, lines: bool },
+    Branches { root: PathBuf, list: Vec<GitBranch> },
+    Switched { root: PathBuf, name: String, result: Result<(), String> },
 }
 
 pub(crate) struct GitWorker {
@@ -65,35 +67,41 @@ fn worker(rx: Receiver<GitRequest>, tx: Sender<GitEvent>) {
             GitRequest::Status { root, with_log } => {
                 let status = read_status(&root);
                 let log = if with_log && status.is_repo { log_entries(&root, 60) } else { Vec::new() };
-                GitEvent::Status { status, log }
+                GitEvent::Status { root, status, log }
             }
             GitRequest::Blame { root, rel, line } => {
                 let text = blame_line(&root, &rel, line);
-                GitEvent::Blame { rel, line, text }
+                GitEvent::Blame { root, rel, line, text }
             }
-            GitRequest::Marks { root, rel } => GitEvent::Marks { marks: diff_line_marks(&root, &rel), rel },
+            GitRequest::Marks { root, rel } => GitEvent::Marks { marks: diff_line_marks(&root, &rel), root, rel },
             GitRequest::Stage { root, path, staged_section } => {
                 let result = if staged_section {
                     unstage_paths(&root, std::slice::from_ref(&path))
                 } else {
                     stage_paths(&root, std::slice::from_ref(&path))
                 };
-                GitEvent::Stage { staged_section, result }
+                GitEvent::Stage { root, staged_section, result }
             }
-            GitRequest::StageAll { root } => GitEvent::StageAll(stage_all(&root)),
-            GitRequest::UnstageAll { root } => GitEvent::UnstageAll(unstage_all(&root)),
+            GitRequest::StageAll { root } => {
+                let result = stage_all(&root);
+                GitEvent::StageAll { root, result }
+            }
+            GitRequest::UnstageAll { root } => {
+                let result = unstage_all(&root);
+                GitEvent::UnstageAll { root, result }
+            }
             GitRequest::Commit { root, message, amend } => {
                 let result = commit(&root, &message, amend);
-                GitEvent::Commit { message, result }
+                GitEvent::Commit { root, message, result }
             }
             GitRequest::Discard { root, paths } => {
                 let result = discard_paths(&root, &paths);
-                GitEvent::Discard { paths, result }
+                GitEvent::Discard { root, paths, result }
             }
             GitRequest::Diff { root, rel, staged } => {
                 let (old, new) = diff_versions(&root, &rel, staged);
                 let hunks = if staged { Vec::new() } else { file_hunks(&root, &rel) };
-                GitEvent::Diff { rel, staged, old, new, hunks }
+                GitEvent::Diff { root, rel, staged, old, new, hunks }
             }
             GitRequest::DiffAll { root, entries } => {
                 let mut out = Vec::new();
@@ -109,20 +117,23 @@ fn worker(rx: Receiver<GitRequest>, tx: Sender<GitEvent>) {
                         out.push((rel.to_string_lossy().to_string(), old, new));
                     }
                 }
-                GitEvent::DiffAll(out)
+                GitEvent::DiffAll { root, list: out }
             }
             GitRequest::CommitPatch { root, hash, subject } => {
                 let patch = commit_patch(&root, &hash);
-                GitEvent::CommitPatch { hash, subject, patch }
+                GitEvent::CommitPatch { root, hash, subject, patch }
             }
             GitRequest::StageHunk { root, rel, patch, lines } => {
                 let result = apply_cached_patch(&root, &patch);
-                GitEvent::StageHunk { rel, result, lines }
+                GitEvent::StageHunk { root, rel, result, lines }
             }
-            GitRequest::Branches { root } => GitEvent::Branches(list_branches(&root)),
+            GitRequest::Branches { root } => {
+                let list = list_branches(&root);
+                GitEvent::Branches { root, list }
+            }
             GitRequest::SwitchBranch { root, name } => {
                 let result = switch_branch(&root, &name);
-                GitEvent::Switched { name, result }
+                GitEvent::Switched { root, name, result }
             }
         };
         if tx.send(ev).is_err() {

@@ -111,7 +111,13 @@ impl App {
     /// Format the active buffer through an external formatter. `Some(true)` formatted,
     /// `Some(false)` unsupported language, `None` formatter missing or failed (note set).
     pub(crate) fn external_format_document(&mut self) -> Option<bool> {
-        let Some(d) = self.docs.get(self.active) else { return Some(false) };
+        self.external_format_doc(self.active)
+    }
+
+    /// Format document `idx` through an external formatter (works for non-active documents too,
+    /// so a deferred format-on-save timeout formats the right file).
+    pub(crate) fn external_format_doc(&mut self, idx: usize) -> Option<bool> {
+        let Some(d) = self.docs.get(idx) else { return Some(false) };
         let ext = d.path.as_ref().and_then(|p| p.extension()).and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
         let lang = d.lang.unwrap_or("");
         let text = d.edit.text.clone();
@@ -161,7 +167,7 @@ impl App {
                 return None;
             }
             if formatted != text {
-                let d = &mut self.docs[self.active];
+                let d = &mut self.docs[idx];
                 d.edit.set_selection(0, d.edit.text.len());
                 d.edit.insert(&formatted);
                 d.folds_dirty = true;

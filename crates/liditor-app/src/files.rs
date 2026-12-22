@@ -130,6 +130,96 @@ pub(crate) fn discover_local_fonts() -> Vec<String> {
 mod tests {
     use super::*;
 
+
+    #[test]
+    fn rename_dir_updates_descendant_tabs_and_keeps_dirty_buffers() {
+        let _io = crate::app::SESSION_IO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("liditor-fs-rename-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sub/nested")).unwrap();
+        std::fs::create_dir_all(dir.join("sub-other")).unwrap();
+        std::fs::write(dir.join("sub/a.txt"), "clean a\n").unwrap();
+        std::fs::write(dir.join("sub/nested/b.txt"), "dirty b disk\n").unwrap();
+        std::fs::write(dir.join("sub-other/trap.txt"), "sibling\n").unwrap();
+        std::fs::write(dir.join("existing.txt"), "do not overwrite me\n").unwrap();
+
+        let mut app = crate::app::test_app(&dir);
+        app.open(&dir.join("sub/a.txt"));
+        app.open(&dir.join("sub/nested/b.txt"));
+        app.open(&dir.join("sub-other/trap.txt"));
+        // Dirty the b.txt tab's buffer in memory.
+        let b_idx = app.docs.iter().position(|d| d.path.as_deref() == Some(dir.join("sub/nested/b.txt").as_path())).unwrap();
+        { let e = &mut app.docs[b_idx].edit; let n = e.text.len(); e.set_selection(0, n); }
+        app.docs[b_idx].edit.insert("unsaved memory text");
+        app.docs[b_idx].dirty = true;
+        app.tree_expanded.insert(dir.join("sub"));
+        app.tree_expanded.insert(dir.join("sub/nested"));
+
+        app.rename_fs_entry(&dir.join("sub"), "renamed");
+
+        assert!(dir.join("renamed/a.txt").is_file() && dir.join("renamed/nested/b.txt").is_file());
+        assert!(dir.join("sub-other/trap.txt").is_file(), "sibling folder with shared string prefix must not be touched");
+        assert!(app.docs.iter().any(|d| d.path.as_deref() == Some(dir.join("renamed/a.txt").as_path())));
+        let b_doc = app.docs.iter().find(|d| d.path.as_deref() == Some(dir.join("renamed/nested/b.txt").as_path())).expect("renamed descendant path in open tabs");
+        assert!(b_doc.dirty && b_doc.edit.text == "unsaved memory text", "in-memory unsaved text must survive rename");
+        assert!(app.tree_expanded.contains(&dir.join("renamed")) && app.tree_expanded.contains(&dir.join("renamed/nested")));
+        assert!(!app.tree_expanded.iter().any(|p| p.starts_with(dir.join("sub"))), "old expanded prefix removed");
+
+        // Existing destination must never be clobbered on Unix.
+        let a_tab_before = dir.join("renamed/a.txt");
+        std::fs::write(dir.join("renamed/existing.txt"), "sibling name collision\n").unwrap();
+        app.rename_fs_entry(&a_tab_before, "existing.txt");
+        assert!(a_tab_before.is_file());
+        assert_eq!(std::fs::read_to_string(dir.join("existing.txt")).unwrap(), "do not overwrite me\n");
+
+        // Path separators / traversal in typed name are rejected.
+        app.rename_fs_entry(&a_tab_before, "../escape.txt");
+        assert!(a_tab_before.is_file());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn delete_dir_closes_clean_descendants_but_keeps_dirty_tabs() {
+        let _io = crate::app::SESSION_IO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("liditor-fs-delete-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(dir.join("sub/clean.txt"), "clean\n").unwrap();
+        std::fs::write(dir.join("sub/dirty.txt"), "dirty disk\n").unwrap();
+        std::fs::write(dir.join("other.txt"), "other\n").unwrap();
+
+        let mut app = crate::app::test_app(&dir);
+        app.open(&dir.join("sub/clean.txt"));
+        app.open(&dir.join("sub/dirty.txt"));
+        app.open(&dir.join("other.txt"));
+        let dirty_idx = app.docs.iter().position(|d| d.path.as_deref() == Some(dir.join("sub/dirty.txt").as_path())).unwrap();
+        { let e = &mut app.docs[dirty_idx].edit; let n = e.text.len(); e.set_selection(0, n); }
+        app.docs[dirty_idx].edit.insert("keep my unsaved edits");
+        app.docs[dirty_idx].dirty = true;
+        app.active = dirty_idx;
+        app.split = Some(dirty_idx);
+        app.split_extra = Some(app.docs.iter().position(|d| d.path.as_deref() == Some(dir.join("sub/clean.txt").as_path())).unwrap());
+
+        app.delete_fs_entry(&dir.join("sub"));
+
+        assert!(!dir.join("sub").exists(), "directory deleted on disk");
+        assert!(app.docs.iter().all(|d| d.path.as_deref() != Some(dir.join("sub/clean.txt").as_path())), "clean child tab closed");
+        let kept = app.docs.iter().find(|d| d.path.as_deref() == Some(dir.join("sub/dirty.txt").as_path())).expect("dirty buffer must be kept open");
+        assert!(kept.dirty && kept.edit.text == "keep my unsaved edits");
+        assert!(app.docs.iter().any(|d| d.path.as_deref() == Some(dir.join("other.txt").as_path())));
+        assert!(app.active < app.docs.len());
+        if let Some(sp) = app.split {
+            assert!(sp < app.docs.len() && sp != app.active);
+        }
+        if let Some(ex) = app.split_extra {
+            assert!(ex < app.docs.len() && Some(ex) != app.split && ex != app.active);
+        }
+        assert_eq!(app.split_extra, None, "split_extra pointed at removed clean tab -> None");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn mono_stack_composes_primary_fallback_and_preset() {
         assert_eq!(mono_stack(0, None, None), mono_family(0));
@@ -299,45 +389,112 @@ impl App {
                     self.note = self.t("fs.create_failed").to_string();
                 }
             }
-            FsKind::Rename => {
-                if let Some(parent) = p.target.parent() {
-                    let path = parent.join(&name);
-                    match std::fs::rename(&p.target, &path) {
-                        Ok(()) => {
-                            for d in &mut self.docs {
-                                if d.path.as_deref() == Some(p.target.as_path()) {
-                                    d.path = Some(path.clone());
-                                    d.name = name.clone();
-                                }
-                            }
-                            self.tree_sel = Some(path);
-                            self.refresh_files();
-                            self.save_session();
-                            self.note = format!("{} {name}", self.t("fs.renamed"));
-                        }
-                        Err(e) => self.note = format!("{}: {e}", self.t("fs.rename_failed")),
-                    }
-                }
-            }
-            FsKind::Delete => {
-                let res = if p.target.is_dir() { std::fs::remove_dir_all(&p.target) } else { std::fs::remove_file(&p.target) };
-                match res {
-                    Ok(()) => {
-                        self.docs.retain(|d| d.path.as_deref() != Some(p.target.as_path()));
-                        if self.docs.is_empty() {
-                            self.new_doc();
-                        }
-                        self.active = self.active.min(self.docs.len().saturating_sub(1));
-                        self.tree_sel = None;
-                        self.refresh_files();
-                        self.save_session();
-                        self.note = self.t("fs.deleted").to_string();
-                    }
-                    Err(e) => self.note = format!("{}: {e}", self.t("fs.delete_failed")),
-                }
-            }
+            FsKind::Rename => self.rename_fs_entry(&p.target, &name),
+            FsKind::Delete => self.delete_fs_entry(&p.target),
         }
         tx.focus("editor", false);
+    }
+
+    /// Rename file or directory `target` to sibling `new_name`, keeping every open descendant
+    /// buffer's path and LSP URI in sync (not just direct hits on the folder itself).
+    fn rename_fs_entry(&mut self, target: &Path, new_name: &str) {
+        let Some(parent) = target.parent() else {
+            self.note = self.t("fs.rename_failed").to_string();
+            return;
+        };
+        if new_name.is_empty() || new_name == "." || new_name == ".." || new_name.contains('/') || new_name.contains('\\') {
+            self.note = self.t("fs.rename_failed").to_string();
+            return;
+        }
+        let path = parent.join(new_name);
+        // Never let std::fs::rename silently overwrite an existing file on Unix.
+        if path != target && path.exists() {
+            self.note = self.t("fs.rename_failed").to_string();
+            return;
+        }
+        match std::fs::rename(target, &path) {
+            Ok(()) => {
+                let old_root = target.to_path_buf();
+                let new_root = path.clone();
+                let remap = |p: &Path| -> Option<PathBuf> {
+                    let rel = p.strip_prefix(&old_root).ok()?;
+                    Some(if rel.as_os_str().is_empty() { new_root.clone() } else { new_root.join(rel) })
+                };
+                // Remap open tabs by component-aware prefix (strip_prefix("foo") does not match "foobar").
+                let mut moved = Vec::new();
+                for (i, d) in self.docs.iter().enumerate() {
+                    if let Some(op) = d.path.as_ref()
+                        && let Some(np) = remap(op)
+                    {
+                        moved.push((i, op.clone(), np));
+                    }
+                }
+                for (i, op, np) in &moved {
+                    if let Some(d) = self.docs.get_mut(*i) {
+                        d.path = Some(np.clone());
+                        d.name = name_of(np);
+                        d.stamp = std::fs::metadata(np).ok().and_then(|m| m.modified().ok());
+                        d.folds_dirty = true;
+                    }
+                    // Re-open under the new URI with the in-memory text (never reload from disk,
+                    // which would wipe unsaved dirty edits).
+                    self.notify_closed(op);
+                    self.sync_doc_lsp(*i);
+                }
+                self.tree_expanded = self.tree_expanded.iter().map(|p| remap(p).unwrap_or_else(|| p.clone())).collect();
+                self.expand_tree_to(&path);
+                self.tree_sel = Some(path);
+                self.refresh_files();
+                self.save_session();
+                self.force_git_refresh();
+                self.note = format!("{} {new_name}", self.t("fs.renamed"));
+            }
+            Err(e) => self.note = format!("{}: {e}", self.t("fs.rename_failed")),
+        }
+    }
+
+    /// Delete file/directory `target` from disk. Clean open buffers at or under it are closed
+    /// (with LSP `didClose` and index/split remap); dirty buffers are kept open so unsaved edits
+    /// are never silently lost.
+    fn delete_fs_entry(&mut self, target: &Path) {
+        let is_real_dir = std::fs::symlink_metadata(target)
+            .map(|m| m.is_dir() && !m.file_type().is_symlink())
+            .unwrap_or(false);
+        let res = if is_real_dir { std::fs::remove_dir_all(target) } else { std::fs::remove_file(target) };
+        match res {
+            Ok(()) => {
+                let mut to_remove = Vec::new();
+                let mut kept_dirty = 0usize;
+                for (i, d) in self.docs.iter().enumerate() {
+                    let Some(p) = d.path.as_ref() else { continue };
+                    if p.strip_prefix(target).is_ok() {
+                        if d.dirty {
+                            kept_dirty += 1;
+                        } else {
+                            to_remove.push(i);
+                        }
+                    }
+                }
+                self.remove_doc_indices(&to_remove, false);
+                if self.docs.is_empty() {
+                    self.new_doc();
+                } else {
+                    self.after_activate();
+                }
+                if self.tree_sel.as_ref().is_some_and(|p| p.strip_prefix(target).is_ok()) {
+                    self.tree_sel = None;
+                }
+                self.refresh_files();
+                self.force_git_refresh();
+                self.save_session();
+                self.note = if kept_dirty > 0 {
+                    format!("{} — {}", self.t("fs.deleted"), self.t("msg.unsaved_kept"))
+                } else {
+                    self.t("fs.deleted").to_string()
+                };
+            }
+            Err(e) => self.note = format!("{}: {e}", self.t("fs.delete_failed")),
+        }
     }
 }
 

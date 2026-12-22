@@ -43,37 +43,27 @@ impl App {
                 self.close(i);
             }
             "reopen closed tab" => self.reopen_closed_tab(),
-            "close all tabs" => {
-                let mut i = self.docs.len();
-                while i > 0 {
-                    i -= 1;
-                    if i == self.active && self.docs.len() > 1 {
-                        continue;
-                    }
-                    if self.docs.get(i).is_some_and(|d| !d.dirty) && self.docs.len() > 1 {
-                        self.close(i);
-                    }
-                    if self.docs.len() <= 1 {
-                        break;
-                    }
-                }
-            }
-            "close other tabs" => self.close_clean_tabs(|_| true),
-            "close saved tabs" => self.close_clean_tabs(|_| true),
+            // Batch closes never discard unsaved edits silently: clean tabs close (skipping
+            // pinned ones for other/saved, per README), dirty tabs stay open with a note.
+            "close all tabs" => self.close_clean_tabs_matching(true, false, |_| true),
+            "close other tabs" => self.close_clean_tabs_matching(false, true, |_| true),
+            "close saved tabs" => self.close_clean_tabs_matching(true, true, |_| true),
             "close tabs to the right" => {
                 let active = self.active;
-                self.close_clean_tabs(|i| i > active);
+                self.close_clean_tabs_matching(false, true, |i| i > active);
             }
             "reopen with encoding" => {
                 if self.docs.get(self.active).is_some_and(|d| d.path.is_some()) {
                     self.encoding_prompt = Some(EncodingPrompt { reopen: true });
                 } else {
-                    self.note = self.t("msg.no_server").to_string();
+                    self.note = self.t("msg.no_file_on_disk").to_string();
                 }
             }
             "save with encoding" => {
                 if self.docs.get(self.active).is_some_and(|d| d.path.is_some()) {
                     self.encoding_prompt = Some(EncodingPrompt { reopen: false });
+                } else {
+                    self.note = self.t("msg.no_file_on_disk").to_string();
                 }
             }
             "open config file" => {
@@ -82,7 +72,7 @@ impl App {
                     let _ = std::fs::create_dir_all(dir);
                 }
                 if !path.exists() {
-                    let sample = "# Liditor configuration (saving this file reloads live settings)\n# theme = \"night\"       # night | day | mirage | gruvbox\n# style = \"modern\"      # modern | classic\n# lang = \"zh\"           # zh | en\n# markdown_mode = \"source\"  # source | preview | live | split\n# glass_effects = true\n# window_backdrop = true    # Windows 11 Desktop Acrylic behind the whole window (restart)\n# glass_blur = 28           # backdrop blur sigma in pt (4-56)\n# glass_tint = 0.50         # glass fill opacity: lower is clearer (0.22-0.92)\n# glass_highlight = 0.65    # specular sheen, rim light and inner depth (0-1.2)\n# glass_ambient = 1.0       # ambient background glow strength (0-1.5)\n# background = \"aurora\"     # aurora | sunset | ocean | solid | image\n# background_image = \"\"     # absolute path used when background = \"image\"\n# background_dim = 0.18     # dim the background toward the theme colour (0-0.8)\n# sidebar_opacity = 0.82    # sidebar/file-tree opacity: 1.0 solid, lower is frostier\n# snippets = true           # built-in snippets: type fn/def/for/if/main then Tab\n# git_blame = true          # inline blame in the status bar\n# git_gutter_marks = true   # changed-line marks in the gutter\n# git_program = \"git\"      # optional path to the git executable\n\n[lsp]\n# LSP auto-starts by default; set lsp_enabled = false above to turn LSP off\n# python = \"pyright-langserver --stdio\"\n# c = \"clangd --compile-commands-dir=build\"\n# rust = \"rust-analyzer\"\n# json = \"vscode-json-language-server --stdio\"\n# toml = \"taplo lsp stdio\"\n# lua = \"off\"\n";
+                    let sample = default_config_template();
                     let _ = std::fs::write(&path, sample);
                 }
                 let p = path.clone();
@@ -215,8 +205,12 @@ impl App {
                 self.folds_requested_uri = None;
                 self.pending_folds_uri = None;
                 self.pending_symbols_uri = None;
-                self.note = self.t("msg.no_server").to_string();
+                self.pending_selection = None;
+                self.pending_formats.clear();
                 self.ensure_lsp();
+                // ensure_lsp() only spawns when a server binary is installed and enabled; never
+                // claim "no server" when clients were started or vice versa.
+                self.note = self.t(if self.lsp.is_empty() { "msg.no_server" } else { "msg.lsp_restarting" }).to_string();
             }
             "toggle theme" => {
                 let next = self.active_theme().next();
@@ -374,5 +368,48 @@ impl App {
     /// Deferred focus handling for commands that open a prompt from a view callback.
     pub(crate) fn request_focus(&mut self, key: &str) {
         self.pending_focus = Some(key.to_string());
+    }
+}
+
+pub(crate) fn default_config_template() -> &'static str {
+    r#"# Liditor configuration (saving this file reloads live settings)
+# theme = "night"       # night | day | mirage | gruvbox
+# style = "modern"      # modern | classic
+# lang = "zh"           # zh | en
+# markdown_mode = "source"  # source | preview | live | split
+# glass_effects = true
+# window_backdrop = true    # Windows 11 Desktop Acrylic behind the whole window (Settings -> Appearance, instant)
+# glass_blur = 28           # backdrop blur sigma in pt (4-56)
+# glass_tint = 0.50         # glass fill opacity: lower is clearer (0.22-0.92)
+# glass_highlight = 0.65    # specular sheen, rim light and inner depth (0-1.2)
+# glass_ambient = 1.0       # ambient background glow strength (0-1.5)
+# background = "aurora"     # aurora | sunset | ocean | solid | image
+# background_image = ""     # absolute path used when background = "image"
+# background_dim = 0.18     # dim the background toward the theme colour (0-0.8)
+# sidebar_opacity = 0.82    # sidebar/file-tree opacity: 1.0 solid, lower is frostier
+# snippets = true           # built-in snippets: type fn/def/for/if/main then Tab
+# git_blame = true          # inline blame in the status bar
+# git_gutter_marks = true   # changed-line marks in the gutter
+# git_program = "git"      # optional path to the git executable
+
+[lsp]
+# LSP auto-starts by default; set lsp_enabled = false above to turn LSP off
+# python = "pyright-langserver --stdio"
+# c = "clangd --compile-commands-dir=build"
+# rust = "rust-analyzer"
+# json = "vscode-json-language-server --stdio"
+# toml = "taplo lsp stdio"
+# lua = "off"
+"#
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn default_config_template_is_valid_simple_toml() {
+        let tpl = super::default_config_template();
+        liditor_core::config::validate_simple_toml(tpl).expect("default config template must be valid TOML");
+        assert!(tpl.contains("window_backdrop = true"));
+        assert!(!tpl.contains("(restart)"));
     }
 }
