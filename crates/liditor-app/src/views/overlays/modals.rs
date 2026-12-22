@@ -1,6 +1,10 @@
 //! Centered modal prompts, pickers and lists over the editor: go-to, Ex, save-as,
 //! filesystem prompts, encoding, LSP locations/peek/code actions, diffs, history,
 //! problems, help, Git prompts, discard/commit confirms and the keymap editor.
+//!
+//! 中文模块导读（各类功能性中小弹窗与底部面板集合：跳行、Ex 命令、另存为、文件树输入、重命名、编码选择、位置列表、Peek 预览、代码操作灯泡、Diff 视图与部分暂存、分支切换、本地历史、Problems 问题面板、快捷键速查帮助、放弃更改确认、键位绑定录制、Git 提交弹窗）：
+//! - 这一大堆弹窗共享两个公共外壳：① `floating_layer(s, card)` 负责画半透明背景遮罩（点击遮罩调用 `s.dismiss_overlay()` 一键关闭当前弹窗）并把卡片放在顶部往下 8% 的位置；② `centered_panel` / `modal_card` 负责画统一的毛玻璃圆角卡片背景。
+//! - 列表型弹窗通用交互三件套（几乎每个函数里都能看到）：输入框或列表区 `.on_input_key(...)` 里处理 `Key::Up`/`Key::Down` 移动选中下标、`Key::Enter` 执行对应操作并关闭弹窗、`Key::Escape` 关闭并把焦点交还编辑器 `tx.focus("editor", false)`。
 
 use liditor_core::encoding::TextEncoding;
 use liditor_ui::commands::COMMANDS;
@@ -17,6 +21,7 @@ use crate::views::{PROBLEMS_H, STATUS_H, TOP_H, modal_card};
 
 /// A floating glass card over the still-visible editor: a soft scrim (click to dismiss) with the
 /// card centered horizontally near the top, like VS Code's quick input.
+/// 弹窗通用背景层 + 居中容器：底层铺一个 `absolute(0,0)` 铺满整个内容区的半透明遮罩 `overlay-scrim`（颜色用 `scrim_soft`：深色主题 alpha 0.30、浅色主题 alpha 0.13），点击遮罩任意位置调用 `s.dismiss_overlay()` 取消当前打开的模态浮层；上层卡片紧跟在后加入布局树（在同一父容器里后画的元素排在更上层），从而浮在遮罩之上接收鼠标点击。
 pub(crate) fn floating_layer(s: &App, card: El) -> El {
     let p = s.palette_colors();
     let area_h = (s.view_h.get() - TOP_H - STATUS_H).max(120.0);
@@ -36,6 +41,7 @@ pub(crate) fn floating_layer(s: &App, card: El) -> El {
                 .w_full()
                 .h_full()
                 .fill(liditor_ui::theme::scrim_soft(&p))
+                // 点击遮罩即关闭弹窗：`dismiss_overlay()` 按优先级依次关掉当前最上层的模态状态字段（把 `Option` 置 `None` 或把 `bool` 置 false），用户体验与 Esc 关闭一致。
                 .on_press(|s: &mut App| s.dismiss_overlay()),
         )
         .child(card)
@@ -50,6 +56,7 @@ fn list_height(s: &App, reserve: f32, max: f32) -> f32 {
     (s.view_h.get() - TOP_H - STATUS_H - reserve).clamp(96.0, max)
 }
 
+/// 跳转到行弹窗（支持输入 `行` 或 `行:列`）：`goto` 输入框按键 Enter 解析并调用 `goto_line_col` 跳转后关闭。
 pub(crate) fn goto_view(s: &App, t: &tok::Theme) -> El {
     let Some(input) = &s.goto else { return el() };
     centered_panel(
@@ -91,6 +98,7 @@ pub(crate) fn goto_view(s: &App, t: &tok::Theme) -> El {
     )
 }
 
+/// Vim 的 `:` Ex 命令输入小条：Enter 调 `run_ex(&s.ex_text)` 执行 Ex 命令并关闭。
 pub(crate) fn ex_view(s: &App, t: &tok::Theme) -> El {
     let Some(input) = &s.ex else { return el() };
     centered_panel(
@@ -129,6 +137,7 @@ pub(crate) fn ex_view(s: &App, t: &tok::Theme) -> El {
     )
 }
 
+/// 「另存为」输入弹窗：预填当前文件名或建议路径，回车确认后更新当前 `Doc.path`/`name`/`lang` 并用新路径写盘（若是新文件则转正）。切 UTF-8 保存等场景复用。
 pub(crate) fn save_as_view(s: &App, t: &tok::Theme) -> El {
     let Some(input) = &s.save_as else { return el() };
     centered_panel(
@@ -169,6 +178,7 @@ pub(crate) fn save_as_view(s: &App, t: &tok::Theme) -> El {
     )
 }
 
+/// 文件树「新建文件 / 新建文件夹 / 重命名 / 删除确认」共用的输入小弹窗：标题随 `FsPrompt.kind` 变化（删除确认提示不可逆风险），回车调用 `apply_fs_prompt`。
 pub(crate) fn fs_prompt_view(s: &App, t: &tok::Theme) -> El {
     let Some(p) = &s.fs_prompt else { return el() };
     let title = fs_prompt_title(s.lang, p.kind);
@@ -246,6 +256,7 @@ pub(crate) fn fs_prompt_view(s: &App, t: &tok::Theme) -> El {
     floating_layer(s, modal_card(520.0, t, s).child(body))
 }
 
+/// LSP 符号重命名（F2）弹窗：输入新名字按回车调 `submit_rename` 发 LSP rename 请求，服务器返回跨文件 `WorkspaceEdit` 后一次性改完所有引用处。
 pub(crate) fn rename_prompt_view(s: &App, t: &tok::Theme) -> El {
     let Some(p) = &s.rename_prompt else { return el() };
     centered_panel(
@@ -282,6 +293,7 @@ pub(crate) fn rename_prompt_view(s: &App, t: &tok::Theme) -> El {
     )
 }
 
+/// 编码选择弹窗：列出 UTF-8（含/不含 BOM）、UTF-16 LE/BE、GBK、Shift-JIS、Latin-1 等支持编码，根据 `EncodingPrompt.reopen` 决定是「用所选编码重新解码当前文件」还是「把当前文档另存为该编码」。
 pub(crate) fn encoding_view(s: &App, t: &tok::Theme) -> El {
     let Some(prompt) = &s.encoding_prompt else { return el() };
     let encodings = [
@@ -337,6 +349,7 @@ pub(crate) fn encoding_view(s: &App, t: &tok::Theme) -> El {
 
 // ---------------------------------------------------------------- lists over the editor
 
+/// 跳转目标列表弹窗（例如 F12 定义在多处有匹配、Shift+F12 查找引用返回多条结果时弹出）：每行显示文件相对路径、行号与该行代码摘要，回车或点击跳转并压入 `nav_back` 历史栈。
 pub(crate) fn locations_view(s: &App, t: &tok::Theme) -> El {
     let Some(list) = &s.locations else { return el() };
     let p = s.palette_colors();
@@ -380,6 +393,7 @@ pub(crate) fn locations_view(s: &App, t: &tok::Theme) -> El {
     floating_layer(s, panel)
 }
 
+/// 内联定义预览弹窗（Peek Definition）：只读展示目标位置上下文 24 行文本并高亮目标行，右上角提供「打开文件并跳转」按钮，看定义而不打断当前编辑上下文。
 pub(crate) fn peek_view(s: &App, t: &tok::Theme) -> El {
     let Some(peek) = &s.peek else { return el() };
     let p = s.palette_colors();
@@ -427,6 +441,7 @@ pub(crate) fn peek_view(s: &App, t: &tok::Theme) -> El {
     floating_layer(s, panel)
 }
 
+/// 代码操作 / 快速修复菜单（灯泡菜单）：列出服务器返回的所有 CodeAction（优先修复 quickfix、重构 refactor、来源整理 source 等），回车或点击执行对应的 `WorkspaceEdit` 或 `executeCommand`。
 pub(crate) fn code_actions_view(s: &App, t: &tok::Theme) -> El {
     let Some(actions) = &s.code_actions else { return el() };
     let mut rows = col().w_full().gap(2.0);
@@ -465,6 +480,8 @@ pub(crate) fn code_actions_view(s: &App, t: &tok::Theme) -> El {
     floating_layer(s, panel)
 }
 
+/// 内嵌 Diff 对比视图（顶部标题栏 + 文件改动 Hunk 列表 + 主体 `DiffView` 组件）：
+/// 重点看顶部 `!s.diff_hunks.is_empty() && !staged` 这一段「按 Hunk / 按行暂存」工具条（只在查看**未暂存**改动的 Git Diff 时出现！）：每个 hunk 显示 `@@` 头摘要、一个「暂存此块」按钮，以及**逐行勾选区**（只列出 `+`/`-` 变更行并带勾选框 `hunk_line_selected`）——用户勾选想提交的某几行，点「暂存所选行」就会调用 `git_stage_hunk_lines` 生成 `partial_hunk_patch` 只把选中的行写进 Git 暂存区。
 pub(crate) fn diff_view(s: &App, k: &rune_kit::Kit, t: &tok::Theme) -> El {
     let p = s.palette_colors();
     let view = rune_kit::diff::DiffView::new(|s: &App| &s.diff, |s: &mut App| &mut s.diff).build(s, k);
@@ -496,6 +513,7 @@ pub(crate) fn diff_view(s: &App, k: &rune_kit::Kit, t: &tok::Theme) -> El {
                 ),
         );
     // Per-hunk staging for a single unstaged file diff.
+    // 部分暂存工具条显示条件：必须是 Git 文件的「未暂存」对比视图（`staged == false`）才有 hunks 行勾选暂存；如果是「已暂存」对比或「与上次保存对比」，这里就不显示暂存按钮。
     if !s.diff_hunks.is_empty() && s.diff_file.as_ref().is_some_and(|(_, staged)| !staged) {
         let mut hlist = col().w_full().gap(2.0);
         for (i, h) in s.diff_hunks.iter().enumerate() {
@@ -622,6 +640,7 @@ pub(crate) fn diff_view(s: &App, k: &rune_kit::Kit, t: &tok::Theme) -> El {
 }
 
 /// Local branch picker opened from the Source Control header.
+/// Git 分支选择弹窗：列出本地与远程分支（当前所在分支带标记），支持在输入框输入新分支名直接「创建并切换新分支」。
 pub(crate) fn branches_view(s: &App, t: &tok::Theme) -> El {
     let Some(list) = &s.branches else { return el() };
     let p = s.palette_colors();
@@ -687,6 +706,7 @@ pub(crate) fn branches_view(s: &App, t: &tok::Theme) -> El {
     )
 }
 
+/// 本地历史快照列表弹窗：列出当前文件最近 20 次保存时自动记录的时间戳快照，选中某一条可以「对比差异」（打开 Diff 视图）或「恢复此版本」（只改内存缓冲区，不自动写盘）。
 pub(crate) fn history_view(s: &App, t: &tok::Theme) -> El {
     let Some(view) = &s.history else { return el() };
     let p = s.palette_colors();
@@ -744,6 +764,7 @@ pub(crate) fn history_view(s: &App, t: &tok::Theme) -> El {
 
 // ---------------------------------------------------------------- problems
 
+/// 底部 Problems 问题面板（点击状态栏左下错误/警告计数展开）：列出全部 LSP 诊断（错误红、警告黄、提示蓝），每行显示文件路径、行号和诊断信息，点击某条调用 `goto_diag` 跳到出错位置并选中对应范围。
 pub(crate) fn problems_panel(s: &App, t: &tok::Theme) -> El {
     let p = s.palette_colors();
     let list = s.all_diags();
@@ -812,6 +833,7 @@ pub(crate) fn problems_panel(s: &App, t: &tok::Theme) -> El {
 
 // ---------------------------------------------------------------- help panel
 
+/// 帮助面板（F1 帮助页，`s.help_open` 全屏主区域）：以表格形式列出默认快捷键速查表和 Vim 常用键位说明，方便演示现场忘记快捷键时按一下就能查。
 pub(crate) fn help_panel(s: &App, t: &tok::Theme) -> El {
     let p = s.palette_colors();
     let groups = ["file", "edit", "selection", "search", "view", "go", "language", "help"];
@@ -876,6 +898,7 @@ pub(crate) fn help_panel(s: &App, t: &tok::Theme) -> El {
 
 // ---------------------------------------------------------------- git discard confirm
 
+/// 放弃更改的二次确认弹窗（红色危险操作样式）：明确列出将要放弃磁盘改动的文件（或目录），只有用户点确认按钮才调 `queue_git_discard` 发给 Git worker 执行 `git restore` / 删除未跟踪文件，取消则关闭弹窗。
 pub(crate) fn git_discard_view(s: &App, t: &tok::Theme) -> El {
     let Some(req) = &s.git_discard else { return el() };
     let p = s.palette_colors();
@@ -935,6 +958,9 @@ pub(crate) fn git_discard_view(s: &App, t: &tok::Theme) -> El {
 
 // ---------------------------------------------------------------- keymap editor
 
+/// 键盘快捷键自定义面板（可在设置中心或独立弹窗打开）：
+/// 打开时先做一次**全表冲突检测**：遍历 `COMMANDS` 算出每个命令实际生效的快捷键列表（`config.keys` 里有用户自定义覆盖就用用户的，否则用默认 `cmd.keys`），把每个组合键（转小写）的出现次数统计进 `counts` 哈希表；某行绑定的键在 `counts` 里出现次数 > 1 就在右侧标红提示「冲突」（不过真正的冲突键在保存/绑定时也会被 `persist_key_override` 自动剔除并写盘）。
+/// 点「录制」（Record）按钮把 `s.key_record = Some(i)`，下一次在 `keys::on_key` 第 0 关录下的组合键就被绑定给第 `i` 个命令并持久化到 `config.toml` 的 `[keys]` 表。
 pub(crate) fn keymap_view(s: &App, t: &tok::Theme) -> El {
     let p = s.palette_colors();
     let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
@@ -1039,6 +1065,7 @@ pub(crate) fn keymap_view(s: &App, t: &tok::Theme) -> El {
 
 // ---------------------------------------------------------------- settings
 
+/// 快捷 Git 提交弹窗（命令面板 `git commit` 触发）：与侧边栏 SCM 共用 `s.git_commit` 缓冲区，回车或点确认调 `git_commit_now()` 把 commit 任务交给后台 Git 线程。
 pub(crate) fn git_commit_view(s: &App, t: &tok::Theme) -> El {
     let p = s.palette_colors();
     centered_panel(
