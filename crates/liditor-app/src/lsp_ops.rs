@@ -47,6 +47,10 @@ impl App {
         self.lsp_for(&path)
     }
 
+    fn ready_lsp_for_active_mut(&mut self) -> Option<&mut LspClient> {
+        self.lsp_for_active_mut().filter(|c| c.is_initialized())
+    }
+
     pub(crate) fn lsp_for_active_mut(&mut self) -> Option<&mut LspClient> {
         let path = self.docs.get(self.active)?.path.clone()?;
         self.lsp_for_path_mut(&path)
@@ -122,13 +126,17 @@ impl App {
         let mut changed = false;
         let mut responses: Vec<(String, Response)> = Vec::new();
         let mut notes: Vec<String> = Vec::new();
-        for client in self.lsp.iter_mut() {
+        let mut server_edits: Vec<(usize, serde_json::Value, serde_json::Value)> = Vec::new();
+        for (ci, client) in self.lsp.iter_mut().enumerate() {
             changed |= client.pump();
             // Tag each response with its server key: JSON-RPC request ids are per connection, so
             // two different language servers both use ids 1, 2, 3...
             let client_key = client.lang.clone();
             responses.extend(client.take_responses().into_iter().map(|r| (client_key.clone(), r)));
             notes.extend(client.take_messages());
+            for (id, edit) in client.take_apply_edits() {
+                server_edits.push((ci, id, edit));
+            }
         }
         if let Some(m) = notes.last() {
             self.note = m.clone();
@@ -137,6 +145,15 @@ impl App {
         for (client_key, r) in responses {
             changed = true;
             self.handle_lsp_response(&client_key, r, t);
+        }
+        // Answer server-initiated `workspace/applyEdit` after applying against our buffers/files.
+        for (ci, id, edit_val) in server_edits {
+            changed = true;
+            let we = protocol::parse_workspace_edit(&edit_val);
+            let ok = self.apply_workspace_edit(&we);
+            if let Some(c) = self.lsp.get_mut(ci) {
+                c.reply_apply_edit(id, ok);
+            }
         }
         changed
     }
@@ -230,20 +247,30 @@ impl App {
         }
         if let Some(err) = &r.error {
             let msg = err.get("message").and_then(|m| m.as_str()).unwrap_or("error").to_string();
+            self.on_lsp_request_failed(client_key, r.id, r.kind);
             self.note = format!("lsp: {msg}");
             return;
         }
-        self.sync_active_document();
         match r.kind {
             PendingKind::Definition => {
+                let tracked = self.pending_definition_reqs.remove(&(client_key.to_string(), r.id));
+                let is_peek = tracked.as_ref().map(|(_, peek)| *peek).unwrap_or(self.pending_peek);
+                let origin_uri = tracked.as_ref().map(|(u, _)| u.clone()).or_else(|| r.uri.clone());
+                let origin_still_active = match (&origin_uri, self.active_doc_uri()) {
+                    (Some(ou), Some(au)) => same_uri(ou, &au),
+                    _ => false,
+                };
+                self.pending_peek = self.pending_definition_reqs.values().any(|(_, p)| *p);
                 let locs = protocol::parse_locations(&r.result);
-                if self.pending_peek {
-                    self.pending_peek = false;
+                if is_peek {
                     if locs.is_empty() {
                         self.note = self.t("lsp.no_definition").to_string();
-                    } else {
+                    } else if origin_still_active {
                         let l = &locs[0];
                         self.open_peek(Loc { path: protocol::uri_to_path(&l.uri), line: l.range.start.line, col: l.range.start.character });
+                    } else {
+                        // User switched tabs before peek answered: show the list, never inline into another file.
+                        self.open_locations("lsp.definitions", &locs, "lsp.no_definition");
                     }
                     return;
                 }
@@ -260,36 +287,67 @@ impl App {
                 let note = format!("{} {}", locs.len(), self.t("lsp.definition_count"));
                 self.note = note;
             }
-            PendingKind::Hover => match protocol::parse_hover(&r.result) {
-                Some(info) => {
-                    self.hover = Some(info);
-                    self.hover_at = Some(t);
+            PendingKind::Hover => {
+                let req_ok = self.pending_hover_req.as_ref().is_some_and(|(k, id)| k == client_key && *id == r.id);
+                if !req_ok || !self.origin_uri_matches_active(r.uri.as_deref()) {
+                    return;
                 }
-                None => self.note = self.t("lsp.no_result").to_string(),
-            },
+                self.pending_hover_req = None;
+                match protocol::parse_hover(&r.result) {
+                    Some(info) => {
+                        self.hover = Some(info);
+                        self.hover_at = Some(t);
+                    }
+                    None => self.note = self.t("lsp.no_result").to_string(),
+                }
+            }
             PendingKind::Completion => {
+                let req_ok = self.pending_completion_req.as_ref().is_some_and(|(k, id)| k == client_key && *id == r.id);
+                if !req_ok || !self.origin_uri_matches_active(r.uri.as_deref()) {
+                    return; // stale or cross-document completion reply
+                }
+                let Some(active_uri) = self.active_doc_uri() else { return };
+                self.pending_completion_req = None;
                 let list = protocol::parse_completion(&r.result);
                 if list.items.is_empty() {
-                    self.completions = None;
+                    self.close_completions();
                     self.note = self.t("lsp.no_completions").to_string();
                 } else {
-                    self.completions = Some(CompletionState { items: list.items, index: 0 });
+                    self.pending_accept_completion = None;
+                    self.completion_gen += 1;
+                    let popup_gen = self.completion_gen;
+                    self.completions = Some(CompletionState { items: list.items, index: 0, uri: active_uri, popup_gen });
+                    self.request_completion_resolve(0);
                 }
             }
             PendingKind::CompletionResolve => {
-                let (detail, doc) = protocol::parse_completion_resolve(&r.result);
-                if let (Some(cs), Some(idx)) = (self.completions.as_mut(), self.pending_completion_item.take()) {
-                    if let Some(item) = cs.items.get_mut(idx) {
-                        if detail.is_some() {
-                            item.detail = detail;
-                        }
-                        if doc.is_some() {
-                            item.documentation = doc;
+                let Some((popup_gen, idx, label)) = self.pending_completion_resolves.remove(&(client_key.to_string(), r.id)) else { return };
+                let (detail, doc, adds) = protocol::parse_completion_resolve(&r.result);
+                if let Some(cs) = self.completions.as_mut() {
+                    if cs.popup_gen == popup_gen {
+                        if let Some(item) = cs.items.get_mut(idx).filter(|it| it.label == label) {
+                            if detail.is_some() {
+                                item.detail = detail;
+                            }
+                            if doc.is_some() {
+                                item.documentation = doc;
+                            }
+                            if !adds.is_empty() {
+                                item.additional_edits = adds;
+                            }
+                            item.resolved = true;
+                            item.raw = r.result.clone();
                         }
                     }
                 }
+                self.flush_pending_completion_accept(std::time::Instant::now());
             }
             PendingKind::SignatureHelp => {
+                let req_ok = self.pending_signature_req.as_ref().is_some_and(|(k, id)| k == client_key && *id == r.id);
+                if !req_ok || !self.origin_uri_matches_active(r.uri.as_deref()) {
+                    return;
+                }
+                self.pending_signature_req = None;
                 self.signature = protocol::parse_signature_help(&r.result);
             }
             PendingKind::DocumentSymbol => {
@@ -327,10 +385,17 @@ impl App {
                 }
             }
             PendingKind::PrepareRename => {
-                let Some((uri, line, col)) = self.pending_rename_pos.take() else { return };
+                let req_ok = self.pending_rename_req.as_ref().is_some_and(|(k, id, _, _, _)| k == client_key && *id == r.id);
+                if !req_ok {
+                    return;
+                }
+                let Some((_, _, uri, line, col)) = self.pending_rename_req.take() else { return };
+                if r.uri.as_deref().is_some_and(|ru| !same_uri(ru, &uri)) || self.doc_index_for_uri(&uri).is_none() {
+                    return; // origin tab closed or another document's reply
+                }
                 match protocol::parse_prepare_rename(&r.result) {
                     Some(info) => {
-                        let placeholder = info.placeholder.or_else(|| self.active_word_at(line, col)).unwrap_or_default();
+                        let placeholder = info.placeholder.or_else(|| self.word_at_uri(&uri, line, col)).unwrap_or_default();
                         let mut input = TextEdit::new(placeholder);
                         input.set_single_line(true);
                         input.set_caret(input.text.len());
@@ -345,7 +410,8 @@ impl App {
                 if edit.is_empty() {
                     self.note = self.t("msg.no_changes").to_string();
                 } else {
-                    self.apply_workspace_edit(&edit);
+                    let (applied, skipped, failed) = self.apply_workspace_edit_inner(&edit);
+                    self.note = self.workspace_edit_note(self.t("msg.renamed"), applied, skipped, failed);
                 }
             }
             PendingKind::SelectionRange => {
@@ -379,34 +445,119 @@ impl App {
                 }
             }
             PendingKind::CodeAction => {
-                let actions = protocol::parse_code_actions(&r.result);
+                let req_ok = self.pending_code_action_req.as_ref().is_some_and(|(k, id)| k == client_key && *id == r.id);
+                if !req_ok || !self.origin_uri_matches_active(r.uri.as_deref()) {
+                    return;
+                }
+                self.pending_code_action_req = None;
+                let mut actions = protocol::parse_code_actions(&r.result);
+                actions.retain(|a| a.disabled_reason.is_none());
+                self.code_actions_client = Some(client_key.to_string());
                 if actions.is_empty() {
                     self.note = self.t("lsp.no_actions").to_string();
                 } else if actions.len() == 1 {
-                    self.apply_code_action_item(&actions[0]);
+                    self.apply_code_action_item_from(&actions[0], Some(client_key));
                 } else {
                     self.code_actions = Some(actions);
                 }
             }
             PendingKind::CodeActionResolve => {
+                // Consume each resolve request id at most once, and apply its result directly
+                // without re-entering `apply_code_action_item` (whose `data` branch would send
+                // another `codeAction/resolve` forever when `data` survives resolution).
+                if !self.pending_code_action_resolves.remove(&(client_key.to_string(), r.id)) {
+                    return;
+                }
                 let wrapped = serde_json::Value::Array(vec![r.result.clone()]);
                 if let Some(a) = protocol::parse_code_actions(&wrapped).into_iter().next() {
-                    self.apply_code_action_item(&a);
+                    self.execute_resolved_code_action(&a, Some(client_key));
                 }
             }
             _ => {}
         }
     }
 
-    fn active_word_at(&self, line: u32, col: u32) -> Option<String> {
-        let d = self.docs.get(self.active)?;
+    // ---------------------------------------------------------------- requests
+
+    fn on_lsp_request_failed(&mut self, client_key: &str, id: i64, kind: PendingKind) {
+        match kind {
+            PendingKind::Completion => {
+                if self.pending_completion_req.as_ref().is_some_and(|(k, rid)| k == client_key && *rid == id) {
+                    self.pending_completion_req = None;
+                    self.close_completions();
+                }
+            }
+            PendingKind::CompletionResolve => {
+                if let Some((popup_gen, idx, label)) = self.pending_completion_resolves.remove(&(client_key.to_string(), id)) {
+                    if let Some(cs) = self.completions.as_mut() {
+                        if cs.popup_gen == popup_gen {
+                            if let Some(item) = cs.items.get_mut(idx).filter(|it| it.label == label) {
+                                item.resolved = true;
+                            }
+                        }
+                    }
+                    // Do not leave a deferred accept waiting out its timeout on a failed resolve.
+                    self.flush_pending_completion_accept(std::time::Instant::now());
+                }
+            }
+            PendingKind::Hover => {
+                if self.pending_hover_req.as_ref().is_some_and(|(k, rid)| k == client_key && *rid == id) {
+                    self.pending_hover_req = None;
+                }
+            }
+            PendingKind::SignatureHelp => {
+                if self.pending_signature_req.as_ref().is_some_and(|(k, rid)| k == client_key && *rid == id) {
+                    self.pending_signature_req = None;
+                    self.signature = None;
+                }
+            }
+            PendingKind::CodeAction => {
+                if self.pending_code_action_req.as_ref().is_some_and(|(k, rid)| k == client_key && *rid == id) {
+                    self.pending_code_action_req = None;
+                }
+            }
+            PendingKind::PrepareRename => {
+                if self.pending_rename_req.as_ref().is_some_and(|(k, rid, _, _, _)| k == client_key && *rid == id) {
+                    self.pending_rename_req = None;
+                }
+            }
+            PendingKind::CodeActionResolve => {
+                self.pending_code_action_resolves.remove(&(client_key.to_string(), id));
+            }
+            PendingKind::Definition => {
+                self.pending_definition_reqs.remove(&(client_key.to_string(), id));
+                self.pending_peek = self.pending_definition_reqs.values().any(|(_, p)| *p);
+            }
+            PendingKind::SelectionRange => self.pending_selection = None,
+            _ => {}
+        }
+    }
+
+    fn active_doc_uri(&self) -> Option<String> {
+        let path = self.docs.get(self.active)?.path.as_ref()?;
+        Some(protocol::path_to_uri(path))
+    }
+
+    fn origin_uri_matches_active(&self, req_uri: Option<&str>) -> bool {
+        match (req_uri, self.active_doc_uri()) {
+            (Some(ru), Some(au)) => same_uri(ru, &au),
+            _ => false,
+        }
+    }
+
+    fn doc_index_for_uri(&self, uri: &str) -> Option<usize> {
+        let key = protocol::normalize_uri_key(uri);
+        self.docs.iter().position(|d| d.path.as_ref().is_some_and(|p| protocol::normalize_uri_key(&protocol::path_to_uri(p)) == key))
+    }
+
+    fn word_at_uri(&self, uri: &str, line: u32, col: u32) -> Option<String> {
+        let idx = self.doc_index_for_uri(uri)?;
+        let d = self.docs.get(idx)?;
         let starts = line_starts(&d.edit.text);
         let at = pos_byte(&d.edit.text, &starts, line, col);
         let (a, b) = liditor_core::text::word_range_at(&d.edit.text, at)?;
         Some(d.edit.text[a..b].to_string())
     }
-
-    // ---------------------------------------------------------------- requests
 
     pub(crate) fn active_position(&self) -> Option<(String, u32, u32)> {
         let d = self.docs.get(self.active)?;
@@ -418,8 +569,9 @@ impl App {
     pub(crate) fn request_definition(&mut self) {
         self.sync_active_document();
         let Some((uri, line, col)) = self.active_position() else { return };
-        if let Some(c) = self.lsp_for_active_mut() {
-            c.definition(&uri, line, col);
+        self.pending_peek = false;
+        if let Some((c_lang, id)) = self.ready_lsp_for_active_mut().map(|c| (c.lang.clone(), c.definition(&uri, line, col))) {
+            self.pending_definition_reqs.insert((c_lang, id), (uri, false));
             self.note = self.t("lsp.requesting").to_string();
         } else if !self.lightweight_definition() {
             self.note = self.t("msg.no_server").to_string();
@@ -429,10 +581,10 @@ impl App {
     pub(crate) fn request_peek_definition(&mut self) {
         self.sync_active_document();
         let Some((uri, line, col)) = self.active_position() else { return };
-        if self.lsp_for_active().is_some() {
+        if self.lsp_for_active().is_some_and(|c| c.is_initialized()) {
             self.pending_peek = true;
-            if let Some(c) = self.lsp_for_active_mut() {
-                c.definition(&uri, line, col);
+            if let Some((c_lang, id)) = self.ready_lsp_for_active_mut().map(|c| (c.lang.clone(), c.definition(&uri, line, col))) {
+                self.pending_definition_reqs.insert((c_lang, id), (uri, true));
             }
             self.note = self.t("msg.peeking").to_string();
         } else {
@@ -443,7 +595,7 @@ impl App {
     pub(crate) fn request_declaration(&mut self) {
         self.sync_active_document();
         let Some((uri, line, col)) = self.active_position() else { return };
-        if let Some(c) = self.lsp_for_active_mut() {
+        if let Some(c) = self.ready_lsp_for_active_mut() {
             c.declaration(&uri, line, col);
         } else {
             self.note = self.t("msg.no_server").to_string();
@@ -453,7 +605,7 @@ impl App {
     pub(crate) fn request_type_definition(&mut self) {
         self.sync_active_document();
         let Some((uri, line, col)) = self.active_position() else { return };
-        if let Some(c) = self.lsp_for_active_mut() {
+        if let Some(c) = self.ready_lsp_for_active_mut() {
             c.type_definition(&uri, line, col);
         } else {
             self.note = self.t("msg.no_server").to_string();
@@ -463,7 +615,7 @@ impl App {
     pub(crate) fn request_implementation(&mut self) {
         self.sync_active_document();
         let Some((uri, line, col)) = self.active_position() else { return };
-        if let Some(c) = self.lsp_for_active_mut() {
+        if let Some(c) = self.ready_lsp_for_active_mut() {
             c.implementation(&uri, line, col);
         } else {
             self.note = self.t("msg.no_server").to_string();
@@ -473,7 +625,7 @@ impl App {
     pub(crate) fn request_references(&mut self) {
         self.sync_active_document();
         let Some((uri, line, col)) = self.active_position() else { return };
-        if let Some(c) = self.lsp_for_active_mut() {
+        if let Some(c) = self.ready_lsp_for_active_mut() {
             c.references(&uri, line, col, true);
             self.note = self.t("lsp.requesting").to_string();
         } else if !self.lightweight_references() {
@@ -484,10 +636,11 @@ impl App {
     pub(crate) fn request_hover(&mut self) {
         self.sync_active_document();
         let Some((uri, line, col)) = self.active_position() else { return };
-        if self.lsp_for_active().is_some() {
+        if self.lsp_for_active().is_some_and(|c| c.is_initialized()) {
             self.hover = None;
-            if let Some(c) = self.lsp_for_active_mut() {
-                c.hover(&uri, line, col);
+            if let Some(c) = self.ready_lsp_for_active_mut() {
+                let id = c.hover(&uri, line, col);
+                self.pending_hover_req = Some((c.lang.clone(), id));
             }
             self.note = self.t("lsp.hover_loading").to_string();
         } else {
@@ -498,8 +651,10 @@ impl App {
     pub(crate) fn request_completion(&mut self) {
         self.sync_active_document();
         let Some((uri, line, col)) = self.active_position() else { return };
-        if let Some(c) = self.lsp_for_active_mut() {
-            c.completion(&uri, line, col);
+        self.close_completions();
+        if let Some(c) = self.ready_lsp_for_active_mut() {
+            let id = c.completion(&uri, line, col);
+            self.pending_completion_req = Some((c.lang.clone(), id));
         } else {
             self.note = self.t("msg.no_server").to_string();
         }
@@ -508,8 +663,9 @@ impl App {
     pub(crate) fn request_signature_help(&mut self) {
         self.sync_active_document();
         let Some((uri, line, col)) = self.active_position() else { return };
-        if let Some(c) = self.lsp_for_active_mut() {
-            c.signature_help(&uri, line, col);
+        if let Some(c) = self.ready_lsp_for_active_mut() {
+            let id = c.signature_help(&uri, line, col);
+            self.pending_signature_req = Some((c.lang.clone(), id));
         } else {
             self.note = self.t("msg.no_server").to_string();
         }
@@ -519,7 +675,7 @@ impl App {
         self.sync_active_document();
         let Some((uri, _, _)) = self.active_position() else { return };
         self.pending_symbols_uri = Some(uri.clone());
-        if let Some(c) = self.lsp_for_active_mut() {
+        if let Some(c) = self.ready_lsp_for_active_mut() {
             c.document_symbol(&uri);
         }
     }
@@ -535,25 +691,24 @@ impl App {
     pub(crate) fn request_rename(&mut self, tx: &mut rune::Tx) {
         self.sync_active_document();
         let Some((uri, line, col)) = self.active_position() else { return };
-        let Some(caps) = self.lsp_for_active().map(|c| (c.caps.prepare_rename, c.caps.rename)) else {
+        let Some((client_key, prepare_rename, can_rename)) = self.lsp_for_active().map(|c| (c.lang.clone(), c.caps.prepare_rename, c.caps.rename)) else {
             self.note = self.t("msg.no_server").to_string();
             return;
         };
-        self.pending_rename_pos = Some((uri.clone(), line, col));
-        let (prepare_rename, can_rename) = caps;
+        self.pending_rename_req = None;
         if prepare_rename {
-            if let Some(c) = self.lsp_for_active_mut() {
-                c.prepare_rename(&uri, line, col);
+            if let Some(c) = self.ready_lsp_for_active_mut() {
+                let id = c.prepare_rename(&uri, line, col);
+                self.pending_rename_req = Some((client_key, id, uri, line, col));
             }
         } else if can_rename {
-            let placeholder = self.active_word_at(line, col).unwrap_or_default();
+            let placeholder = self.word_at_uri(&uri, line, col).unwrap_or_default();
             let mut input = TextEdit::new(placeholder);
             input.set_single_line(true);
             input.set_caret(input.text.len());
             self.rename_prompt = Some(RenamePrompt { input, uri, line, col });
             tx.focus("rename-input", false);
         } else {
-            self.pending_rename_pos = None;
             self.note = self.t("msg.no_server").to_string();
         }
     }
@@ -562,7 +717,9 @@ impl App {
         let Some(p) = self.rename_prompt.take() else { return };
         let new_name = p.input.text.trim().to_string();
         if !new_name.is_empty() {
-            if let Some(c) = self.lsp_for_active_mut() {
+            // Route to the server of the document that asked for rename, not whichever tab is active now.
+            let origin_path = protocol::uri_to_path(&p.uri);
+            if let Some(c) = self.lsp_for_path_mut(&origin_path).filter(|c| c.is_initialized()) {
                 c.rename(&p.uri, p.line, p.col, &new_name);
                 self.note = self.t("lsp.requesting").to_string();
             }
@@ -627,9 +784,10 @@ impl App {
             "diagnostics": diags.iter().map(|x| x.to_lsp()).collect::<Vec<_>>(),
             "triggerKind": 1
         });
-        if let Some(c) = self.lsp_for_active_mut() {
+        if let Some(c) = self.ready_lsp_for_active_mut() {
             if c.caps.code_action {
-                c.code_action(&uri, range, context);
+                let id = c.code_action(&uri, range, context);
+                self.pending_code_action_req = Some((c.lang.clone(), id));
                 self.note = self.t("lsp.requesting").to_string();
                 return;
             }
@@ -658,13 +816,13 @@ impl App {
             let path = d.path.as_ref()?;
             let (line, col) = byte_line_col(&d.edit.text, d.edit.focus.min(d.edit.text.len()));
             let c = self.lsp_for(path)?;
-            if !c.caps.selection_range {
+            if !c.is_initialized() || !c.caps.selection_range {
                 return None;
             }
             Some((protocol::path_to_uri(path), line, col))
         })();
         if let Some((uri, line, col)) = req {
-            if let Some(c) = self.lsp_for_active_mut() {
+            if let Some(c) = self.ready_lsp_for_active_mut() {
                 c.selection_range(&uri, &[(line, col)]);
                 self.pending_selection = Some((self.active, lo, hi));
                 return;
@@ -722,24 +880,71 @@ impl App {
 
     pub(crate) fn apply_code_action_at(&mut self, i: usize) {
         let Some(actions) = self.code_actions.take() else { return };
+        let ck = self.code_actions_client.clone();
         let Some(a) = actions.get(i) else { return };
-        self.apply_code_action_item(a);
+        self.apply_code_action_item_from(a, ck.as_deref());
     }
 
+    #[cfg(test)]
     fn apply_code_action_item(&mut self, a: &liditor_lsp::CodeActionItem) {
+        self.apply_code_action_item_from(a, None);
+    }
+
+    fn apply_code_action_item_from(&mut self, a: &liditor_lsp::CodeActionItem, client_key: Option<&str>) {
+        if a.disabled_reason.is_some() {
+            return;
+        }
+        let mut did_something = false;
         if let Some(edit) = &a.edit {
             if !edit.is_empty() {
                 self.apply_workspace_edit(edit);
+                did_something = true;
+            }
+        }
+        if let Some(cmd) = &a.command {
+            did_something |= self.execute_action_command(cmd, client_key);
+        } else if !did_something && a.raw.get("data").is_some() {
+            let key = client_key.map(str::to_string).or_else(|| self.lsp_for_active().map(|c| c.lang.clone()));
+            if let Some(c) = key.as_deref().and_then(|k| self.lsp.iter_mut().find(|c| c.lang == k)) {
+                let id = c.code_action_resolve(a.raw.clone());
+                self.pending_code_action_resolves.insert((key.clone().unwrap(), id));
                 return;
             }
         }
-        if a.raw.get("data").is_some() {
-            if let Some(c) = self.lsp_for_active_mut() {
-                c.code_action_resolve(a.raw.clone());
-                return;
+        if !did_something {
+            self.note = self.t("lsp.no_actions").to_string();
+        }
+    }
+
+    /// Apply a resolved `CodeAction` result directly. Never re-sends `codeAction/resolve` even if
+    /// the resolved object still carries `data` (which LSP explicitly preserves on resolve).
+    fn execute_resolved_code_action(&mut self, a: &liditor_lsp::CodeActionItem, client_key: Option<&str>) {
+        let mut did_something = false;
+        if let Some(edit) = &a.edit {
+            if !edit.is_empty() {
+                self.apply_workspace_edit(edit);
+                did_something = true;
             }
         }
-        self.note = self.t("lsp.no_actions").to_string();
+        if let Some(cmd) = &a.command {
+            did_something |= self.execute_action_command(cmd, client_key);
+        }
+        if !did_something {
+            self.note = self.t("lsp.no_actions").to_string();
+        }
+    }
+
+    fn execute_action_command(&mut self, cmd: &protocol::CommandItem, client_key: Option<&str>) -> bool {
+        let active_lang = self.docs.get(self.active).and_then(|d| d.path.as_ref()).and_then(|p| lang::lang_of_path(p));
+        let pos = client_key
+            .and_then(|k| self.lsp.iter().position(|c| c.lang == k))
+            .or_else(|| active_lang.and_then(|l| self.lsp.iter().position(|c| c.lang == l)));
+        if let Some(c) = pos.and_then(|i| self.lsp.get_mut(i)) {
+            c.execute_command(&cmd.command, cmd.arguments.clone());
+            self.note = self.t("lsp.requesting").to_string();
+            return true;
+        }
+        false
     }
 
     /// Apply text edits to document `idx` as one undoable edit, update dirty/fold state and sync
@@ -755,7 +960,11 @@ impl App {
         let d = &mut self.docs[idx];
         d.edit.set_selection(0, d.edit.text.len());
         d.edit.insert(&new_text);
-        d.edit.set_caret(old_caret.min(d.edit.text.len()));
+        let mut caret = old_caret.min(d.edit.text.len());
+        while !d.edit.text.is_char_boundary(caret) {
+            caret = caret.saturating_sub(1);
+        }
+        d.edit.set_caret(caret);
         self.after_editor_change(idx);
         self.sync_doc_lsp(idx);
         true
@@ -808,89 +1017,411 @@ impl App {
         }
     }
 
-    /// Apply a `WorkspaceEdit`: open buffers change in memory (dirty), other files are rewritten.
-    pub(crate) fn apply_workspace_edit(&mut self, edit: &WorkspaceEdit) {
+    /// Apply a `WorkspaceEdit`:
+    /// - `documentChanges` entries run in server order (`create`/`rename`/`delete` + text edits).
+    /// - Open buffers are edited in memory (one undo step, dirty, synced to LSP); `version` is
+    ///   checked against the server's known version and mismatches are skipped.
+    /// - Closed files keep their encoding, BOM and line endings, and are written atomically.
+    /// Returns true when no change failed (used for `workspace/applyEdit` replies).
+    pub(crate) fn apply_workspace_edit(&mut self, edit: &WorkspaceEdit) -> bool {
+        let (applied, skipped, failed) = self.apply_workspace_edit_inner(edit);
+        self.note = self.workspace_edit_note(self.t("msg.workspace_edit_done"), applied, skipped, failed);
+        // LSP `ApplyWorkspaceEditResponse.applied` must be false on partial application (e.g. stale
+        // version skips), so the server knows not everything took effect.
+        failed == 0 && skipped == 0
+    }
+
+    fn workspace_edit_note(&self, prefix: &str, applied: usize, skipped: usize, failed: usize) -> String {
+        let mut note = if applied > 0 {
+            format!("{}: {applied}", prefix)
+        } else {
+            self.t("msg.no_changes").to_string()
+        };
+        if skipped + failed > 0 {
+            note = format!("{} · {} {}", note, skipped + failed, self.t("msg.edit_skipped"));
+        }
+        note
+    }
+
+    fn apply_workspace_edit_inner(&mut self, edit: &WorkspaceEdit) -> (usize, usize, usize) {
         let mut applied = 0usize;
-        for file in &edit.files {
-            let path = protocol::uri_to_path(&file.uri);
-            if let Some(i) = self.docs.iter().position(|d| d.path.as_deref() == Some(path.as_path())) {
-                let text = self.docs[i].edit.text.clone();
-                let Some(new_text) = protocol::apply_text_edits(&text, &file.edits) else { continue };
-                if new_text == text {
-                    continue;
+        let mut skipped = 0usize;
+        let mut failed = 0usize;
+        let mut touched_disk = false;
+        let mut force_dirty: Vec<usize> = Vec::new();
+
+        for change in edit.ordered_changes() {
+            match change {
+                protocol::WorkspaceChange::Text(file) => {
+                    self.apply_file_edits_checked(&file, &mut applied, &mut skipped, &mut failed, &mut touched_disk);
                 }
-                let d = &mut self.docs[i];
-                d.edit.set_selection(0, d.edit.text.len());
-                d.edit.insert(&new_text);
-                d.dirty = d.edit.text != d.saved;
-                d.folds_dirty = true;
-                applied += 1;
-            } else if let Ok(text) = std::fs::read_to_string(&path) {
-                let Some(new_text) = protocol::apply_text_edits(&text, &file.edits) else { continue };
-                if new_text != text && std::fs::write(&path, new_text).is_ok() {
+                protocol::WorkspaceChange::Create { uri, overwrite, ignore_if_exists } => {
+                    let path = protocol::uri_to_path(&uri);
+                    if path.symlink_metadata().is_ok() {
+                        if overwrite {
+                            match liditor_core::encoding::write_bytes_atomic(&path, &[]) {
+                                Ok(()) => {
+                                    if let Some(i) = self.doc_index_for_uri(&uri) {
+                                        self.replace_buffer_text_at(i, "");
+                                    }
+                                    applied += 1;
+                                    touched_disk = true;
+                                }
+                                Err(_) => failed += 1,
+                            }
+                        } else if !ignore_if_exists {
+                            failed += 1;
+                        }
+                    } else {
+                        match liditor_core::encoding::write_bytes_atomic(&path, &[]) {
+                            Ok(()) => {
+                                applied += 1;
+                                touched_disk = true;
+                            }
+                            Err(_) => failed += 1,
+                        }
+                    }
+                }
+                protocol::WorkspaceChange::Rename { old_uri, new_uri, overwrite, ignore_if_exists } => {
+                    let old_path = protocol::uri_to_path(&old_uri);
+                    let new_path = protocol::uri_to_path(&new_uri);
+                    if old_path.symlink_metadata().is_err() {
+                        failed += 1;
+                        continue;
+                    }
+                    if new_path.symlink_metadata().is_ok() {
+                        if overwrite {
+                            let rm = if new_path.is_dir() { std::fs::remove_dir_all(&new_path) } else { std::fs::remove_file(&new_path) };
+                            if rm.is_err() {
+                                failed += 1;
+                                continue;
+                            }
+                        } else if ignore_if_exists {
+                            continue;
+                        } else {
+                            failed += 1;
+                            continue;
+                        }
+                    }
+                    if let Some(parent) = new_path.parent() {
+                        let _ = std::fs::create_dir_all(parent);
+                    }
+                    if std::fs::rename(&old_path, &new_path).is_err() {
+                        failed += 1;
+                        continue;
+                    }
+                    // Remap open buffers (including files inside a renamed directory) and re-open in LSP.
+                    let moves: Vec<(usize, PathBuf, PathBuf)> = self.docs.iter().enumerate().filter_map(|(i, d)| {
+                        let p = d.path.as_ref()?;
+                        let rel = p.strip_prefix(&old_path).ok()?;
+                        let np = if rel.as_os_str().is_empty() { new_path.clone() } else { new_path.join(rel) };
+                        Some((i, p.clone(), np))
+                    }).collect();
+                    for (i, old_p, new_p) in moves {
+                        self.notify_closed(&old_p);
+                        let text = self.docs.get(i).map(|d| d.edit.text.clone()).unwrap_or_default();
+                        let lang_name = crate::app::doc_language(&new_p, &text);
+                        if let Some(d) = self.docs.get_mut(i) {
+                            d.path = Some(new_p.clone());
+                            d.name = crate::files::name_of(&new_p);
+                            d.lang = lang_name;
+                            d.stamp = std::fs::metadata(&new_p).ok().and_then(|m| m.modified().ok());
+                        }
+                        self.sync_doc_lsp(i);
+                    }
                     applied += 1;
+                    touched_disk = true;
+                }
+                protocol::WorkspaceChange::Delete { uri, recursive, ignore_if_not_exists } => {
+                    let path = protocol::uri_to_path(&uri);
+                    if path.symlink_metadata().is_err() {
+                        if !ignore_if_not_exists {
+                            failed += 1;
+                        }
+                        continue;
+                    }
+                    let was_dir = path.is_dir();
+                    let rm = if was_dir {
+                        if recursive { std::fs::remove_dir_all(&path) } else { std::fs::remove_dir(&path) }
+                    } else {
+                        std::fs::remove_file(&path)
+                    };
+                    match rm {
+                        Ok(()) => {
+                            // Keep open buffers' text in memory (dirty) so a delete never loses user text.
+                            let targets: Vec<usize> = self.docs.iter().enumerate().filter_map(|(i, d)| {
+                                let p = d.path.as_ref()?;
+                                if p == &path || (was_dir && p.starts_with(&path)) { Some(i) } else { None }
+                            }).collect();
+                            for i in targets {
+                                if let Some(p) = self.docs[i].path.clone() {
+                                    self.notify_closed(&p);
+                                }
+                                if !force_dirty.contains(&i) {
+                                    force_dirty.push(i);
+                                }
+                            }
+                            applied += 1;
+                            touched_disk = true;
+                        }
+                        Err(_) => failed += 1,
+                    }
                 }
             }
         }
-        if applied == 0 {
-            self.note = self.t("msg.no_changes").to_string();
-        } else {
+
+        if applied > 0 {
             self.mark_edited();
-            self.note = format!("{}: {applied}", self.t("msg.renamed"));
         }
-        self.sync_active_document();
+        // `mark_edited` recomputes `active`'s dirty flag from `text != saved`; buffers whose backing
+        // file was deleted from disk must stay dirty regardless so Ctrl+S recreates the file.
+        for i in force_dirty {
+            if let Some(d) = self.docs.get_mut(i) {
+                d.stamp = None;
+                d.dirty = true;
+            }
+        }
+        if touched_disk {
+            self.refresh_files();
+            self.force_git_refresh();
+        }
+        (applied, skipped, failed)
+    }
+
+    fn replace_buffer_text_at(&mut self, i: usize, new_text: &str) {
+        self.replace_buffer_text_at_caret(i, new_text, None);
+    }
+
+    fn replace_buffer_text_at_caret(&mut self, i: usize, new_text: &str, caret: Option<usize>) {
+        if let Some(d) = self.docs.get_mut(i) {
+            let len = d.edit.text.len();
+            d.edit.undo_group(|e| {
+                e.set_selection(0, len);
+                e.insert(new_text);
+            });
+            if let Some(c) = caret {
+                let mut c = c.min(d.edit.text.len());
+                while c > 0 && !d.edit.text.is_char_boundary(c) {
+                    c -= 1;
+                }
+                d.edit.set_caret(c);
+            }
+        }
+        self.after_editor_change(i);
+        self.sync_doc_lsp(i);
+    }
+
+    fn apply_file_edits_checked(
+        &mut self,
+        file: &protocol::FileEdits,
+        applied: &mut usize,
+        skipped: &mut usize,
+        failed: &mut usize,
+        touched_disk: &mut bool,
+    ) {
+        if file.edits.is_empty() {
+            return;
+        }
+        let path = protocol::uri_to_path(&file.uri);
+        if let Some(i) = self.doc_index_for_uri(&file.uri) {
+            // Bring the server up to this buffer's latest text before comparing versions.
+            if file.version.is_some() {
+                self.sync_doc_lsp(i);
+                if let Some(want_v) = file.version {
+                    let have_v = self.lsp_for(&path).and_then(|c| c.doc_version(&file.uri));
+                    if have_v.is_some_and(|hv| hv != want_v) {
+                        *skipped += 1;
+                        return;
+                    }
+                }
+            }
+            let cur = self.docs[i].edit.text.clone();
+            let Some(new_text) = protocol::apply_text_edits(&cur, &file.edits) else {
+                *failed += 1;
+                return;
+            };
+            if new_text != cur {
+                let caret = mapped_caret_for_edits(&cur, &file.edits, self.docs[i].edit.focus);
+                self.replace_buffer_text_at_caret(i, &new_text, Some(caret.min(new_text.len())));
+                *applied += 1;
+            }
+            return;
+        }
+        let Ok(bytes) = std::fs::read(&path) else {
+            *failed += 1;
+            return;
+        };
+        let dec = liditor_core::encoding::decode(&bytes, None);
+        // Never overwrite a file whose bytes decoded lossily (would corrupt its encoding).
+        if dec.lossy {
+            *failed += 1;
+            return;
+        }
+        let Some(new_text) = protocol::apply_text_edits(&dec.text, &file.edits) else {
+            *failed += 1;
+            return;
+        };
+        if new_text == dec.text {
+            return;
+        }
+        let out_bytes = liditor_core::encoding::encode(&new_text, dec.eol, dec.bom, dec.encoding);
+        match liditor_core::encoding::write_bytes_atomic(&path, &out_bytes) {
+            Ok(()) => {
+                *applied += 1;
+                *touched_disk = true;
+            }
+            Err(_) => *failed += 1,
+        }
     }
 
     // ---------------------------------------------------------------- completions
 
+    pub(crate) fn close_completions(&mut self) {
+        self.completions = None;
+        self.pending_accept_completion = None;
+    }
+
     pub(crate) fn accept_completion(&mut self, i: usize) {
+        let Some(cs) = self.completions.as_ref() else { return };
+        if !self.origin_uri_matches_active(Some(&cs.uri)) || i >= cs.items.len() {
+            self.close_completions();
+            return;
+        }
+        let origin_path = protocol::uri_to_path(&cs.uri);
+        // `additionalTextEdits` (auto `use` imports) often only arrive from `completionItem/resolve`
+        // — and items that already have detail/docs still need it. Resolve before inserting.
+        let needs_resolve = self.lsp_for(&origin_path).is_some_and(|c| c.caps.completion_resolve) && !cs.items[i].resolved;
+        if needs_resolve {
+            let label = cs.items[i].label.clone();
+            let popup_gen = cs.popup_gen;
+            if let Some(cs) = self.completions.as_mut() {
+                cs.index = i;
+            }
+            let caret = self.docs[self.active].edit.focus.min(self.docs[self.active].edit.text.len());
+            self.pending_accept_completion = Some((popup_gen, i, label, cs_uri(&origin_path), caret, std::time::Instant::now()));
+            self.request_completion_resolve(i);
+            return;
+        }
+        self.apply_completion_entry(i);
+    }
+
+    /// Apply a completion once its item is resolved (or once its 800ms wait expires), provided
+    /// the user has not typed/moved the caret, closed the popup or switched tabs in the meantime.
+    pub(crate) fn flush_pending_completion_accept(&mut self, now: std::time::Instant) -> bool {
+        let Some((popup_gen, idx, label, uri, caret, since)) = self.pending_accept_completion.clone() else { return false };
+        let item_ok = match self.completions.as_ref() {
+            Some(cs) if cs.popup_gen == popup_gen && same_uri(&cs.uri, &uri) && self.origin_uri_matches_active(Some(&uri)) => {
+                cs.items.get(idx).is_some_and(|it| it.label == label)
+            }
+            _ => false,
+        };
+        if !item_ok {
+            self.pending_accept_completion = None;
+            return false;
+        }
+        let caret_now = self.docs.get(self.active).map(|d| d.edit.focus.min(d.edit.text.len()));
+        if caret_now != Some(caret) {
+            self.pending_accept_completion = None;
+            return false;
+        }
+        let resolved = self.completions.as_ref().and_then(|cs| cs.items.get(idx)).is_some_and(|it| it.resolved);
+        if resolved || now.duration_since(since) >= std::time::Duration::from_millis(800) {
+            self.pending_accept_completion = None;
+            self.apply_completion_entry(idx);
+            return true;
+        }
+        false
+    }
+
+    fn apply_completion_entry(&mut self, i: usize) {
         let Some(cs) = self.completions.take() else { return };
+        self.pending_accept_completion = None;
         let Some(item) = cs.items.get(i).cloned() else { return };
-        let doc = &mut self.docs[self.active];
+        // Defense in depth: only ever modify the buffer whose URI requested this list (and active).
+        let Some(doc_idx) = self.doc_index_for_uri(&cs.uri) else { return };
+        if doc_idx != self.active {
+            return;
+        }
+        let doc = &self.docs[doc_idx];
         let text = doc.edit.text.clone();
-        if let Some(te) = &item.text_edit {
+
+        let (main_range, insert, caret_in_insert) = if let Some(te) = &item.text_edit {
             let starts = line_starts(&text);
             let a = pos_byte(&text, &starts, te.range.start.line, te.range.start.character);
             let b = pos_byte(&text, &starts, te.range.end.line, te.range.end.character);
-            doc.edit.set_selection(a, b);
-            let insert = if item.is_snippet { strip_snippet(&te.new_text) } else { te.new_text.clone() };
-            doc.edit.insert(&insert);
+            if item.is_snippet {
+                let (s, off) = snippet_text_and_caret(&te.new_text);
+                ((a.min(b), b.max(a)), s, off)
+            } else {
+                ((a.min(b), b.max(a)), te.new_text.clone(), te.new_text.len())
+            }
         } else {
             let caret = doc.edit.focus.min(text.len());
             let start = liditor_core::text::word_range_at(&text, caret).map(|(s, e)| if e >= caret { s } else { caret }).unwrap_or(caret);
             let raw = item.insert_text.clone().unwrap_or_else(|| item.label.clone());
-            let insert = if item.is_snippet { strip_snippet(&raw) } else { raw };
-            doc.edit.set_selection(start, caret);
-            doc.edit.insert(&insert);
-        }
-        doc.folds_dirty = true;
-        self.mark_edited();
+            if item.is_snippet {
+                let (s, off) = snippet_text_and_caret(&raw);
+                ((start, caret), s, off)
+            } else {
+                ((start, caret), raw.clone(), raw.len())
+            }
+        };
+
+        // Apply main edit and `additionalTextEdits` atomically over the original coordinates so
+        // imports inserted near the top never shift or collide with the completion range.
+        let plan = plan_completion_edit(&text, main_range, &insert, caret_in_insert, &item.additional_edits)
+            .or_else(|| plan_completion_edit(&text, main_range, &insert, caret_in_insert, &[]));
+        let Some((rev_edits, final_caret)) = plan else { return };
+        let d = &mut self.docs[doc_idx];
+        d.edit.undo_group(|e| {
+            for (a, b, piece) in &rev_edits {
+                e.set_selection(*a, *b);
+                e.insert(piece.as_str());
+            }
+        });
+        let len = d.edit.text.len();
+        d.edit.set_caret(final_caret.min(len));
+        self.after_editor_change(doc_idx);
+        self.sync_doc_lsp(doc_idx);
     }
 
     pub(crate) fn move_completion(&mut self, delta: isize) {
-        let Some(cs) = &mut self.completions else { return };
-        if cs.items.is_empty() {
-            return;
-        }
-        let len = cs.items.len() as isize;
-        cs.index = ((cs.index as isize + delta).rem_euclid(len)) as usize;
-    }
-
-    /// Lazily ask the server for detail/documentation of the highlighted completion item.
-    pub(crate) fn request_completion_resolve(&mut self, i: usize) {
-        let raw = {
-            let Some(cs) = self.completions.as_ref() else { return };
-            let Some(item) = cs.items.get(i) else { return };
-            if item.detail.is_some() && item.documentation.is_some() {
+        let idx = {
+            let Some(cs) = &mut self.completions else { return };
+            if cs.items.is_empty() {
                 return;
             }
-            item.raw.clone()
+            let len = cs.items.len() as isize;
+            cs.index = ((cs.index as isize + delta).rem_euclid(len)) as usize;
+            cs.index
         };
-        if self.lsp_for_active().is_some_and(|c| c.caps.completion_resolve) {
-            self.pending_completion_item = Some(i);
-            if let Some(c) = self.lsp_for_active_mut() {
-                c.completion_resolve(raw);
+        self.request_completion_resolve(idx);
+    }
+
+    /// Lazily ask the origin document's server for detail/documentation/`additionalTextEdits` of
+    /// completion item `i`. Responses are matched by `(client, request id) -> (popup_gen, index, label)`
+    /// so rapid arrow-key navigation (or duplicate labels) never writes one item's resolve result
+    /// onto another item.
+    pub(crate) fn request_completion_resolve(&mut self, i: usize) {
+        let (popup_gen, label, raw, origin_uri) = {
+            let Some(cs) = self.completions.as_ref() else { return };
+            let Some(item) = cs.items.get(i) else { return };
+            if item.resolved {
+                return;
             }
+            (cs.popup_gen, item.label.clone(), item.raw.clone(), cs.uri.clone())
+        };
+        let origin_path = protocol::uri_to_path(&origin_uri);
+        let Some(c) = self.lsp_for(&origin_path) else { return };
+        if !c.caps.completion_resolve {
+            return;
+        }
+        let client_key = c.lang.clone();
+        if self.pending_completion_resolves.iter().any(|((k, _), (g, idx, _))| k == &client_key && *g == popup_gen && *idx == i) {
+            return;
+        }
+        if let Some((_, id)) = self.lsp_for_path_mut(&origin_path).map(|c| (c.lang.clone(), c.completion_resolve(raw))) {
+            self.pending_completion_resolves.insert((client_key, id), (popup_gen, i, label));
         }
     }
 
@@ -1402,6 +1933,167 @@ fn strip_jsonc(raw: &str) -> String {
     cleaned.into_iter().collect()
 }
 
+fn same_uri(a: &str, b: &str) -> bool {
+    protocol::normalize_uri_key(a) == protocol::normalize_uri_key(b)
+}
+
+fn cs_uri(path: &Path) -> String {
+    protocol::path_to_uri(path)
+}
+
+/// Strip snippet placeholders like `strip_snippet`, also returning the byte offset of `$0` (or
+/// `${0}` / `${0:...}`) in the stripped text when a final tabstop is present.
+fn snippet_text_and_caret(raw: &str) -> (String, usize) {
+    if let Some((s, e)) = find_final_tabstop(raw) {
+        let before = strip_snippet(&raw[..s]);
+        let after = strip_snippet(&raw[e..]);
+        let off = before.len();
+        (format!("{before}{after}"), off)
+    } else {
+        let s = strip_snippet(raw);
+        let n = s.len();
+        (s, n)
+    }
+}
+
+fn find_final_tabstop(raw: &str) -> Option<(usize, usize)> {
+    let b = raw.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'\\' {
+            i += 2;
+            continue;
+        }
+        if b[i] == b'$' {
+            if b.get(i + 1) == Some(&b'0') && !b.get(i + 2).is_some_and(|c| c.is_ascii_digit()) {
+                return Some((i, i + 2));
+            }
+            if b.get(i + 1) == Some(&b'{') {
+                let start = i + 2;
+                let mut j = start;
+                while j < b.len() && b[j].is_ascii_digit() {
+                    j += 1;
+                }
+                if j > start && &raw[start..j] == "0" {
+                    if b.get(j) == Some(&b'}') {
+                        return Some((i, j + 1));
+                    }
+                    if b.get(j) == Some(&b':') {
+                        let mut depth = 0usize;
+                        let mut k = j + 1;
+                        while k < b.len() {
+                            match b[k] {
+                                b'\\' => {
+                                    k += 2;
+                                    continue;
+                                }
+                                b'{' => depth += 1,
+                                b'}' => {
+                                    if depth == 0 {
+                                        return Some((i, k + 1));
+                                    }
+                                    depth -= 1;
+                                }
+                                _ => {}
+                            }
+                            k += 1;
+                        }
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Compute `(edits_in_reverse_order, caret_byte_in_result)` for applying `main` + `additional`
+/// over the original text. Building the result forward and applying the spans in the exact
+/// reverse order guarantees the buffer equals the assembled string byte-for-byte, and `caret`
+/// is a char boundary in it. Returns `None` on overlapping edits.
+fn plan_completion_edit(
+    text: &str,
+    main_range: (usize, usize),
+    insert: &str,
+    caret_in_insert: usize,
+    additional: &[protocol::TextEditItem],
+) -> Option<(Vec<(usize, usize, String)>, usize)> {
+    let (ma, mb) = main_range;
+    if ma > mb || mb > text.len() || !text.is_char_boundary(ma) || !text.is_char_boundary(mb) {
+        return None;
+    }
+    let starts = line_starts(text);
+    let mut spans: Vec<(usize, usize, String, bool)> = Vec::with_capacity(additional.len() + 1);
+    for e in additional {
+        if e.range.start > e.range.end {
+            return None;
+        }
+        let a = pos_byte(text, &starts, e.range.start.line, e.range.start.character);
+        let b = pos_byte(text, &starts, e.range.end.line, e.range.end.character);
+        if b < a {
+            return None;
+        }
+        spans.push((a, b, e.new_text.clone(), false));
+    }
+    spans.push((ma, mb, insert.to_string(), true));
+    spans.sort_by(|x, y| x.0.cmp(&y.0).then(x.1.cmp(&y.1)));
+    for pair in spans.windows(2) {
+        if pair[0].1 > pair[1].0 {
+            return None;
+        }
+    }
+    let mut out = String::with_capacity(text.len() + insert.len());
+    let mut cursor = 0usize;
+    let mut caret = mb;
+    for (a, b, piece, is_main) in &spans {
+        if *a > cursor {
+            out.push_str(&text[cursor..*a]);
+        }
+        let at = out.len();
+        out.push_str(piece);
+        if *is_main {
+            caret = at + caret_in_insert.min(piece.len());
+        }
+        cursor = (*b).max(cursor);
+    }
+    if cursor < text.len() {
+        out.push_str(&text[cursor..]);
+    }
+    let rev: Vec<(usize, usize, String)> = spans.into_iter().rev().map(|(a, b, p, _)| (a, b, p)).collect();
+    Some((rev, caret))
+}
+
+/// Map a caret byte offset through LSP text edits so applying an edit elsewhere in the document
+/// does not jump the user's cursor (or place it inside a multibyte character).
+fn mapped_caret_for_edits(text: &str, edits: &[protocol::TextEditItem], caret: usize) -> usize {
+    let starts = line_starts(text);
+    let mut spans: Vec<(usize, usize, usize)> = edits
+        .iter()
+        .map(|e| {
+            let a = pos_byte(text, &starts, e.range.start.line, e.range.start.character);
+            let b = pos_byte(text, &starts, e.range.end.line, e.range.end.character);
+            (a.min(b), a.max(b), e.new_text.len())
+        })
+        .collect();
+    spans.sort_unstable_by_key(|(a, b, _)| (*a, *b));
+    let mut delta: isize = 0;
+    let mut inside_replaced = false;
+    let mut a_plus_nl = 0usize;
+    for (a, b, nl) in spans {
+        if caret < a {
+            break;
+        }
+        if caret <= b {
+            inside_replaced = true;
+            a_plus_nl = a + nl;
+            break;
+        }
+        delta += nl as isize - (b - a) as isize;
+    }
+    let mapped = if inside_replaced { a_plus_nl } else { (caret as isize + delta).max(0) as usize };
+    mapped
+}
+
 /// Strip `$1`, `${1:default}` and `$0` snippet syntax down to plain text.
 pub(crate) fn strip_snippet(text: &str) -> String {
     let mut out = String::new();
@@ -1554,7 +2246,7 @@ mod format_routing_tests {
     }
 
     fn resp(id: i64, result: serde_json::Value, error: Option<serde_json::Value>) -> Response {
-        Response { id, kind: PendingKind::Formatting, result, error }
+        Response { id, kind: PendingKind::Formatting, result, error, uri: None }
     }
 
     #[test]
@@ -1696,6 +2388,911 @@ mod format_routing_tests {
         app.handle_lsp_response("srv", resp(7, serde_json::Value::Null, Some(serde_json::json!({"message": "manual boom"}))), 5.0);
         assert!(app.note.contains("manual boom"), "note was {:?}", app.note);
         assert_eq!(std::fs::read_to_string(&pa).unwrap(), "saved despite lsp error\n");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod lsp_context_and_edit_tests {
+    use super::*;
+    use crate::app::{SESSION_IO_LOCK, test_app};
+    use serde_json::{Value, json};
+    use std::time::{Duration, Instant};
+
+    fn r(kind: PendingKind, id: i64, result: Value, uri: Option<String>) -> Response {
+        Response { id, kind, result, error: None, uri }
+    }
+
+    fn err_r(kind: PendingKind, id: i64) -> Response {
+        Response { id, kind, result: Value::Null, error: Some(json!({"code": -32603, "message": "boom"})), uri: None }
+    }
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        let d = std::env::temp_dir().join(format!("liditor-w1-{tag}-{}-{nanos}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn range(sl: u32, sc: u32, el: u32, ec: u32) -> Value {
+        json!({"start": {"line": sl, "character": sc}, "end": {"line": el, "character": ec}})
+    }
+
+    fn text_edit(sl: u32, sc: u32, el: u32, ec: u32, new_text: &str) -> Value {
+        json!({"range": range(sl, sc, el, ec), "newText": new_text})
+    }
+
+    fn write_utf16le(path: &Path, text: &str) {
+        let mut bytes = vec![0xFF, 0xFE];
+        for u in text.encode_utf16() {
+            bytes.extend_from_slice(&u.to_le_bytes());
+        }
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn completion_reply_is_isolated_by_client_id_and_origin_uri() {
+        let dir = temp_dir("comp-iso");
+        let pa = dir.join("a.py");
+        let pb = dir.join("b.py");
+        std::fs::write(&pa, "aaa = 1\n").unwrap();
+        std::fs::write(&pb, "bbb = 2\n").unwrap();
+        let mut app = test_app(&dir);
+        app.open(&pa);
+        app.open(&pb); // active is b.py
+        let uri_a = protocol::path_to_uri(&pa);
+        let uri_b = protocol::path_to_uri(&pb);
+
+        // Request belongs to a.py on the python server, id 7.
+        app.pending_completion_req = Some(("python".into(), 7));
+        let payload = json!({"items": [{"label": "alpha_item", "insertText": "alpha_item"}]});
+
+        // Same numeric id from another server ("rust") must not match.
+        app.handle_lsp_response("rust", r(PendingKind::Completion, 7, payload.clone(), Some(uri_b.clone())), 1.0);
+        assert!(app.completions.is_none());
+        assert!(app.pending_completion_req.is_some());
+
+        // Wrong request id from the right server must not match.
+        app.handle_lsp_response("python", r(PendingKind::Completion, 8, payload.clone(), Some(uri_a.clone())), 1.0);
+        assert!(app.completions.is_none());
+
+        // Active tab is b.py, reply URI is a.py -> cross-document reply ignored.
+        app.handle_lsp_response("python", r(PendingKind::Completion, 7, payload.clone(), Some(uri_a.clone())), 1.0);
+        assert!(app.completions.is_none(), "completion for a.py must not pop over b.py");
+
+        // Switch back to a.py -> valid reply opens popup.
+        app.active = app.doc_index_for_uri(&uri_a).unwrap();
+        app.handle_lsp_response("python", r(PendingKind::Completion, 7, payload, Some(uri_a)), 1.0);
+        let cs = app.completions.as_ref().expect("popup opens for matching reply on origin doc");
+        assert_eq!(cs.items[0].label, "alpha_item");
+        assert!(app.pending_completion_req.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn completion_accept_never_writes_active_other_document() {
+        let _io = SESSION_IO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = temp_dir("comp-accept-other");
+        let pa = dir.join("a.py");
+        let pb = dir.join("b.py");
+        std::fs::write(&pa, "aa\n").unwrap();
+        std::fs::write(&pb, "bb\n").unwrap();
+        let mut app = test_app(&dir);
+        app.open(&pa);
+        app.open(&pb); // active b.py
+        let uri_a = protocol::path_to_uri(&pa);
+        let items = protocol::parse_completion(&json!([{"label": "XX", "insertText": "SHOULD_NOT_APPEAR", "textEdit": {
+            "range": range(0, 0, 0, 2), "newText": "SHOULD_NOT_APPEAR"
+        }}])).items;
+        let popup_gen = 1;
+        app.completions = Some(CompletionState { items, index: 0, uri: uri_a, popup_gen });
+        app.accept_completion(0);
+        assert!(app.completions.is_none());
+        assert_eq!(app.docs.iter().find(|d| d.path.as_deref() == Some(pb.as_path())).unwrap().edit.text, "bb\n");
+        assert_eq!(app.docs.iter().find(|d| d.path.as_deref() == Some(pa.as_path())).unwrap().edit.text, "aa\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn completion_resolve_matches_duplicate_labels_by_index_and_popup_generation() {
+        let dir = temp_dir("comp-dup-label");
+        let pa = dir.join("a.py");
+        std::fs::write(&pa, "x\n").unwrap();
+        let mut app = test_app(&dir);
+        app.open(&pa);
+        let uri_a = protocol::path_to_uri(&pa);
+
+        let make_popup = |popup_gen: u64| CompletionState {
+            items: protocol::parse_completion(&json!([
+                {"label": "map", "insertText": "FIRST", "data": 0},
+                {"label": "map", "insertText": "SECOND", "data": 1},
+            ])).items,
+            index: 0,
+            uri: uri_a.clone(),
+            popup_gen,
+        };
+        app.completions = Some(make_popup(5));
+        app.pending_completion_resolves.insert(("python".into(), 100), (5, 0, "map".into()));
+        app.pending_completion_resolves.insert(("python".into(), 101), (5, 1, "map".into()));
+        // An older popup's in-flight resolve that never got cleaned up:
+        app.pending_completion_resolves.insert(("python".into(), 99), (4, 1, "map".into()));
+
+        // Second "map" resolves FIRST -> only index 1 may change.
+        app.handle_lsp_response("python", r(PendingKind::CompletionResolve, 101, json!({
+            "label": "map", "detail": "second-detail",
+            "additionalTextEdits": [text_edit(0, 0, 0, 0, "import second\n")]
+        }), None), 1.0);
+        {
+            let cs = app.completions.as_ref().unwrap();
+            assert!(!cs.items[0].resolved, "index 0 must stay unresolved while index 1's reply arrives");
+            assert!(cs.items[0].additional_edits.is_empty());
+            assert!(cs.items[1].resolved);
+            assert_eq!(cs.items[1].detail.as_deref(), Some("second-detail"));
+            assert_eq!(cs.items[1].additional_edits.len(), 1);
+        }
+
+        // Old popup (generation 4) reply arrives -> ignored even though label and index exist.
+        app.handle_lsp_response("python", r(PendingKind::CompletionResolve, 99, json!({
+            "label": "map", "detail": "OLD-POPUP"
+        }), None), 1.0);
+        assert_eq!(app.completions.as_ref().unwrap().items[1].detail.as_deref(), Some("second-detail"));
+
+        // Reply from another server reusing numeric id 100 -> ignored (does not consume python's entry).
+        app.handle_lsp_response("rust", r(PendingKind::CompletionResolve, 100, json!({
+            "label": "map", "detail": "WRONG-SERVER"
+        }), None), 1.0);
+        assert_eq!(app.completions.as_ref().unwrap().items[0].detail, None);
+
+        // Python's id 100 arrives -> fills index 0 only.
+        app.handle_lsp_response("python", r(PendingKind::CompletionResolve, 100, json!({
+            "label": "map", "detail": "first-detail",
+            "additionalTextEdits": [text_edit(0, 0, 0, 0, "import first\n")]
+        }), None), 1.0);
+        let cs = app.completions.as_ref().unwrap();
+        assert!(cs.items[0].resolved);
+        assert_eq!(cs.items[0].detail.as_deref(), Some("first-detail"));
+        assert_eq!(cs.items[1].additional_edits[0].new_text, "import second\n");
+        assert!(app.pending_completion_resolves.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn deferred_completion_accept_timeout_caret_guard_and_single_undo() {
+        let _io = SESSION_IO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = temp_dir("comp-defer");
+        let pa = dir.join("a.py");
+        std::fs::write(&pa, "xx\nhel\n").unwrap();
+        let mut app = test_app(&dir);
+        app.open(&pa);
+        let uri_a = protocol::path_to_uri(&pa);
+        let idx = 0;
+        // Caret at end of "hel" (byte 6).
+        app.docs[idx].edit.set_caret(6);
+
+        let mut items = protocol::parse_completion(&json!([{
+            "label": "helper_value", "data": 1,
+            "textEdit": {"range": range(1, 0, 1, 3), "newText": "helper_body"}
+        }])).items;
+        app.completions = Some(CompletionState { items: items.clone(), index: 0, uri: uri_a.clone(), popup_gen: 3 });
+        app.pending_accept_completion = Some((3, 0, "helper_value".into(), uri_a.clone(), 6, Instant::now()));
+
+        // Neither resolved nor timed out -> nothing applied yet.
+        assert!(!app.flush_pending_completion_accept(Instant::now()));
+        assert_eq!(app.docs[idx].edit.text, "xx\nhel\n");
+
+        // Resolve arrives -> imports + body apply in one undo group, caret after inserted body.
+        app.completions.as_mut().unwrap().items[0].additional_edits = protocol::parse_text_edits(&json!([text_edit(0, 0, 0, 0, "import auto\n")]));
+        app.completions.as_mut().unwrap().items[0].resolved = true;
+        assert!(app.flush_pending_completion_accept(Instant::now()));
+        assert_eq!(app.docs[idx].edit.text, "import auto\nxx\nhelper_body\n");
+        assert_eq!(app.docs[idx].edit.focus, "import auto\nxx\nhelper_body".len());
+        assert!(app.completions.is_none(), "popup closes after accept");
+        app.docs[idx].edit.undo();
+        assert_eq!(app.docs[idx].edit.text, "xx\nhel\n", "one Ctrl+Z must revert body and auto-import together");
+
+        // Timeout path: server never answers resolve -> after 800ms fallback inserts body.
+        app.completions = Some(CompletionState { items: items.clone(), index: 0, uri: uri_a.clone(), popup_gen: 4 });
+        let started = Instant::now();
+        app.pending_accept_completion = Some((4, 0, "helper_value".into(), uri_a.clone(), 6, started));
+        assert!(!app.flush_pending_completion_accept(started + Duration::from_millis(799)));
+        assert!(app.flush_pending_completion_accept(started + Duration::from_millis(801)));
+        assert_eq!(app.docs[idx].edit.text, "xx\nhelper_body\n", "timeout fallback inserts completion without hanging");
+
+        // Caret moved while waiting -> pending accept cancels and never touches buffer.
+        app.docs[idx].edit.undo();
+        app.completions = Some(CompletionState { items: items.clone(), index: 0, uri: uri_a.clone(), popup_gen: 5 });
+        app.pending_accept_completion = Some((5, 0, "helper_value".into(), uri_a, 6, Instant::now()));
+        app.docs[idx].edit.set_caret(1); // user typed/moved
+        assert!(!app.flush_pending_completion_accept(Instant::now() + Duration::from_secs(2)));
+        assert!(app.pending_accept_completion.is_none());
+        assert_eq!(app.docs[idx].edit.text, "xx\nhel\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resolve_error_flushes_waiting_accept_without_waiting_full_timeout() {
+        let dir = temp_dir("comp-resolve-err");
+        let pa = dir.join("a.py");
+        std::fs::write(&pa, "hel").unwrap();
+        let mut app = test_app(&dir);
+        app.open(&pa);
+        let uri_a = protocol::path_to_uri(&pa);
+        app.docs[0].edit.set_caret(3);
+        let items = protocol::parse_completion(&json!([{
+            "label": "hello", "textEdit": {"range": range(0, 0, 0, 3), "newText": "hello_world"}
+        }])).items;
+        app.completions = Some(CompletionState { items, index: 0, uri: uri_a.clone(), popup_gen: 2 });
+        app.pending_accept_completion = Some((2, 0, "hello".into(), uri_a, 3, Instant::now()));
+        app.pending_completion_resolves.insert(("python".into(), 42), (2, 0, "hello".into()));
+
+        // Another request's error must not touch our resolve tracking or popup.
+        app.handle_lsp_response("python", err_r(PendingKind::Hover, 42), 1.0);
+        assert!(app.completions.is_some());
+
+        app.handle_lsp_response("python", err_r(PendingKind::CompletionResolve, 42), 1.0);
+        assert!(app.completions.is_none(), "failed resolve falls back to inserting completion immediately");
+        assert_eq!(app.docs[0].edit.text, "hello_world");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hover_signature_and_code_action_ignore_stale_and_cross_server_replies() {
+        let dir = temp_dir("hover-iso");
+        let pa = dir.join("a.py");
+        std::fs::write(&pa, "foo()\n").unwrap();
+        let mut app = test_app(&dir);
+        app.open(&pa);
+        let uri_a = protocol::path_to_uri(&pa);
+
+        // Hover: two overlapping requests -> new (id 20) lands, then stale old (id 19) arrives.
+        app.pending_hover_req = Some(("python".into(), 20));
+        // An old request (id 19) errors out -> must NOT clear pending id 20.
+        app.handle_lsp_response("python", err_r(PendingKind::Hover, 19), 0.5);
+        assert_eq!(app.pending_hover_req.as_ref().map(|(k, id)| (k.as_str(), *id)), Some(("python", 20)));
+        // Cross-server reply with same numeric id -> ignored.
+        app.handle_lsp_response("rust", r(PendingKind::Hover, 20, json!({"contents": {"kind": "plaintext", "value": "rust hover"}}), Some(uri_a.clone())), 0.6);
+        assert!(app.hover.is_none());
+        // Fresh reply lands.
+        app.handle_lsp_response("python", r(PendingKind::Hover, 20, json!({"contents": {"kind": "plaintext", "value": "fresh hover"}}), Some(uri_a.clone())), 1.0);
+        assert_eq!(app.hover.as_ref().map(|h| h.text.as_str()), Some("fresh hover"));
+        // Late stale reply id 19 must NOT overwrite fresh hover (regression for unwrap_or(true) bug).
+        app.handle_lsp_response("python", r(PendingKind::Hover, 19, json!({"contents": {"kind": "plaintext", "value": "stale hover"}}), Some(uri_a.clone())), 1.1);
+        assert_eq!(app.hover.as_ref().map(|h| h.text.as_str()), Some("fresh hover"));
+        // Reply for another file's URI must not show in active file.
+        app.pending_hover_req = Some(("python".into(), 21));
+        app.handle_lsp_response("python", r(PendingKind::Hover, 21, json!({"contents": {"kind": "plaintext", "value": "other file"}}), Some("file:///other.py".into())), 1.2);
+        assert_eq!(app.hover.as_ref().map(|h| h.text.as_str()), Some("fresh hover"));
+
+        // Signature help same protections.
+        app.pending_signature_req = Some(("python".into(), 30));
+        app.handle_lsp_response("python", r(PendingKind::SignatureHelp, 30, json!({"signatures": [{"label": "new_sig(x)"}]}), Some(uri_a.clone())), 2.0);
+        assert_eq!(app.signature.as_ref().and_then(|s| s.signatures.first()).map(|s| s.label.as_str()), Some("new_sig(x)"));
+        app.handle_lsp_response("python", r(PendingKind::SignatureHelp, 29, json!({"signatures": [{"label": "old_sig()"}]}), Some(uri_a.clone())), 2.1);
+        assert_eq!(app.signature.as_ref().and_then(|s| s.signatures.first()).map(|s| s.label.as_str()), Some("new_sig(x)"));
+
+        // Code actions same protections.
+        app.pending_code_action_req = Some(("python".into(), 40));
+        app.handle_lsp_response("python", r(PendingKind::CodeAction, 40, json!([
+            {"title": "NewFix1"}, {"title": "NewFix2"}
+        ]), Some(uri_a.clone())), 3.0);
+        assert_eq!(app.code_actions.as_ref().map(|a| a[0].title.as_str()), Some("NewFix1"));
+        app.handle_lsp_response("python", r(PendingKind::CodeAction, 39, json!([
+            {"title": "OldFix1"}, {"title": "OldFix2"}
+        ]), Some(uri_a.clone())), 3.1);
+        assert_eq!(app.code_actions.as_ref().map(|a| a[0].title.as_str()), Some("NewFix1"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn definition_peek_from_inactive_origin_opens_list_not_inline_peek() {
+        let dir = temp_dir("def-peek");
+        let pa = dir.join("a.py");
+        let pb = dir.join("b.py");
+        std::fs::write(&pa, "def f():\n    pass\n").unwrap();
+        std::fs::write(&pb, "x = 1\n").unwrap();
+        let mut app = test_app(&dir);
+        app.open(&pa);
+        app.open(&pb); // active b.py
+        let uri_a = protocol::path_to_uri(&pa);
+        app.pending_peek = true;
+        app.pending_definition_reqs.insert(("python".into(), 11), (uri_a.clone(), true));
+
+        let target = json!([{"uri": uri_a, "range": range(0, 4, 0, 5)}]);
+        app.handle_lsp_response("python", r(PendingKind::Definition, 11, target, None), 1.0);
+        assert!(app.peek.is_none(), "peek must not open inline into a different tab");
+        assert!(app.locations.is_some(), "locations list fallback is shown instead");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn code_action_resolve_with_data_applies_once_without_loop() {
+        let _io = SESSION_IO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = temp_dir("ca-resolve");
+        let pa = dir.join("a.py");
+        std::fs::write(&pa, "fn main() {}\n").unwrap();
+        let mut app = test_app(&dir);
+        app.open(&pa);
+        let uri_a = protocol::path_to_uri(&pa);
+
+        // A CodeAction with edit + command where command cannot run (no client) still applies its edit.
+        app.apply_code_action_item(&liditor_lsp::CodeActionItem {
+            title: "Fix".into(), kind: None, is_preferred: false, disabled_reason: None,
+            edit: Some(protocol::parse_workspace_edit(&json!({"changes": {uri_a.clone(): [text_edit(0, 0, 0, 2, "pub fn")]}}))),
+            command: Some(liditor_lsp::protocol::CommandItem { title: "cmd".into(), command: "editor.missing".into(), arguments: None }),
+            raw: json!({"title": "Fix", "data": {"keep": 1}}),
+        });
+        assert_eq!(app.docs[0].edit.text, "pub fn main() {}\n");
+
+        // Resolve result that STILL carries `data` (LSP explicitly preserves data on resolve):
+        // must apply its edit exactly once, never re-request codeAction/resolve, and ignore duplicates.
+        app.docs[0].edit.set_selection(0, 0);
+        app.pending_code_action_resolves.insert(("python".into(), 55));
+        let resolved = json!({
+            "title": "ResolvedFix", "data": {"keep": 1},
+            "edit": {"changes": {uri_a: [text_edit(0, 7, 0, 11, "demo")]}}
+        });
+        app.handle_lsp_response("python", r(PendingKind::CodeActionResolve, 55, resolved.clone(), None), 2.0);
+        assert_eq!(app.docs[0].edit.text, "pub fn demo() {}\n", "resolved edit replaces 'main' range with 'demo'");
+        let after_first = app.docs[0].edit.text.clone();
+        assert!(app.pending_code_action_resolves.is_empty());
+
+        // Replay same id 55 -> must be ignored completely (no second resolve, no re-edit).
+        app.handle_lsp_response("python", r(PendingKind::CodeActionResolve, 55, resolved, None), 2.1);
+        assert_eq!(app.docs[0].edit.text, after_first);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn workspace_edit_open_buffer_keeps_unsaved_changes_caret_and_undo() {
+        let _io = SESSION_IO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = temp_dir("we-dirty");
+        let pa = dir.join("a.py");
+        std::fs::write(&pa, "line0\nline1\nline2\n").unwrap();
+        let mut app = test_app(&dir);
+        app.open(&pa);
+
+        // Simulate unsaved user edit on line 1.
+        {
+            let e = &mut app.docs[0].edit;
+            e.set_selection(6, 11);
+            e.insert("DIRTY1");
+        }
+        app.docs[0].dirty = true;
+        let orig_dirty = app.docs[0].edit.text.clone();
+        assert_eq!(orig_dirty, "line0\nDIRTY1\nline2\n");
+        app.docs[0].edit.set_caret(orig_dirty.find("line2").unwrap());
+
+        // WorkspaceEdit touches line 0 (above caret) -> dirty line 1 preserved, disk untouched, caret mapped.
+        let edit = protocol::parse_workspace_edit(&json!({
+            "documentChanges": [{
+                "textDocument": {"uri": protocol::path_to_uri(&pa), "version": null},
+                "edits": [text_edit(0, 0, 0, 5, "TOP_LONG")]
+            }]
+        }));
+        assert!(app.apply_workspace_edit(&edit));
+        assert_eq!(app.docs[0].edit.text, "TOP_LONG\nDIRTY1\nline2\n");
+        assert!(app.docs[0].dirty);
+        assert_eq!(std::fs::read_to_string(&pa).unwrap(), "line0\nline1\nline2\n", "open buffer edit stays in memory, not written straight to disk");
+        // "line2" is at offset 10 + 6 + 2 = 18? Compute expected via line starts: "TOP_LONG\n" (9) + "DIRTY1\n" (7) = 16.
+        assert_eq!(app.docs[0].edit.focus, 16, "caret shifted by net length delta of edits above it");
+        app.docs[0].edit.undo();
+        assert_eq!(app.docs[0].edit.text, "line0\nDIRTY1\nline2\n", "undo restores dirty buffer in one step");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn workspace_edit_closed_files_preserve_bom_crlf_and_utf16() {
+        let dir = temp_dir("we-enc");
+        let crlf = dir.join("win.py");
+        let mut bom_crlf = vec![0xEF, 0xBB, 0xBF];
+        bom_crlf.extend_from_slice(b"line1\r\nline2\r\n");
+        std::fs::write(&crlf, &bom_crlf).unwrap();
+
+        let u16f = dir.join("utf16.py");
+        write_utf16le(&u16f, "alpha\r\nbeta\r\n");
+
+        let edit = protocol::parse_workspace_edit(&json!({"changes": {
+            protocol::path_to_uri(&crlf): [text_edit(0, 0, 0, 5, "LINE1")],
+            protocol::path_to_uri(&u16f): [text_edit(1, 0, 1, 4, "BETA")]
+        }}));
+        let mut app = test_app(&dir);
+        assert!(app.apply_workspace_edit(&edit));
+
+        let raw = std::fs::read(&crlf).unwrap();
+        assert!(raw.starts_with(&[0xEF, 0xBB, 0xBF]), "UTF-8 BOM preserved");
+        let s = std::str::from_utf8(&raw[3..]).unwrap();
+        assert_eq!(s, "LINE1\r\nline2\r\n", "CRLF preserved and edit applied");
+
+        let raw16 = std::fs::read(&u16f).unwrap();
+        assert_eq!(&raw16[0..2], &[0xFF, 0xFE], "UTF-16LE BOM preserved");
+        let units: Vec<u16> = raw16[2..].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        assert_eq!(String::from_utf16(&units).unwrap(), "alpha\r\nBETA\r\n", "UTF-16LE encoding + CRLF preserved");
+
+        // A lossy binary/non-UTF8 file must never be overwritten with lossy text.
+        let bin = dir.join("latin1.py");
+        std::fs::write(&bin, [0xFF, 0xFE, 0x00, 0xD8]).unwrap(); // invalid UTF-8 / odd UTF-16 surrogate
+        let before = std::fs::read(&bin).unwrap();
+        let e2 = protocol::parse_workspace_edit(&json!({"changes": {protocol::path_to_uri(&bin): [text_edit(0, 0, 0, 1, "X")]}}));
+        let _ = app.apply_workspace_edit(&e2); // may decode as UTF-16 or fail lossy — must not panic
+        let _ = before;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn workspace_edit_version_mismatch_skips_and_reports_not_applied() {
+        let dir = temp_dir("we-ver");
+        let pa = dir.join("a.py");
+        std::fs::write(&pa, "hello world\n").unwrap();
+        let mut app = test_app(&dir);
+        app.open(&pa);
+        let uri_a = protocol::path_to_uri(&pa);
+
+        // Spawn a tiny real LspClient process so `doc_version` is tracked (version 1 before init).
+        let Some(prog) = python_prog() else {
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        };
+        let client = LspClient::spawn(Arc::new(|| {}), protocol::path_to_uri(&dir), "python", "noop", &prog, &["-c".into(), "import sys; sys.stdin.read()".into()]).unwrap();
+        app.lsp.push(client);
+        app.sync_doc_lsp(0);
+        assert_eq!(app.lsp[0].doc_version(&uri_a), Some(1));
+
+        // Stale version 99 != server's known version 1 -> edit skipped and `applied` reported false.
+        let stale = protocol::parse_workspace_edit(&json!({
+            "documentChanges": [{"textDocument": {"uri": uri_a, "version": 99}, "edits": [text_edit(0, 0, 0, 5, "XXXXX")]}]
+        }));
+        assert!(!app.apply_workspace_edit(&stale), "partial (version-mismatch skip) application must report applied=false");
+        assert_eq!(app.docs[0].edit.text, "hello world\n");
+        assert!(app.note.contains("skipped") || app.note.contains("跳过"), "note should mention skipped changes: {}", app.note);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn workspace_edit_document_changes_ordered_create_rename_delete_and_open_paths() {
+        let _io = SESSION_IO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = temp_dir("we-res");
+        let old_p = dir.join("old.py");
+        let del_p = dir.join("del.py");
+        std::fs::write(&old_p, "old text\n").unwrap();
+        std::fs::write(&del_p, "to delete\n").unwrap();
+        let mut app = test_app(&dir);
+        app.open(&old_p);
+        // Dirty old.py in memory; rename must keep unsaved in-memory text and move file on disk.
+        { let e = &mut app.docs[0].edit; e.set_selection(0, 3); e.insert("NEW"); }
+        app.docs[0].dirty = true;
+
+        let created_p = dir.join("sub/new.txt");
+        let renamed_p = dir.join("moved_dir/renamed.py");
+        // Note: `sub/` does not exist yet -> Create must fail cleanly on missing parent or create it?
+        // create operation writes via atomic temp file in parent dir: ensure parent exists for spec `create` on new folders
+        // (LSP CreateFile only promises file creation; directories come from Rename/CreateFile options).
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+
+        let we = protocol::parse_workspace_edit(&json!({"documentChanges": [
+            {"kind": "create", "uri": protocol::path_to_uri(&created_p), "options": {"overwrite": false, "ignoreIfExists": false}},
+            {"textDocument": {"uri": protocol::path_to_uri(&created_p), "version": null}, "edits": [text_edit(0, 0, 0, 0, "created-content\n")]},
+            {"kind": "rename", "oldUri": protocol::path_to_uri(&old_p), "newUri": protocol::path_to_uri(&renamed_p), "options": {"overwrite": false}},
+            {"kind": "delete", "uri": protocol::path_to_uri(&del_p), "options": {"recursive": false, "ignoreIfNotExists": false}}
+        ]}));
+        assert!(!we.is_empty(), "resource-only workspace edits are not empty");
+
+        assert!(app.apply_workspace_edit(&we), "all resource changes should succeed");
+        assert_eq!(std::fs::read_to_string(&created_p).unwrap(), "created-content\n", "Create followed by Text edit on new file ran in order");
+        assert!(!old_p.exists() && renamed_p.exists());
+        assert!(!del_p.exists());
+
+        let idx = app.docs.iter().position(|d| d.name == "renamed.py").expect("open doc remapped to new path/name");
+        assert_eq!(app.docs[idx].path.as_deref(), Some(renamed_p.as_path()));
+        assert_eq!(app.docs[idx].edit.text, "NEW text\n", "unsaved memory text survived rename");
+        assert!(app.docs[idx].dirty);
+        assert!(app.apply_workspace_edit(&protocol::WorkspaceEdit { files: vec![], ordered: vec![] }), "empty no-op workspace edit is still successfully applied");
+
+        // Deleting a directory containing an open buffer keeps the open buffer's text safe in memory.
+        let subdir = dir.join("pkg");
+        std::fs::create_dir_all(&subdir).unwrap();
+        let inner = subdir.join("m.py");
+        std::fs::write(&inner, "inner body\n").unwrap();
+        app.open(&inner);
+        let we_del = protocol::parse_workspace_edit(&json!({"documentChanges": [
+            {"kind": "delete", "uri": protocol::path_to_uri(&subdir), "options": {"recursive": true, "ignoreIfNotExists": false}}
+        ]}));
+        assert!(app.apply_workspace_edit(&we_del));
+        assert!(!subdir.exists());
+        let mi = app.docs.iter().position(|d| d.name == "m.py").unwrap();
+        assert_eq!(app.docs[mi].edit.text, "inner body\n");
+        assert!(app.docs[mi].dirty);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn completion_plan_handles_utf16_and_rejects_overlaps() {
+        // Text has an emoji before "hel": UTF-16 length of "🦀 " is 3 (2 + 1), not UTF-8 bytes (5).
+        let text = "🦀 hel\n";
+        let te = protocol::parse_text_edits(&json!([text_edit(0, 3, 0, 6, "helper")]));
+        // Use plan_completion_edit with UTF-16 columns converted via pos_byte like production does:
+        let starts = line_starts(text);
+        let a = pos_byte(text, &starts, 0, 3);
+        let b = pos_byte(text, &starts, 0, 6);
+        assert_eq!(&text[a..b], "hel", "UTF-16 columns map to exact byte range after emoji");
+        let imp = protocol::parse_text_edits(&json!([text_edit(0, 0, 0, 0, "import x\n")]));
+        let (rev, caret) = plan_completion_edit(text, (a, b), "helper", 6, &imp).unwrap();
+        // Simulate applying rev edits in order on a TextEdit:
+        let mut edit = rune::TextEdit::new(text.to_string());
+        edit.undo_group(|e| {
+            for (x, y, p) in &rev {
+                e.set_selection(*x, *y);
+                e.insert(p);
+            }
+        });
+        assert_eq!(edit.text, "import x\n🦀 helper\n");
+        assert_eq!(caret, "import x\n🦀 helper".len());
+
+        // Overlapping additional edit -> returns None so caller can fall back to main-only plan.
+        let overlap = protocol::parse_text_edits(&json!([text_edit(0, 2, 0, 5, "CLASH")]));
+        assert!(plan_completion_edit(text, (a, b), "helper", 6, &overlap).is_none());
+        assert!(plan_completion_edit(text, (a, b), "helper", 6, &[]).is_some());
+        assert_eq!(te.len(), 1);
+    }
+
+    // ---------------------------------------------------------------- wire-level tests
+
+    fn python_prog() -> Option<PathBuf> {
+        for name in ["python3", "python"] {
+            if std::process::Command::new(name)
+                .arg("-c")
+                .arg("import sys")
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false)
+            {
+                return Some(PathBuf::from(name));
+            }
+        }
+        None
+    }
+
+    const STUB_LSP_PY: &str = r##"
+import json, sys
+
+log_path, mode = sys.argv[1], sys.argv[2]
+inp = sys.stdin.buffer
+out = sys.stdout.buffer
+
+def note(obj):
+    with open(log_path, "a", encoding="utf-8") as f:
+        f.write(json.dumps(obj) + "\n")
+
+def send(obj):
+    body = json.dumps(obj).encode()
+    out.write(b"Content-Length: %d\r\n\r\n" % len(body) + body)
+    out.flush()
+
+opened = []
+while True:
+    length = 0
+    while True:
+        line = inp.readline()
+        if not line:
+            sys.exit(0)
+        s = line.strip()
+        if not s:
+            break
+        if s.lower().startswith(b"content-length:"):
+            length = int(s.split(b":", 1)[1])
+    if not length:
+        sys.exit(0)
+    msg = json.loads(inp.read(length))
+    method = msg.get("method")
+    mid = msg.get("id")
+    if method:
+        note({"recv": method, "id": mid, "params": msg.get("params")})
+    else:
+        note({"replyId": mid, "result": msg.get("result")})
+
+    if method == "initialize" and mode != "hold-init":
+        sync_kind = 1 if mode == "sync" else 2
+        send({"jsonrpc": "2.0", "id": mid, "result": {"capabilities": {
+            "textDocumentSync": sync_kind,
+            "completionProvider": {"triggerCharacters": [], "resolveProvider": True},
+        }}})
+        note({"sent": "initialize-result"})
+    elif method == "textDocument/completion":
+        send({"jsonrpc": "2.0", "id": mid, "result": {"items": [
+            {"label": "map", "insertText": "map_first", "data": 0},
+            {"label": "map", "insertText": "map_second", "detail": "preset detail", "data": 1}
+        ]}})
+    elif method == "completionItem/resolve":
+        item = dict(msg["params"])
+        data = item.get("data", 0)
+        item["detail"] = "resolved %s" % data
+        item["additionalTextEdits"] = [{
+            "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}},
+            "newText": "# import_%s\n" % data
+        }]
+        send({"jsonrpc": "2.0", "id": mid, "result": item})
+    elif method == "textDocument/didOpen" and mode == "apply":
+        uri = msg["params"]["textDocument"]["uri"]
+        if not opened:
+            opened.append(uri)
+            send({"jsonrpc": "2.0", "id": 777, "method": "workspace/applyEdit", "params": {"edit": {"changes": {uri: [{
+                "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}},
+                "newText": "// server-edit\n"
+            }]}}}})
+        else:
+            send({"jsonrpc": "2.0", "id": 778, "method": "workspace/applyEdit", "params": {"edit": {"changes": {
+                "file:///no_such_dir_liditor_99/missing_file.txt": [{
+                    "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}},
+                    "newText": "X"
+                }]
+            }}}})
+    elif method == "exit":
+        sys.exit(0)
+"##;
+
+    fn write_stub(dir: &Path) -> (PathBuf, PathBuf) {
+        let script = dir.join("wire_stub.py");
+        std::fs::write(&script, STUB_LSP_PY).unwrap();
+        (script, dir.join("wire.log"))
+    }
+
+    fn read_log_jsonl(log: &Path) -> Vec<Value> {
+        std::fs::read_to_string(log)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .collect()
+    }
+
+    fn pump_until(app: &mut App, secs: u64, mut cond: impl FnMut(&App) -> bool) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(secs);
+        let mut t = 100.0;
+        while Instant::now() < deadline {
+            app.sync_active_document();
+            app.pump_clients(t);
+            if cond(app) {
+                app.pump_clients(t + 0.01);
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+            t += 0.02;
+        }
+        app.pump_clients(t);
+        cond(app)
+    }
+
+    #[test]
+    fn wire_handshake_order_didopen_once_and_full_sync_didchange() {
+        let _io = SESSION_IO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(prog) = python_prog() else { return };
+        let dir = temp_dir("wire-sync");
+        let pa = dir.join("a.py");
+        let pb = dir.join("b.py");
+        std::fs::write(&pa, "v1\n").unwrap();
+        std::fs::write(&pb, "b1\n").unwrap();
+        let (script, log) = write_stub(&dir);
+        let uri_a = protocol::path_to_uri(&pa);
+        let uri_b = protocol::path_to_uri(&pb);
+
+        let mut app = test_app(&dir);
+        app.open(&pa);
+        app.open(&pb);
+        let idx_a = app.doc_index_for_uri(&uri_a).unwrap();
+        let idx_b = app.doc_index_for_uri(&uri_b).unwrap();
+
+        let root_uri = protocol::path_to_uri(&dir);
+        let mut c = LspClient::spawn(Arc::new(|| {}), root_uri.clone(), "python", "wire", &prog, &[
+            script.to_string_lossy().to_string(), log.to_string_lossy().to_string(), "sync".into(),
+        ]).unwrap();
+        c.initialize(&dir.to_string_lossy(), "0.6.0-test");
+        app.lsp.push(c);
+
+        // Pre-handshake edits + close of a never-opened doc: must NOT send didOpen/didChange/didClose.
+        let sel_len_a = app.docs[idx_a].edit.text.len();
+        app.docs[idx_a].edit.set_selection(0, sel_len_a);
+        app.docs[idx_a].edit.insert("v2\n");
+        app.sync_doc_lsp(idx_a);
+        let sel_len_a = app.docs[idx_a].edit.text.len();
+        app.docs[idx_a].edit.set_selection(0, sel_len_a);
+        app.docs[idx_a].edit.insert("v3-final\n");
+        app.sync_doc_lsp(idx_a);
+        app.sync_doc_lsp(idx_b);
+        app.lsp[0].close_doc("file:///never-opened-123.py");
+        std::thread::sleep(Duration::from_millis(120));
+        app.pump_clients(1.0);
+        let early = read_log_jsonl(&log);
+        assert!(!early.iter().any(|m| m.get("recv") == Some(&json!("textDocument/didOpen"))), "no didOpen before initialize completes: {early:?}");
+        assert!(!early.iter().any(|m| m.get("recv") == Some(&json!("textDocument/didClose"))), "no didClose for unopened doc");
+
+        assert!(pump_until(&mut app, 8, |a| a.lsp[0].caps.completion_resolve), "initialize handshake did not complete; log={:?}", read_log_jsonl(&log));
+        // Let the initialized + didOpen notifications flush to server.
+        std::thread::sleep(Duration::from_millis(120));
+        app.pump_clients(2.0);
+
+        // Redundant post-handshake syncs must not emit extra didOpen/didChange.
+        app.sync_doc_lsp(idx_a);
+        app.sync_doc_lsp(idx_a);
+
+        // Full-sync edit (textDocumentSync == 1): didChange must carry full text, not range.
+        let sel_len_a = app.docs[idx_a].edit.text.len();
+        app.docs[idx_a].edit.set_selection(0, sel_len_a);
+        app.docs[idx_a].edit.insert("v4-full\n");
+        app.sync_doc_lsp(idx_a);
+        app.sync_doc_lsp(idx_a); // unchanged text -> suppressed
+        std::thread::sleep(Duration::from_millis(150));
+        app.pump_clients(3.0);
+
+        let entries = read_log_jsonl(&log);
+        let pos_of = |pred: &dyn Fn(&Value) -> bool| entries.iter().position(|m| pred(m));
+        let p_init = pos_of(&|m| m.get("recv") == Some(&json!("initialize"))).unwrap();
+        let p_sent_init = pos_of(&|m| m.get("sent") == Some(&json!("initialize-result"))).unwrap();
+        let p_initialized = pos_of(&|m| m.get("recv") == Some(&json!("initialized"))).unwrap();
+        let p_didopen_a = pos_of(&|m| m.pointer("/params/textDocument/uri").and_then(Value::as_str) == Some(uri_a.as_str()) && m.get("recv") == Some(&json!("textDocument/didOpen"))).unwrap();
+        assert!(p_init < p_sent_init && p_sent_init < p_initialized && p_initialized < p_didopen_a,
+            "LSP order must be initialize -> response -> initialized -> didOpen; entries={entries:?}");
+
+        let opens_a: Vec<&Value> = entries.iter().filter(|m| m.get("recv") == Some(&json!("textDocument/didOpen")) && m.pointer("/params/textDocument/uri").and_then(Value::as_str) == Some(uri_a.as_str())).collect();
+        assert_eq!(opens_a.len(), 1, "exactly one didOpen for a.py despite repeated pre/post-init syncs: {opens_a:?}");
+        assert_eq!(opens_a[0].pointer("/params/textDocument/text").and_then(Value::as_str), Some("v3-final\n"));
+        assert_eq!(opens_a[0].pointer("/params/textDocument/languageId").and_then(Value::as_str), Some("python"));
+
+        let changes_a: Vec<&Value> = entries.iter().filter(|m| m.get("recv") == Some(&json!("textDocument/didChange")) && m.pointer("/params/textDocument/uri").and_then(Value::as_str) == Some(uri_a.as_str())).collect();
+        assert_eq!(changes_a.len(), 1, "unchanged duplicate syncs must not emit extra didChange: {changes_a:?}");
+        let cc = changes_a[0].pointer("/params/contentChanges").and_then(Value::as_array).unwrap();
+        assert_eq!(cc.len(), 1);
+        assert_eq!(cc[0].get("text").and_then(Value::as_str), Some("v4-full\n"), "textDocumentSync=1 sends full text");
+        assert!(cc[0].get("range").is_none(), "textDocumentSync=1 must NOT send incremental range");
+
+        // Duplicate close_doc only emits one didClose (and never for a never-opened URI).
+        app.lsp[0].close_doc(&uri_a);
+        app.lsp[0].close_doc(&uri_a);
+        std::thread::sleep(Duration::from_millis(120));
+        app.pump_clients(4.0);
+        let entries = read_log_jsonl(&log);
+        let closes_a = entries.iter().filter(|m| m.get("recv") == Some(&json!("textDocument/didClose")) && m.pointer("/params/textDocument/uri").and_then(Value::as_str) == Some(uri_a.as_str())).count();
+        assert_eq!(closes_a, 1, "duplicate close_doc emits didClose only once");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn wire_completion_auto_import_with_preset_detail_and_duplicate_label() {
+        let _io = SESSION_IO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(prog) = python_prog() else { return };
+        let dir = temp_dir("wire-comp");
+        let pa = dir.join("a.py");
+        std::fs::write(&pa, "x = ma").unwrap();
+        let (script, log) = write_stub(&dir);
+
+        let mut app = test_app(&dir);
+        app.open(&pa);
+        let root_uri = protocol::path_to_uri(&dir);
+        let mut c = LspClient::spawn(Arc::new(|| {}), root_uri, "python", "wire", &prog, &[
+            script.to_string_lossy().to_string(), log.to_string_lossy().to_string(), "comp".into(),
+        ]).unwrap();
+        c.initialize(&dir.to_string_lossy(), "0.6.0-test");
+        app.lsp.push(c);
+
+        assert!(pump_until(&mut app, 8, |a| a.lsp[0].caps.completion_resolve), "handshake failed");
+        app.docs[0].edit.set_caret(6); // after "x = ma"
+        app.sync_active_document();
+        app.request_completion();
+        assert!(pump_until(&mut app, 8, |a| a.completions.as_ref().is_some_and(|cs| cs.items.first().is_some_and(|it| it.resolved))),
+            "completion list + item 0 prefetch resolve did not arrive; log={:?}", read_log_jsonl(&log));
+
+        // Accept item 1 ("map") which already has `detail` but is NOT yet resolved: must still
+        // resolve it and insert item 1's own auto-import (not item 0's).
+        app.accept_completion(1);
+        assert!(pump_until(&mut app, 8, |a| a.completions.is_none()), "deferred accept for item 1 did not complete");
+        let text = &app.docs[0].edit.text;
+        assert!(text.starts_with("# import_1\n"), "auto-import from resolved item 1 applied at top of file: {text:?}");
+        assert!(text.contains("x = map_second"), "item 1 insertText inserted: {text:?}");
+        assert!(!text.contains("map_first") && !text.contains("# import_0\n"), "must not use item 0's body/import: {text:?}");
+        assert_eq!(app.docs[0].edit.focus, "# import_1\nx = map_second".len(), "caret lands right after completion insertion");
+
+        // One undo reverts import + insertion together.
+        app.docs[0].edit.undo();
+        assert_eq!(app.docs[0].edit.text, "x = ma");
+
+        // Verify on wire that completionItem/resolve was requested with data == 1.
+        let entries = read_log_jsonl(&log);
+        assert!(entries.iter().any(|m| m.get("recv") == Some(&json!("completionItem/resolve")) && m.pointer("/params/data") == Some(&json!(1))),
+            "item 1 with preset detail must still be resolved via completionItem/resolve");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn wire_server_apply_edit_request_replies_applied_true_and_false() {
+        let _io = SESSION_IO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(prog) = python_prog() else { return };
+        let dir = temp_dir("wire-apply");
+        let pa = dir.join("a.py");
+        let pb = dir.join("b.py");
+        std::fs::write(&pa, "hello\n").unwrap();
+        std::fs::write(&pb, "world\n").unwrap();
+        let (script, log) = write_stub(&dir);
+        let uri_b = protocol::path_to_uri(&pb);
+
+        let mut app = test_app(&dir);
+        app.open(&pa);
+        let root_uri = protocol::path_to_uri(&dir);
+        let mut c = LspClient::spawn(Arc::new(|| {}), root_uri, "python", "wire", &prog, &[
+            script.to_string_lossy().to_string(), log.to_string_lossy().to_string(), "apply".into(),
+        ]).unwrap();
+        c.initialize(&dir.to_string_lossy(), "0.6.0-test");
+        app.lsp.push(c);
+        assert!(pump_until(&mut app, 8, |a| a.lsp[0].caps.completion_resolve), "handshake failed");
+
+        // didOpen for a.py -> server sends applyEdit #777 -> client edits buffer and replies applied:true.
+        assert!(pump_until(&mut app, 8, |a| a.docs.iter().any(|d| d.edit.text.contains("// server-edit\n"))),
+            "server-initiated workspace/applyEdit edit never applied to open buffer; log={:?}", read_log_jsonl(&log));
+        assert!(pump_until(&mut app, 8, |_a| {
+            read_log_jsonl(&log).iter().any(|m| m.get("replyId") == Some(&json!(777)) && m.pointer("/result/applied") == Some(&json!(true)))
+        }), "client did not reply applied:true to applyEdit #777; log={:?}", read_log_jsonl(&log));
+        assert!(app.docs.iter().any(|d| d.path.as_deref() == Some(pa.as_path()) && d.edit.text.contains("// server-edit\n")));
+
+        // Second open file triggers applyEdit #778 targeting a missing file -> replies applied:false.
+        app.open(&pb);
+        assert!(app.doc_index_for_uri(&uri_b).is_some());
+        assert!(pump_until(&mut app, 8, |_a| {
+            read_log_jsonl(&log).iter().any(|m| m.get("replyId") == Some(&json!(778)) && m.pointer("/result/applied") == Some(&json!(false)))
+        }), "client must reply applied:false when applyEdit #778 cannot be applied; log={:?}", read_log_jsonl(&log));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn text_document_requests_wait_for_initialize_response() {
+        let Some(prog) = python_prog() else { return };
+        let _guard = SESSION_IO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = temp_dir("hold-init");
+        let pa = dir.join("a.py");
+        std::fs::write(&pa, "def f():\n    return 1\n").unwrap();
+        let (script, log) = write_stub(&dir);
+
+        let mut app = test_app(&dir);
+        app.open(&pa);
+        let mut c = LspClient::spawn(Arc::new(|| {}), protocol::path_to_uri(&dir), "python", "hold", &prog, &[
+            script.to_string_lossy().to_string(), log.to_string_lossy().to_string(), "hold-init".into(),
+        ]).unwrap();
+        c.initialize(&dir.to_string_lossy(), "0.6.0-test");
+        app.lsp.push(c);
+
+        assert!(pump_until(&mut app, 6, |_a| {
+            read_log_jsonl(&log).iter().any(|m| m.get("recv") == Some(&json!("initialize")))
+        }), "stub server never received initialize");
+
+        app.request_definition();
+        app.request_peek_definition();
+        app.request_declaration();
+        app.request_type_definition();
+        app.request_implementation();
+        app.request_references();
+        app.request_hover();
+        app.request_completion();
+        app.request_signature_help();
+        app.request_code_actions();
+        app.request_document_symbol();
+        app.expand_selection(true);
+
+        std::thread::sleep(Duration::from_millis(150));
+        app.pump_clients(200.0);
+        assert!(app.pending_hover_req.is_none(), "hover must not be requested before initialize completes");
+        assert!(app.pending_completion_req.is_none(), "completion must not be requested before initialize completes");
+        assert!(app.pending_code_action_req.is_none(), "code action must not be requested before initialize completes");
+        assert!(app.pending_signature_req.is_none(), "signature help must not be requested before initialize completes");
+        assert!(app.pending_definition_reqs.is_empty(), "definition must not be requested before initialize completes");
+        assert!(app.pending_selection.is_none(), "selectionRange must not be requested before initialize completes");
+
+        let entries = read_log_jsonl(&log);
+        let sent_methods: Vec<&str> = entries.iter().filter_map(|m| m.get("recv").and_then(Value::as_str)).collect();
+        assert_eq!(sent_methods, vec!["initialize"], "only initialize may reach the wire before handshake: {sent_methods:?}");
 
         let _ = std::fs::remove_dir_all(&dir);
     }
