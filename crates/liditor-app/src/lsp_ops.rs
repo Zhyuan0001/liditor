@@ -491,7 +491,7 @@ impl App {
                 if let Some((popup_gen, idx, label)) = self.pending_completion_resolves.remove(&(client_key.to_string(), id)) {
                     if let Some(cs) = self.completions.as_mut() {
                         if cs.popup_gen == popup_gen {
-                            if let Some(item) = cs.items.get(idx).filter(|it| it.label == label) {
+                            if let Some(item) = cs.items.get_mut(idx).filter(|it| it.label == label) {
                                 item.resolved = true;
                             }
                         }
