@@ -263,21 +263,6 @@ impl BackgroundStyle {
     }
 }
 
-/// Default glass tuning values, shared by the config defaults and the settings reset button.
-pub const GLASS_BLUR_DEFAULT: f32 = 28.0;
-pub const GLASS_TINT_DEFAULT: f32 = 0.50;
-pub const GLASS_HIGHLIGHT_DEFAULT: f32 = 0.65;
-pub const GLASS_AMBIENT_DEFAULT: f32 = 1.0;
-pub const BACKGROUND_DIM_DEFAULT: f32 = 0.18;
-pub const GLASS_BLUR_RANGE: (f32, f32) = (4.0, 56.0);
-pub const GLASS_TINT_RANGE: (f32, f32) = (0.22, 0.92);
-pub const GLASS_HIGHLIGHT_RANGE: (f32, f32) = (0.0, 1.2);
-pub const GLASS_AMBIENT_RANGE: (f32, f32) = (0.0, 1.5);
-pub const BACKGROUND_DIM_RANGE: (f32, f32) = (0.0, 0.8);
-/// Opacity of the sidebar / file-manager surface: higher keeps text crisp, lower is frostier.
-pub const SIDEBAR_OPACITY_DEFAULT: f32 = 0.82;
-pub const SIDEBAR_OPACITY_RANGE: (f32, f32) = (0.35, 1.0);
-
 /// How a Markdown document is shown: source only, rendered preview only, live stacked editing
 /// (source above, preview below in one column), or side-by-side split.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1148,9 +1133,11 @@ mod tests {
 
     #[test]
     fn readme_toml_blocks_have_unique_keys_and_parse() {
-        let readme = include_str!("../../../README.md");
+        // Windows checkout uses CRLF (core.autocrlf=true), so normalize line endings before
+        // scanning ```toml fences (otherwise blocks == 0 and the >= 1 assertion fails on Windows).
+        let readme_norm = include_str!("../../../README.md").replace("\r\n", "\n");
         let mut blocks = 0usize;
-        let mut rest = readme;
+        let mut rest = readme_norm.as_str();
         while let Some(start) = rest.find("```toml\n") {
             let after = &rest[start + "```toml\n".len()..];
             let end = after.find("```").expect("closing fence for ```toml block");
