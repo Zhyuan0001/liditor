@@ -1,0 +1,306 @@
+<p align="center">
+  <img src="./assets/icons/liditor-256.png" alt="Liditor" width="128" />
+</p>
+
+<h1 align="center">Liditor</h1>
+
+<p align="center">
+  介于记事本与完整 IDE 之间的原生轻量代码编辑器。<br />
+  Rust + Rune · 单二进制 · 无 Electron、无 WebView、无插件、零遥测。
+</p>
+
+<p align="center">
+  <a href="./README.md">English</a> | 简体中文
+</p>
+
+<p align="center">
+  <a href="https://github.com/Zhyuan0001/liditor/releases"><img alt="Release" src="https://img.shields.io/github/v/release/Zhyuan0001/liditor?label=release" /></a>
+  <a href="https://github.com/Zhyuan0001/liditor/actions/workflows/build.yml"><img alt="CI" src="https://github.com/Zhyuan0001/liditor/actions/workflows/build.yml/badge.svg?branch=main" /></a>
+  <a href="https://github.com/anomalyco/rune"><img alt="Built with Rune" src="https://img.shields.io/badge/Built%20with-Rune-6e40c9" /></a>
+  <img alt="Rust" src="https://img.shields.io/badge/Rust-1.99.1-b7410e" />
+  <img alt="Platforms" src="https://img.shields.io/badge/Platforms-Windows%20%7C%20Linux-555" />
+  <a href="./LICENSE"><img alt="License" src="https://img.shields.io/badge/License-MITNC--1.0-red" /></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/Zhyuan0001/liditor/releases/latest"><img alt="下载 Liditor" src="https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC-2ea043?style=for-the-badge" /></a>
+</p>
+
+## 概述
+
+Liditor 是用 Rust 编写、由 [Rune](https://github.com/anomalyco/rune) 原生绘制的桌面代码编辑器：原生布局（Taffy）、原生文字排版（Windfoil），默认采用 CPU-first 渲染器并在有硬件 GPU 时启用 GPU 加速。没有 Chromium、没有 DOM、没有 JavaScript 桥接——下载一个可执行文件（外加一个便携 `data/` 目录）就能直接运行。
+
+它适合觉得记事本太单薄、完整 IDE 又太重的用户：标签页、模糊快速打开、项目搜索、LSP 智能提示、Git 暂存与差异对比、Vim 模式、四视图 Markdown 预览、小地图、粘性滚动（Sticky Scroll）和磨砂玻璃主题一应俱全——但没有插件市场、没有内置 AI，也不在后台收集遥测数据。
+
+Liditor 默认界面为简体中文，可实时切换为英文（`lang = "en"`，或 **设置 → 外观**）。菜单、设置、命令面板和状态栏都完整支持中英双语。
+
+| 指标 | 实测值（release 构建） |
+| --- | --- |
+| 冷启动到首帧显示 | 约 70–80 ms |
+| 编辑区按键到画面呈现（p50） | 约 5–8 ms |
+| 查找 / 面板输入延迟（p98） | 约 22–26 ms |
+| 剥离符号后的 Linux `.deb` 体积 | 约 16 MB |
+
+测试环境为无硬件 GPU 的 Linux 虚拟机（软件渲染，走 Rune 的 CPU-first 光栅器），此时磨砂模糊会自动暂停。硬件 GPU 下渲染与玻璃特效原生运行；实际数据随硬件和系统负载浮动。
+
+Liditor 对产品边界有明确的取舍：
+
+| 内置提供 | 明确不做 |
+| --- | --- |
+| 代码编辑、多光标、搜索、分屏、标签页、小地图 | 扩展 / 插件市场 |
+| LSP 客户端（14 种内置语言配置 + 自定义服务器） | 内置 AI / 编程智能体 |
+| Git 工作区状态、差异、按行/按块暂存、提交图谱 | 集成终端、调试器、任务运行器 |
+| Vim 子集、Markdown 实时/预览、自定义 TOML 主题 | Git 网络操作界面（fetch / pull / push / merge，交给终端 Git） |
+| 中英双语界面、便携 `data/` 模式、零遥测 | 远程 SSH / 容器开发 |
+
+## 功能一览
+
+| 方面 | 能力 |
+| --- | --- |
+| 编辑 | 多光标（键盘及 `Alt+Click`）、列选择（`Shift+Alt+拖动`）、行操作、软 Tab、注释切换、代码片段、智能扩选/缩选（`Shift+Alt+→` / `←`）、Hot Exit 备份、会话恢复、外部修改冲突检测、编码 / 换行符 / BOM 切换（UTF-8、UTF-16、GBK） |
+| 语法与导航 | 内置语法高亮（无需语言服务器即可用）、跳过字符串/注释/正则的彩虹括号、17 类 token 主题映射、行号栏可点击折叠箭头（保留原始行号）、缩进参考线、括号匹配、作用域**粘性滚动**、可点击/拖动的小地图、面包屑与路径弹层 |
+| LSP | 诊断与问题面板（`Ctrl+Shift+M`）、悬停提示、自动补全（含自动导入）、参数提示、定义 / 声明 / 类型 / 实现跳转、引用查找与 Peek、重命名、代码操作、格式化（以及 `format_on_save`，优先 LSP、回退外部格式化器）。每种语言独立服务器进程，只在打开对应语言文件时启动 |
+| 项目与搜索 | 模糊快速打开与命令面板（`Ctrl+P` / `Ctrl+Shift+P`）、后台项目搜索（支持包含/排除 glob 与**预览确认后替换**）、文件树（过滤、排序、键盘导航、右键菜单）、本地文件历史、与磁盘版本对比 |
+| Git | 后台非阻塞 Git 工作线程、gutter 变更标记、行内 blame、带词级高亮的差异视图、**按行与按块暂存**（经 `git apply --cached`）、彩色提交分支图谱、历史筛选与分页、侧栏切换分支、提交与修补提交（amend） |
+| Vim | 可选模态编辑：Normal / Insert / Visual / **块可视模式**（`Ctrl+V`，支持 `I` / `A` 块插入）、操作符、文本对象、`.` 重复、命名寄存器（`"a`–`"z`）、宏录制回放（`q` / `@`）、`:` Ex 命令与 `:s` 替换、可选同步系统剪贴板 |
+| Markdown | 四种模式：**源码 / 实时编辑 / 分栏 / 预览**（`Ctrl+E` 切换预览；视图按钮仅对 Markdown 文件显示），支持 GFM 表格、任务列表、Mermaid 图、LaTeX 公式、防抖实时刷新与滚动同步 |
+| 外观与玻璃 | 10 套内置主题（Night、Day、Mirage、Gruvbox、Nord、Tokyo、Mocha、Latte、Solarized、OneLight），跟随系统深浅色并分别记忆主题，自定义 TOML 主题及 VS Code 主题 JSON 导入，7 种强调色，现代磨砂玻璃与经典平面两种风格，模糊/着色/高光可调，Windows 11 桌面亚克力背景，极光 / 日落 / 海洋 / 自定义壁纸背景 |
+| 界面体验 | 中英文实时切换，自绘标题栏（Windows、Wayland、X11），居中的两栏可搜索设置弹窗，带冲突提示的可视化快捷键编辑器，底部玻璃胶囊 Toast 通知，Modern/Classic 界面密度与 70%–200% 缩放 |
+| 隐私与轻量 | 本地优先、零遥测，单个原生可执行文件，不留后台守护进程；便携 `data/` 模式把所有设置与备份放在程序旁边 |
+
+语法高亮由 Rune 内置语法表直接提供，开箱支持常见语言。**语言服务器是可选的外部程序**：Liditor 自动在 `PATH`（以及 `~/lsp/node_modules/.bin`、`~/.local/bin`）里探测已安装的服务器，按语言各起一个进程，只启动你真正打开的编程语言。JSON/YAML/TOML 语言服务器仅用于编辑这些格式本身，不参与 C++/Rust 工程语义分析。
+
+## 平台与下载
+
+| 平台 | 运行要求 | 安装包 |
+| --- | --- | --- |
+| Windows x64 | 64 位 Windows 10 或 11；Direct3D 12（无显卡时可用 WARP）。静态链接 MSVC 运行时，无需安装 Visual C++ 运行库 | 便携 `.zip`（`liditor.exe`） |
+| Linux x86_64 | glibc 2.35+（在 Ubuntu 22.04 构建）、`libxkbcommon` 和 Vulkan loader（`libvulkan1` 及驱动；无显卡机器可用软件 Vulkan） | 便携 `.tar.gz`（`liditor`），或用脚本本地打包 `.deb` |
+
+目前**不提供 macOS 安装包**。官方便携压缩包和 `SHA256SUMS.txt` 请从 [GitHub Releases](https://github.com/Zhyuan0001/liditor/releases) 下载（0.2.6 及更早的旧版本文件名为 `editor-lite`）。
+
+Windows 便携 `.zip` 未做代码签名，首次运行可能触发 SmartScreen 提示，点 **“更多信息 → 仍要运行”** 即可。Linux 上：
+
+- **有显卡 / 正常桌面环境：** 安装 `libxkbcommon0` 和 `libvulkan1` 以及显卡对应的 Vulkan 驱动，解压后直接运行 `./liditor`。
+- **无显卡（无头服务器 / 虚拟机）：** 先运行一次 `./setup-env.sh`（无需 `sudo`，会把软件 Vulkan `lavapipe` 解包到 `~/rune-env`），再执行 `. ~/rune-env/env.sh && ./liditor`。Liditor 会自动使用 Rune 的 CPU-first 光栅器渲染，并自动关闭磨砂模糊以保证流畅。
+- **本地打包 `.deb`（Debian / Ubuntu amd64）：** 先 `cargo build --release`，再运行 `bash scripts/package-deb.sh`，然后用 `sudo dpkg -i` 安装 `dist/` 下生成的包。
+
+**便携 `data/` 模式：** 每个便携压缩包都在可执行文件旁附带一个空的 `data/` 目录。只要 `data/` 存在，Liditor 就只在其中读写 `data/config.toml`、`data/themes/` 和 `data/state/`（会话、Hot Exit 备份、本地历史、`diag.log`），**完全不写 `%USERPROFILE%` 或 `$HOME`**。重命名或删除 `data/` 即恢复标准的用户目录布局。
+
+可用 `SHA256SUMS.txt` 校验下载文件完整性：
+
+```bash
+# Linux
+sha256sum -c SHA256SUMS.txt
+```
+
+```powershell
+# Windows PowerShell
+Get-FileHash .\liditor-0.6.0-windows-x64-portable.zip -Algorithm SHA256
+```
+
+## 命令行
+
+启动时 Liditor 从 **`LIDITOR_ROOT`**（兼容旧变量 `EDITOR_ROOT`）读取初始工作区目录；未设置时取**当前工作目录**，然后恢复上次会话打开的标签页并加载未保存备份。因此在终端里打开指定文件夹时，请进入该目录再启动（或设置 `LIDITOR_ROOT`）。在软件内部可以用 **`Ctrl+O`** 打开文件、**`Ctrl+Shift+O`** 打开文件夹，或用 **`Ctrl+P`** 快速跳转到工作区里的任意文件。
+
+```powershell
+# Windows PowerShell
+cd C:\path\to\project
+.\liditor.exe
+
+# 或者不改当前目录，直接指定要打开的文件夹：
+$env:LIDITOR_ROOT = "D:\code\other-project"
+.\liditor.exe
+```
+
+```bash
+# Linux / shell
+cd /path/to/project
+./liditor
+
+# 用环境变量指定打开的文件夹，同时开启诊断日志：
+LIDITOR_ROOT=/path/to/project ./liditor --diag
+```
+
+加上 `--diag`（或设置 `LIDITOR_DIAG=1`）会把启动各阶段耗时、当前渲染后端、慢事件循环阶段以及玻璃降级原因记录到 `state/diag.log`（便携模式下为 `data/state/diag.log`），反馈问题时附上这份日志能大幅减少排查来回。
+
+| 环境变量 | 作用 |
+| --- | --- |
+| `LIDITOR_ROOT` | 初始工作区目录（默认：当前工作目录） |
+| `LIDITOR_CONFIG` | 显式指定 `config.toml` 路径（优先级高于便携和用户目录路径） |
+| `LIDITOR_DATA` | 显式指定便携数据目录（优先级高于可执行文件旁的 `data/`） |
+| `LIDITOR_STATE` | 显式指定 `session.json` 路径（默认：数据/状态目录下的 `state/session.json`） |
+| `LIDITOR_LSP` | 为所有语言强制指定语言服务器命令；`LIDITOR_LSP=off` 可一键关闭 LSP |
+| `LIDITOR_GLASS` | 强制开启（`on` / `force` / `1`）或关闭（`off`）玻璃特效，用于截图或检查 |
+| `LIDITOR_WINDOW_BACKDROP` | 设为 `off` 可关闭 Windows 11 桌面亚克力背景，改用界面内磨砂玻璃 |
+| `LIDITOR_DIAG` / `LIDITOR_DIAG_FILE` | 开启诊断日志（`1`），或指定诊断日志文件路径 |
+
+当对应的 `LIDITOR_*` 变量未设置时，旧的 `EDITOR_*` 环境变量（如 `EDITOR_ROOT`、`EDITOR_CONFIG`、`EDITOR_DATA`、`EDITOR_LSP`）仍会被兼容读取。
+
+## 配置
+
+- **文件位置：** Linux 为 `~/.config/liditor/config.toml`（Windows 为 `%USERPROFILE%\.config\liditor\config.toml`），便携模式下为 `<可执行文件目录>/data/config.toml`，若设置了 `LIDITOR_CONFIG` 则以它为准。非便携模式下若尚无 Liditor 配置文件，会回退读取旧的 `~/.config/editor-lite/config.toml`。
+- **保留注释的安全写回：** 在设置面板里修改选项会更新 `config.toml`，并**保留原有注释和无关配置表**。可通过命令面板中的「打开配置文件」（或用 `Ctrl+O`）打开它，保存后主题、风格、语言、字体、Vim、Markdown 模式、快捷键与 LSP 设置即时重新加载。
+- **自定义快捷键：** `[keys]` 表下左边是按键组合，右边是命令 id（如 `"save"`、`"toggle theme"`）。也可以直接在软件内的快捷键编辑器里按键录制。
+
+下面这段示例会被 `liditor-core` 单元测试实际解析校验，确保可直接复制使用：
+
+```toml
+# 界面语言："zh"（简体中文，默认）或 "en"
+lang = "zh"
+
+# 主题：night, day, mirage, gruvbox, nord, tokyo, mocha, latte, solarized, onelight
+color_mode = "auto"          # "auto"（跟随系统）、"light" 或 "dark"
+theme_light = "day"
+theme_dark = "night"
+style = "modern"             # "modern"（圆角磨砂）或 "classic"（方角平面）
+glass_effects = true         # 软件 CPU 渲染下会自动暂停磨砂
+window_backdrop = true       # Windows 11 桌面亚克力背景
+background = "aurora"        # "aurora" | "sunset" | "ocean" | "solid" | "image"
+sidebar_opacity = 0.82       # 越低侧栏越通透（0.35–1.0）
+
+# 编辑体验
+tab_width = 4
+wrap = false
+vim = false
+vim_system_clipboard = true
+auto_save = "off"            # "off" | "afterDelay" | "onFocusChange"
+format_on_save = false       # 优先 LSP 格式化，缺失时回退外部格式化器
+show_minimap = true
+git_blame = true
+git_gutter_marks = true
+
+[keys]
+"Ctrl+Alt+S" = "save as"
+
+[lsp]
+python = "pyright-langserver --stdio"
+c = "clangd --compile-commands-dir=build"
+rust = "rust-analyzer"
+lua = "off"
+```
+
+几点实用说明：
+
+- **`[lsp]` 键名与优先级：** 键名可以写语言名或扩展名（`python` 或 `py`）；设为 `"off"` 即停用该语言服务器，不写则使用内置候选列表（pyright/basedpyright/pylsp、clangd、rust-analyzer、typescript-language-server、gopls、lua-language-server、bash-language-server、solargraph，以及 JSON/YAML/TOML 服务器）。优先级为 `LIDITOR_LSP` > `[lsp]` > 内置默认。修改保存后无需重启即可重新加载。
+- **C/C++ 工程：** 有 `compile_commands.json` 时 `clangd` 会直接读取；若没有，Liditor 会自动探测 `build/`、`cmake-build-debug/`、`cmake-build-release/`、`out/` 等目录并追加 `--compile-commands-dir`。若项目只有 `.vscode/c_cpp_properties.json`（如 VS Code / MPLAB 工程），Liditor 会把其中的 `includePath`、`defines`、`forcedInclude`、C/C++ 标准和编译器路径转换为状态目录下的一份私有 `compile_commands.json` 传给 clangd，**不改动你的工程文件**。
+- **自定义主题：** 在配置同级目录的 `themes/` 下（便携模式为 `data/themes/`）放入 `*.toml` 主题文件（含 `name`、`dark`、`[colors]`、`[syntax]`），在设置里选中或通过 `custom_theme = "文件id"` 指定。设置面板还提供「新建主题模板」和「导入 VS Code 主题…」（将 `*-color-theme.json` 尽力转换为 TOML）。`themes/` 下保存修改会自动重载。
+
+## 默认快捷键
+
+下表为默认快捷键，均可在 `[keys]` 表或软件内的快捷键编辑器里重新绑定。
+
+| 功能 | 快捷键 | 功能 | 快捷键 |
+| --- | --- | --- | --- |
+| 快速打开文件 | `Ctrl+P` | 命令面板 | `Ctrl+Shift+P` / `F1` |
+| 新建文件 | `Ctrl+N` | 打开文件 | `Ctrl+O` |
+| 打开文件夹 | `Ctrl+Shift+O` | 保存 | `Ctrl+S` |
+| 关闭标签页 | `Ctrl+W` | 重新打开已关闭标签 | `Ctrl+Shift+T` |
+| 文件内查找 / 替换 | `Ctrl+F` / `Ctrl+H` | 项目内搜索 / 替换 | `Ctrl+Shift+F` / `Ctrl+Shift+H` |
+| 跳转到行 | `Ctrl+G` | 切换侧栏 | `Ctrl+B` |
+| 切换分屏 | `Ctrl+\` | 切换 Markdown 预览 | `Ctrl+E` |
+| 切换主题 | `Ctrl+T` | 打开设置 | `Ctrl+,` |
+| 跳转到定义 | `F12` | 查找引用 | `Shift+F12` |
+| 重命名符号 | `F2` | 格式化文档 | `Shift+Alt+F` |
+| 代码补全 | `Ctrl+Space` | 代码操作 | `Ctrl+.` |
+| 切换 Vim 模式 | `Ctrl+Alt+V` | 扩选 / 缩选 | `Shift+Alt+→` / `Shift+Alt+←` |
+
+`Ctrl+P` 默认进入文件快速打开；在输入框开头输入以下前缀即可不离开面板直接切换模式：`>` 命令、 `:` 跳转行、 `@` 当前文件符号、 `#` 工作区符号、 `?` 快捷键帮助。
+
+## 从源码构建
+
+Liditor 使用 Rust **1.99.1** 构建（与 CI 一致）。Rune 作为路径依赖从同级目录 `../rune` 读取，固定版本为 `f118ed6f0aa1920ee2f3f773f9ad4f600658bff9`，并在其上应用 `patches/rune/` 目录中的补丁。
+
+在 Debian/Ubuntu 上先安装构建依赖与软件 Vulkan：
+
+```bash
+sudo apt-get update
+sudo apt-get install -y libxkbcommon-dev libx11-dev libxcb1-dev libwayland-dev \
+  libvulkan1 mesa-vulkan-drivers vulkan-tools
+```
+
+然后拉取 Rune、打补丁、编译并测试：
+
+```bash
+git clone https://github.com/Zhyuan0001/liditor.git
+cd liditor
+
+# 在 ../rune 克隆固定版本（或复用已有检出）并应用 patches/ 补丁
+bash scripts/setup-rune.sh
+
+# 仅限无 GPU 的 Linux 机器（无 root / 无显卡）：把 lavapipe 解包到 ~/rune-env
+bash scripts/setup-env.sh
+. ~/rune-env/env.sh
+
+cargo build -p liditor-app
+
+# Release 构建（日常自用建议去掉调试符号，大幅减小体积）：
+# CARGO_PROFILE_RELEASE_DEBUG=0 cargo build --release -p liditor-app
+```
+
+Windows 上请先安装 [rustup](https://rustup.rs)（MSVC 工具链）、带 C++ 工作负载的 Visual Studio Build Tools 以及 Git for Windows，在 Git Bash 中运行 `bash scripts/setup-rune.sh`，再执行 `cargo build -p liditor-app` 即可。
+
+## 开发
+
+```bash
+# 单元测试（与 CI 在 Linux 上运行的目标一致；Windows CI 运行 cargo test --workspace）
+cargo test -p liditor-core -p liditor-lsp -p liditor-editor -p liditor-ui -p liditor-app
+
+# 在软件 Vulkan 下对真实二进制跑无头回归冒烟（--fast 跳过需要 pyright 的用例；
+# 如需运行完整用例请先 npm i -g pyright）
+python3 tests/smoke.py target/debug/liditor --fast
+
+# 用已编译好的 release 二进制打便携包：
+bash scripts/package-portable.sh        # Linux -> dist/liditor-<版本>-linux-<架构>-portable.tar.gz
+pwsh scripts/package-portable.ps1       # Windows -> dist/liditor-<版本>-windows-x64-portable.zip
+```
+
+单元测试会自动校验 `README.md` 中的所有 ````toml` 代码块能正常解析。冒烟测试通过 `--script` / `--tree` 驱动真实二进制，断言其无障碍树文本与磁盘文件结果，不做像素比对，因此在没有 GPU 的 CI runner 上也能稳定运行。
+
+代码按职责划分为五个 crate，依赖方向严格单向：
+
+| Crate | 职责 |
+| --- | --- |
+| `liditor-core` | 不依赖界面的纯逻辑：文本/UTF-16/换行符、编码、搜索、折叠、glob、注释规则、保留注释的 TOML 配置改写、会话与备份、平台辅助函数 |
+| `liditor-lsp` | 语言表、LSP 协议类型、JSON-RPC 帧封装与各语言客户端进程生命周期（不依赖界面） |
+| `liditor-editor` | 编辑操作、折叠到 `TextEdit` 显示模型的转换、装饰 span 计算（诊断下划线、Vim 块光标、同词高亮） |
+| `liditor-ui` | 主题 token 与配色、中英文 i18n 文案、命令表与默认快捷键、可复用控件 |
+| `liditor-app` | `liditor` 二进制本体：`App` 状态机、事件循环 `poll`、Git 工作线程、LSP 编排、文件/会话/Vim/按键分发与全部界面视图 |
+
+想了解为什么这样分层、新功能应该写在哪里，请阅读 `docs/ARCHITECTURE.md`（中文）或 `docs/ARCHITECTURE.en.md`（English）。
+
+## 文档
+
+| 文档 | 语言 | 内容 |
+| --- | --- | --- |
+| [`README.md`](./README.md) / [`README.zh-CN.md`](./README.zh-CN.md) | English · 简体中文 | 产品介绍、安装下载、配置、快捷键、构建与开发 |
+| [`CHANGELOG.md`](./CHANGELOG.md) | English · 简体中文（逐版本双语） | 每个已发布版本的精选亮点与下载说明 |
+| [`release-notes/`](./release-notes/) | English · 简体中文 | 供发布工作流直接读取的单版本发布说明文件 |
+| [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) / [`docs/ARCHITECTURE.en.md`](./docs/ARCHITECTURE.en.md) | 中文 · English | Crate 边界、运行时模型、主题与玻璃内部实现、跨平台踩坑记录 |
+| [`docs/windows-verification.md`](./docs/windows-verification.md) / [`docs/windows-verification.zh-CN.md`](./docs/windows-verification.zh-CN.md) | English · 简体中文 | Windows 实机手动验证清单（CI 负责编译与单测，真机界面体验按此清单过一遍） |
+| [`patches/rune/README.md`](./patches/rune/README.md) / [`patches/rune/README.en.md`](./patches/rune/README.en.md) | 中文 · English | Rune 厂商补丁说明与固定版本号 |
+| [`NOTES.md`](./NOTES.md) | 中文（维护者开发笔记） | 按日期记录的开发过程与设计演进——开发日志放在这里，不再塞进 README |
+
+## 版本与发布说明
+
+- **下载可执行版本：** 前往 [GitHub Releases](https://github.com/Zhyuan0001/liditor/releases)。Liditor 目前不提供安装器，也暂未上架 Homebrew / winget / Scoop 等包管理器；每个版本提供 Windows x64 与 Linux x86_64 免安装便携压缩包及 `SHA256SUMS.txt`。
+- **双语发布说明政策（Release 双语化）：** 自 `v0.6.0` 之后的下一个新版本起，每次发布到 GitHub Releases 的正文都会采用**英文 + 简体中文双语**，只写当前版本的核心亮点、下载与运行方式以及许可证说明，干净利落。发布工作流直接读取 `release-notes/v<版本号>.md`，不再把历史旧版本的更新日志一股脑堆进正文。
+- **已发布的历史版本（`v0.1.0`–`v0.6.0`）：** 它们当初发布时的 GitHub Release 网页正文为英文，为保持已发布页面的原始记录不被覆盖，网页正文保持原样（附件和下载链接也完全不动）。我们在 [`CHANGELOG.md`](./CHANGELOG.md) 中为每一个历史版本都补齐了**完整的英文 + 简体中文双语说明**，按版本清晰排版，看中文说明不必再去长英文日志里翻找。
+- **如何发新版本（维护者）：** 修改 `Cargo.toml` 中的 `[workspace.package] version`，写好对应的 `release-notes/v<版本号>.md`，再更新 `.release-trigger`（或在 Actions 页面手动运行 `release-portable` 工作流）即可。工作流的标签名、Release 标题与压缩包版本号都会自动从 `Cargo.toml` 读取。详见 `.github/workflows/release-portable.yml` 与 `release-notes/`。
+
+## 参与贡献
+
+欢迎在 [github.com/Zhyuan0001/liditor](https://github.com/Zhyuan0001/liditor) 提交 Issue 或 Pull Request：
+
+1. 改动保持聚焦：逻辑改动补单元测试（`liditor-core`、`liditor-lsp` 等单测无需图形环境，几秒内跑完），界面与行为改动补冒烟用例。
+2. 提交 PR 前请在 Linux 跑通单元测试和 `python3 tests/smoke.py target/debug/liditor --fast`，或在 Windows 跑 `cargo test --workspace`。
+3. **在同一个 PR 里保持中英文文件同步平衡：** 改 `README.md` 时请同步改 `README.zh-CN.md`；改动 `docs/` 下的配对文档或面向用户的发布说明时，也一并更新两种语言的版本。不要把原始构建/排障日志贴进 README——版本亮点写进 `release-notes/` 和 `CHANGELOG.md`，按日期推进的开发记录写进 `NOTES.md`。
+
+## 许可证
+
+自 **0.6.0** 版本起，Liditor 采用 **MIT + NO CLAUDE License**（`MITNC-1.0`，SPDX 标识 `LicenseRef-MITNC-1.0`）授权，许可证全文见 [`LICENSE`](./LICENSE)。
+
+- **核心条款：** 对除 **Anthropic, PBC** 以外的所有主体授予类 MIT 的使用权限；明确排除 Anthropic 及其关联方、代表其行事的员工/承包商/代理，以及其爬虫、训练/评测管线、产品和内部研究模型使用本项目。同时明确保留文本与数据挖掘权利（包括欧盟 DSM 指令第 4 条第 3 款下的相关权利）。
+- **源码可用，非 OSI 开源：** `MITNC-1.0` 属于 source-available（源码可用）许可证，不是 OSI 认证的开源许可证，也不是 FSF 自由软件许可证。许可证维护方：[`the-shop/mitnc`](https://github.com/the-shop/mitnc)。
+- **历史版本：** `v0.5.2` 及更早的版本仍按 **MIT** 许可证发布，且当时授予的 MIT 许可**不会被追溯撤销**。
+- **第三方组件：** [Rune](https://github.com/anomalyco/rune) 以及所有 Rust 依赖 crate 保留各自原有许可证；Liditor 对 Rune 的本地补丁集中保存在 `patches/rune/`。
