@@ -134,6 +134,7 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
     ("sidebar.scm_staged", "暂存的更改", "Staged Changes"),
     ("sidebar.scm_changes", "更改", "Changes"),
     ("sidebar.scm_commit_placeholder", "提交信息（Ctrl+Enter 提交）", "Commit message (Ctrl+Enter to commit)"),
+    ("sidebar.scm_commit", "提交", "Commit"),
     ("sidebar.scm_stage", "暂存", "Stage"),
     ("sidebar.scm_unstage", "取消暂存", "Unstage"),
     ("sidebar.scm_stage_all", "全部暂存", "Stage All"),
