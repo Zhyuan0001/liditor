@@ -1534,11 +1534,9 @@ impl App {
 
     pub(crate) fn nav_forward(&mut self) {
         let Some(next) = self.nav_forward.pop() else { return };
-        if let Some(d) = self.docs.get(self.active) {
-            if let Some(p) = d.path.clone() {
-                let (line, col) = byte_line_col(&d.edit.text, d.edit.focus);
-                self.nav_back.push(Loc { path: p, line, col });
-            }
+        if let Some(d) = self.docs.get_mut(self.active) {
+            let at = pos_byte(&d.edit.text, &line_starts(&d.edit.text), next.line, next.col);
+            d.edit.set_selection(at, at);
         }
         self.open(&next.path);
         if let Some(d) = self.docs.get_mut(self.active) {
@@ -2249,7 +2247,7 @@ mod project_tests {
         // Explicit user flags win, and non-clangd programs are untouched.
         let custom = vec!["--compile-commands-dir=custom".to_string()];
         assert_eq!(clangd_args(&dir, "clangd", &custom), custom);
-        assert!(clangd_args(&dir, "clangd", &[]).is_empty());
+        assert!(clangd_args(&dir, "pyright-langserver", &[]).is_empty());
         std::fs::write(dir.join("compile_commands.json"), "[]").unwrap();
         assert!(clangd_args(&dir, "clangd", &[]).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
@@ -3391,4 +3389,3 @@ while True:
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
-
