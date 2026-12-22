@@ -939,6 +939,81 @@ CASES = [
         "has": ['"key": "outline-item-0"', "main"],
     },
     {
+        "name": "LSP tab switches and close reopen keep clean handshake and didOpen order",
+        "events": [
+            *open_by_palette("be", 0.2),
+            *open_by_palette("ot", 2.2),
+            *open_by_palette("be", 3.8),
+            key("w", 5.4, cmd=True),
+            *open_by_palette("be", 6.4),
+            key("w", 8.0, cmd=True),
+        ],
+        "at": 9.2,
+        "lsp": True,
+        "extra": {"other.rs": "fn other() { let x = 2; }\n"},
+        "cfg": '[lsp]\nrust = "{py} {fake} --tag=rs --log={root}/rs.log"\n',
+        "log_has": [
+            ("rs.log", "recv\tinitialized"),
+            ("rs.log", "didOpen\trust "),
+            ("rs.log", "didClose\t"),
+        ],
+        "log_lacks": [("rs.log", "proto-bug")],
+    },
+    {
+        "name": "LSP completion resolve auto import matches selected duplicate label",
+        "events": [
+            *open_by_palette("be", 0.2),
+            key(" ", 1.8, cmd=True),
+            key("Down", 2.8),
+            key("Enter", 3.4),
+        ],
+        "at": 5.6,
+        "lsp": True,
+        "cfg": '[lsp]\nrust = "{py} {fake} --tag=w1 --log={root}/rs.log"\n',
+        "value_has": ["# import_pick_2\nsecond_choice main() { let rune = 1; }"],
+        "value_lacks": ["first_choice", "import_pick_1"],
+        "log_has": [("rs.log", "recv\tcompletionItem/resolve")],
+    },
+    {
+        "name": "LSP completion auto import and body undo together in one Ctrl+Z",
+        "events": [
+            *open_by_palette("be", 0.2),
+            key(" ", 1.8, cmd=True),
+            key("Down", 2.8),
+            key("Enter", 3.4),
+            key("z", 4.4, cmd=True),
+        ],
+        "at": 5.8,
+        "lsp": True,
+        "cfg": '[lsp]\nrust = "{py} {fake} --tag=w1 --log={root}/rs.log"\n',
+        "value_has": ["fn main() { let rune = 1; }"],
+        "value_lacks": ["import_pick_", "second_choice", "first_choice"],
+        # Prove on the server wire log that the completion+auto-import DID apply first (via a
+        # didChange carrying the escaped two-line text) and that undo THEN sent it back to the
+        # original text. Never passes just because the popup failed to open.
+        "log_seq": [("rs.log", [
+            r'"# import_pick_2\nsecond_choice main() { let rune = 1; }',
+            r'"fn main() { let rune = 1; }',
+        ])],
+    },
+    {
+        "name": "LSP code action resolve with surviving data runs command and server applyEdit",
+        "events": [
+            *open_by_palette("be", 0.2),
+            key(".", 2.0, cmd=True),
+        ],
+        "at": 7.0,
+        "lsp": True,
+        "cfg": '[lsp]\nrust = "{py} {fake} --tag=w1 --log={root}/rs.log"\n',
+        "value_has": ["//SERVER_OK", "/*CA_OK*/"],
+        "log_has": [
+            ("rs.log", "recv\tcodeAction/resolve"),
+            ("rs.log", "recv\tworkspace/executeCommand"),
+            ("rs.log", 'apply-edit-reply\t{"applied": true}'),
+        ],
+        "log_lacks": [("rs.log", "code-action-resolve-extra")],
+    },
+    {
         "name": "sticky scroll pins the enclosing function header while scrolled",
         "events": [
             *open_by_palette("sticky", 0.2),
@@ -2035,7 +2110,7 @@ CASES = [
         "name": "LSP custom server form adds an entry and writes config",
         "events": [
             key(",", 0.2, cmd=True), click("settings-search", 0.55), typed("lsp", 0.75),
-            {"t": 0.95, "type": "wheel", "key": "settings-scroll", "dy": -700},
+            {"t": 0.95, "type": "wheel", "key": "settings-scroll", "dy": -805.0, "precise": False},
             click("lsp-key-input", 1.35), typed("rust", 1.5),
             click("lsp-cmd-input", 1.7), typed("my-lsp --stdio", 1.85),
             click("lsp-add", 2.6),
@@ -2048,7 +2123,7 @@ CASES = [
         "name": "LSP language switch disables a built-in server and persists off",
         "events": [
             key(",", 0.2, cmd=True), click("settings-search", 0.55), typed("lsp", 0.75),
-            {"t": 0.95, "type": "wheel", "key": "settings-scroll", "dy": -230},
+            {"t": 0.95, "type": "wheel", "key": "settings-scroll", "dy": -264.5, "precise": False},
             click("lsp-lang-go", 1.35),
         ],
         "at": 2.1,
@@ -2060,7 +2135,7 @@ CASES = [
         "cfg": '[lsp]\npython = "pyright-langserver --stdio"\n',
         "events": [
             key(",", 0.2, cmd=True), click("settings-search", 0.55), typed("lsp", 0.75),
-            {"t": 0.95, "type": "wheel", "key": "settings-scroll", "dy": -650},
+            {"t": 0.95, "type": "wheel", "key": "settings-scroll", "dy": -747.5, "precise": False},
             click("lsp-remove-0", 1.35),
         ],
         "at": 2.1,
@@ -2201,8 +2276,25 @@ def main():
                     assert os.path.exists(path), f"no {name} written"
                     text = open(path, encoding="utf-8").read()
                     assert needle in text, f"{needle!r} not in {name}: {text[:300]!r}"
+                for name, needle in case.get("log_lacks", []):
+                    path = os.path.join(root, name)
+                    text = open(path, encoding="utf-8").read() if os.path.exists(path) else ""
+                    assert needle not in text, f"unexpected {needle!r} in {name}:\n{text}"
+                for name, needles in case.get("log_seq", []):
+                    path = os.path.join(root, name)
+                    assert os.path.exists(path), f"no {name} written"
+                    lines = open(path, encoding="utf-8").read().splitlines()
+                    pos = 0
+                    for needle in needles:
+                        found = next((i for i in range(pos, len(lines)) if needle in lines[i]), None)
+                        assert found is not None, f"{needle!r} after line {pos} not found in {name}:\n" + "\n".join(lines[-20:])
+                        pos = found + 1
                 for name in case.get("log_absent", []):
                     assert not os.path.exists(os.path.join(root, name)), f"{name} should not have been started"
+                for log_path in sorted(glob.glob(os.path.join(root, "*.log"))):
+                    with open(log_path, encoding="utf-8") as lf:
+                        bad = [line for line in lf.read().splitlines() if "proto-bug" in line]
+                    assert not bad, f"LSP protocol violation in {os.path.basename(log_path)}: {bad}"
                 for role, key_, name, value in case.get("nodes", []):
                     assert any(n[0] == role and (not key_ or n[1] == key_) and n[2] == name
                                and (value is None or n[3] == value) for n in nodes(tree)), \
