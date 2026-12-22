@@ -1021,7 +1021,7 @@ pub fn remove_key_override(raw: &str, action: &str) -> String {
 }
 
 /// Persist (or clear, when `combo` is `None`) a `[keys]` override for a command.
-pub fn save_key_override(action: &str, combo: Option<&str>) -> String {
+pub fn save_key_override(action: &str, combo: Option<&str>) {
     let path = config_path();
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
