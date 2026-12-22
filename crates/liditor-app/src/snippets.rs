@@ -1,5 +1,9 @@
 //! Built-in code snippets: type a short prefix at the caret and press Tab to expand it.
 //! Templates use `\u{1}` as the final caret marker; continuation lines inherit the line's indent.
+//!
+//! 中文模块导读（内置离线代码片段库：不依赖 LSP 的轻量模板补全，如输入 `fn` + Tab 展开函数骨架）：
+//! - 模板里用特殊控制字符 `U+0001`（常量 `M`，源码里写作转义字符字面量）作为**展开后的最终光标落点标记**——选 `U+0001` 是因为它永远不会出现在正常代码模板文本里，不会与 `$0` 等 snippet 语法混淆，查找位置只需 `line.find(M)`。
+//! - 覆盖语言：Rust、Python、JS/TS、C/C++、Go、Shell、Markdown（如 `table` 直接展开 Markdown 表格骨架）。
 
 const M: char = '\u{1}';
 
@@ -53,6 +57,7 @@ const DEFS: &[Def] = &[
     Def { lang: "markdown", prefix: "code", body: "```\n\u{1}\n```" },
 ];
 
+/// 语言名别名归一：把扩展名或常见别名统一映射到片段表用的标准语言名（如 `py`→`python`、`tsx`/`ts`→`typescript`、`c++`/`hpp`→`cpp`、`bash`→`shell`）。
 fn norm_lang(lang: &str) -> &str {
     let l = lang.trim().to_ascii_lowercase();
     match l.as_str() {
@@ -71,18 +76,22 @@ fn norm_lang(lang: &str) -> &str {
 
 /// Expand a snippet for `lang` with body indented by `indent` on continuation lines.
 /// Returns the replacement text and the final caret byte offset inside it.
+/// 查找并展开代码片段，返回 `(展开后的文本, 光标在新文本中的相对字节偏移)`。
+/// 两个细节：① **续行自动继承缩进**——模板第二行起若不为空行，行首都拼上调用方传来的当前行缩进 `indent`，所以在函数内部缩进了 4 格的地方输入 `for` 展开出来的循环体也会跟着对齐；② 光标偏移 `caret` 取的是标记字符 `M` **被移除前**在 `out` 里的长度，再把 `M` 本身删掉不写入结果，因此光标正好停在标记处且文本里不含控制字符。
 pub(crate) fn expand(lang: Option<&str>, prefix: &str, indent: &str) -> Option<(String, usize)> {
     let l = norm_lang(lang?);
     let def = DEFS.iter().find(|d| d.lang == l && d.prefix == prefix)?;
     let mut out = String::new();
     let mut caret = None;
     for (li, line) in def.body.split('\n').enumerate() {
+        // 非首行补换行符并加当前行基础缩进：模板内部的相对缩进（如 4 空格）保留在 `line` 里，与外部 `indent` 叠加后层级自然正确。
         if li > 0 {
             out.push('\n');
             if !line.is_empty() {
                 out.push_str(indent);
             }
         }
+        // 在该行找到光标标记字符 `M`：先把 `M` 前面的文本推进结果，立刻记录当前字节长度 `out.len()` 作为光标位置（还没把 `M` 推入），再推入 `M` 之后的剩余文本。
         if let Some(pos) = line.find(M) {
             out.push_str(&line[..pos]);
             caret = Some(out.len());

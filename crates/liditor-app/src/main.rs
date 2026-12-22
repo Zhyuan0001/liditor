@@ -1,3 +1,8 @@
+//!
+//! 中文入口导读（程序从这里启动，5 分钟看懂整个项目的骨架）：
+//! - Liditor 是**单进程多线程 + 事件驱动每帧回调**的 Rust 原生应用，GUI 由自研渲染框架 **Rune** 绘制（`TextEdit` 来自 Rune，`rune-kit` 提供 diff/kit 组件）。本 crate 是二进制 crate（没有 `lib.rs`），`main.rs` 顶部的 `mod` 声明就是整个应用的模块清单。
+//! - `rune::AppSpec<App>` 把四个核心钩子交给框架：`init = app::init`（构建初始 `App` 状态）、`setup = app::setup`（窗口创建后初始化后台线程与 LSP）、`poll = app::poll`（每次事件循环唤醒时的「心跳」，驱动 LSP/Git/自动保存/文件监听等所有异步任务）、`on_key = keys::on_key`（全局快捷键分发），`view = views::view`（纯函数式地从 `&App` 状态画出整棵 UI 视图树）。
+//! - 心智模型一句话：**所有交互都收敛成「修改 `App` 状态」→ 框架下一帧调用 `views::view(&app, ...)` 重绘界面**。理解这一点，整个代码库就不会迷路。
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 #![forbid(unsafe_code)]
 
@@ -42,6 +47,8 @@ fn main() {
     let diag_arg = std::env::args().any(|a| a == "--diag");
     diag::init(diag_arg);
     let _ = rune::set_app_icon_choice(rune::AppIcon::Image(include_bytes!("../../../assets/icon.png").to_vec()));
+    // 组装 Rune 应用描述表 `AppSpec`：指定窗口标题 "Liditor"、默认尺寸 1320×880、初始状态构造函数 `app::init`、视图渲染函数 `views::view`，以及下面单独指定的 `setup`/`poll`/`on_key` 回调。
+    // 注意 `main.rs` **不解析命令行文件路径参数**（只识别 `--diag` 打开性能诊断日志）；工作区根目录由 `app::init` 里读取环境变量 `LIDITOR_ROOT` 或当前工作目录决定。
     let spec = rune::AppSpec::<App> {
         scenes: &[],
         setup: Some(app::setup),
@@ -52,6 +59,7 @@ fn main() {
     // Draw the titlebar inside the view on every platform: one 32pt band with the brand and
     // menus (drag region) and Rune-drawn caption buttons / macOS traffic lights over the ends.
     let cfg = liditor_core::config::Config::load();
+    // 链式配置窗口外观与行为：垂直同步 `vsync` 来自配置、自绘标题栏高度 `TOP_H`（顶部品牌栏与菜单与窗口标题栏融为一体）、全尺寸内容区域与拖拽区域。
     let app = rune::App::new(spec)
         .vsync(cfg.vsync)
         .titlebar(rune::Titlebar::new(views::TOP_H))

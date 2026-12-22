@@ -1,10 +1,15 @@
 //! The language table: which extensions a language owns, its LSP `languageId`, and which
 //! servers to try. Adding a language is one row.
+//!
+//! 中文模块导读（语言与 LSP 服务器映射表）：
+//! - `LANGS` 静态表声明 Liditor 内置支持的 15 种语言：内部名称、LSP 协议用的 `languageId`、文件扩展名列表，以及按优先级排列的候选语言服务器命令（例如 Python 依次尝试 `pyright-langserver` → `basedpyright-langserver` → `pylsp`）。
+//! - `resolve` 负责在 PATH 与常见安装目录里找到语言服务器的可执行文件实际路径。
 
 use std::path::{Path, PathBuf};
 
 /// A language Liditor can hand to a language server.
 #[derive(Clone, Copy, Debug)]
+/// 一种语言的静态描述：`name`（界面/内部语言名）、`id`（发给 LSP 的 languageId）、`exts`（关联扩展名）、`servers`（候选 LSP 二进制与默认启动参数，排在前的优先）。
 pub struct Lang {
     /// Our name for the language; also the key in `[lsp]` config.
     pub name: &'static str,
@@ -62,12 +67,14 @@ fn find(lang: &str) -> Option<&'static Lang> {
 }
 
 /// The language a path belongs to, by extension.
+/// 根据文件扩展名反查语言名（不区分大小写，例如 `.h` 映射到 `c` 而非 `cpp` 因为表里 `c` 在前）。
 pub fn lang_of_path(path: &Path) -> Option<&'static str> {
     let ext = path.extension()?.to_str()?;
     LANGS.iter().find(|l| l.exts.iter().any(|e| e.eq_ignore_ascii_case(ext))).map(|l| l.name)
 }
 
 /// The `languageId` a server wants in `didOpen`.
+/// 把内部语言名映射为 LSP `languageId`（多数相同，如 `shellscript` 对应 sh）；未知语言回退 `"plaintext"`。
 pub fn lang_id_of(lang: &str) -> &'static str {
     find(lang).map(|l| l.id).unwrap_or("plaintext")
 }
@@ -78,6 +85,7 @@ pub fn exts_of(lang: &str) -> &'static [&'static str] {
 }
 
 /// The servers to try for a language, in order.
+/// 返回某语言的内置候选服务器列表 `(程序名, 参数列表)`；配合 `[lsp]` 用户配置和 `LIDITOR_LSP` 环境变量做三级覆盖。
 pub fn default_servers(lang: &str) -> Vec<(String, Vec<String>)> {
     find(lang)
         .map(|l| l.servers.iter().map(|(p, a)| (p.to_string(), a.iter().map(|s| s.to_string()).collect())).collect())
@@ -87,6 +95,8 @@ pub fn default_servers(lang: &str) -> Vec<(String, Vec<String>)> {
 /// Find a program on `PATH`, in `~/lsp/node_modules/.bin`, in `~/.local/bin`, or at an explicit
 /// path. npm installs servers as shims (`pyright-langserver.cmd` on Windows), so `.exe`, `.cmd`
 /// and `.bat` are looked for too.
+/// 把服务器程序名解析成真实可执行文件路径。若参数本身包含路径分隔符（用户给了具体路径）直接检查存在性；否则在 PATH 各目录以及常见开发工具目录中查找。
+/// 跨平台细节：按平台选 PATH 分隔符（Windows `;`、Linux/macOS `:`）；额外搜索 `~/lsp/node_modules/.bin`（本项目的 node LSP 安装位置）、`~/.cargo/bin`（rust-analyzer）、Windows 的 npm 全局目录 `AppData/Roaming/npm` 与 Python `Scripts` 目录；Windows 下候选文件名依次尝试无后缀、`.exe`、`.cmd`、`.bat`。
 pub fn resolve(prog: &str) -> Option<PathBuf> {
     let p = Path::new(prog);
     if p.components().count() > 1 {
@@ -125,6 +135,7 @@ pub fn resolve(prog: &str) -> Option<PathBuf> {
         }
     }
     for dir in dirs {
+        // Windows 的 npm 包安装的全局命令通常是 `.cmd` 批处理包装脚本，只搜 `.exe` 会漏掉 pyright/typescript-language-server，所以后缀四种都要试。
         for name in [prog.to_string(), format!("{prog}.exe"), format!("{prog}.cmd"), format!("{prog}.bat")] {
             let cand = dir.join(name);
             if cand.is_file() {

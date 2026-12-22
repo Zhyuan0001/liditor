@@ -1,5 +1,9 @@
 //! The six top menus and their rows. Each row names a command id from `liditor_ui::commands`,
 //! so menus, the command palette and keyboard shortcuts stay in sync.
+//!
+//! 中文模块导读（顶部六个下拉菜单：文件 / 编辑 / 选择 / 视图 / 转到 / 帮助）：
+//! - 纯数据声明：菜单项不是散落的 UI 回调闭包，而是声明式的 `Row` 列表（`Row::Action { label, command }` 或分隔线 `Row::Sep`）。每个 `Action` 只写「显示文案的 i18n 键」和「命令 ID」，右侧快捷键提示由 UI 层去 `commands::command(command)` 自动查——所以菜单项天然支持快捷键展示和命令面板统一执行。
+//! - 国际化：菜单本身不存中文字符串，只存 i18n key（如 `"menu.file.save"`），渲染时经 `App::t` 按当前语言查表翻译成中文或英文。
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Menu {
@@ -40,6 +44,7 @@ impl Menu {
 
 /// One row in a dropdown menu.
 #[derive(Clone, Copy)]
+/// 菜单下拉列表里的一行：要么是可点击的命令项 `Action`（含文案 key 与命令 ID），要么是分组细横线 `Sep`。
 pub(crate) enum Row {
     /// A command row: the i18n key of the label (may be overridden by [`dynamic_label`]) and the
     /// command id whose default shortcut is shown on the right.
@@ -163,6 +168,7 @@ const HELP_ROWS: &[Row] = &[
 ];
 
 /// Dynamic menu labels that reflect a toggle's current state. Returns a label key.
+/// 动态菜单文案：菜单项名称不是死的——比如开了自动换行时菜单显示「关闭自动换行」，关了则显示「开启自动换行」；预览、Vim、分栏、侧栏、问题面板和自动保存模式也都在这里根据 `App` 当前状态实时切换对应的 i18n 键。
 pub(crate) fn dynamic_label(s: &crate::app::App, label: &'static str) -> &'static str {
     match label {
         "preview" => {

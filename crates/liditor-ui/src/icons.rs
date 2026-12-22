@@ -1,4 +1,7 @@
 //! Line icons (16 px grid, `currentColor`) drawn through Rune's SVG icon path.
+//!
+//! 中文模块导读（应用自定义矢量 SVG 图标集：侧栏开关、设置齿轮、左右/上下分栏、毛玻璃水滴等 Rune 内置图标库里没有的图标）：
+//! - 每个图标是一个 `pub static ... : Icon`，`view: 16.0` 表示在 16×16 坐标画布里绘制，`body` 存 SVG path/rect 元素字符串并统一用 `stroke="currentColor"`（继承调用处的 `.color(...)` 颜色，因此同一图标在浅色/深色/激活态下自动变色，不用准备两份图片！）。
 
 use rune::Icon;
 

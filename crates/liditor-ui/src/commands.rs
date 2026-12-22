@@ -3,9 +3,14 @@
 //!
 //! Key dispatch in `liditor-app` reads the same ids, `[keys]` in `config.toml` overrides them,
 //! and the palette lists them in this order.
+//!
+//! 中文模块导读（应用全部可执行命令的「注册表」：`COMMANDS` 静态数组）：
+//! - 每个命令只有三个字段：`id`（稳定的英文命令 ID，同时也是默认的 i18n 键名和 `run_command` 的匹配分支名！如 `"save"`、`"format document"`、`"toggle comment"`）、`keys`（默认快捷键列表，第一条 `keys[0]` 作为主快捷键显示在菜单和面板右侧）、`group`（分组名，如 `"file"`、`"edit"`、`"lsp"`，用于命令面板分组标题）。
+//! - 设计巧思：**`id` 本身就是 i18n key**——`i18n::ENTRIES` 里专门为每个命令 `id` 存了中文名和英文名。所以查翻译时直接 `tr(lang, cmd.id)` 就能拿到「保存 / Save」，不需要再维护一套 `command.save` 映射键，少一层间接出错率大降。
 
 /// A command every part of the interface can refer to by id.
 #[derive(Clone, Copy, Debug)]
+/// 一条命令的静态描述：命令 ID（同时充当 i18n 键与分发键）、默认快捷键数组、命令所属分组名。
 pub struct CommandDef {
     /// Stable id, also the key in the i18n table (`liditor_ui::i18n::tr`).
     pub id: &'static str,
@@ -136,11 +141,13 @@ pub const COMMANDS: &[CommandDef] = &[
 ];
 
 /// Look up a command definition by id.
+/// 按命令 ID 精确查找它的元数据（快捷键与分组），查不到返回 `None`。
 pub fn command(id: &str) -> Option<&'static CommandDef> {
     COMMANDS.iter().find(|c| c.id == id)
 }
 
 /// The first default shortcut of a command, for menu hints.
+/// 返回该命令的主快捷键字符串（`keys` 数组的第一个，如 `"Ctrl+S"`），供菜单项右侧展示快捷键提示；没有默认快捷键返回空字符串。
 pub fn primary_key(id: &str) -> &'static str {
     command(id).and_then(|c| c.keys.first().copied()).unwrap_or("")
 }

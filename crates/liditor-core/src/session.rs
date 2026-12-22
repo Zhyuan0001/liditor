@@ -2,6 +2,11 @@
 //!
 //! The session persists on every meaningful change (debounced by the app through a fingerprint):
 //! open buffers, cursors, appearance and unsaved buffer backups.
+//!
+//! 中文模块导读（会话持久化与热退出 Hot Exit 备份）：
+//! - `session.json` 记录上次打开了哪些文件、光标在哪、外观设置和工作区根目录；通过内容指纹防抖，在状态变化时写入。
+//! - 热退出保护：未保存（dirty）的缓冲区内容另外备份到同目录 `backups/<FNV-1a哈希>.bak` 文件里。即使编辑器崩溃，下次启动也能找回未保存内容。
+//! - 所有字段都带 `#[serde(default)]`，旧版本或手改残缺的 `session.json` 也能容错反序列化，不会 panic。
 
 use std::path::{Path, PathBuf};
 
@@ -11,6 +16,8 @@ use crate::config::sibling_backups_dir;
 
 /// One open buffer in the session file.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+/// 单个已打开缓冲区在会话文件里的持久化快照。
+/// `path` 为磁盘路径（未命名新文件为 `None`，靠 `name` 标识）；`dirty` 表示有未保存改动，若 `true` 则内容存在 `backup` 指向的备份文件中。
 pub struct SessionBuffer {
     #[serde(default)]
     pub path: Option<String>,
@@ -32,6 +39,7 @@ pub struct SessionBuffer {
 
 /// The on-disk `session.json`. Every field is optional so a partial or older file still restores.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+/// `session.json` 顶层结构：`active` 记录当前激活的文件路径，其余字段大多可选以兼容 0.2.x 旧版（如旧 `look` 键别名、`zh` 布尔值）。
 pub struct SessionFile {
     #[serde(default)]
     pub root: String,
@@ -66,7 +74,9 @@ pub struct SessionFile {
 }
 
 /// Deterministic backup file name for a dirty buffer: FNV-1a of its key (path or untitled name).
+/// 用 FNV-1a 64 位非加密哈希把缓冲区 key（路径或临时名）映射成固定 16 位十六进制文件名 `<hash>.bak`，同一路径每次对应同一备份文件，覆盖更新不产生垃圾。
 pub fn backup_file_name(key: &str) -> String {
+    // FNV-1a 标准起始偏移基（offset basis）常量。
     let mut hash: u64 = 0xcbf29ce484222325;
     for b in key.as_bytes() {
         hash ^= *b as u64;
@@ -88,6 +98,7 @@ pub fn load_session_file(path: &Path) -> Option<SessionFile> {
 
 /// Write the session atomically: a temporary file in the same directory is renamed over the
 /// target, so a crash mid-write never leaves half a JSON document.
+/// 序列化成 JSON 后先写 `session.json.tmp`，再 `rename` 覆盖正式文件的原子写入（崩溃时不会留下半个 JSON 导致下次会话恢复失败）。
 pub fn save_session_file(path: &Path, session: &SessionFile) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;

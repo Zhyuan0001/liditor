@@ -1444,8 +1444,7 @@ pub(crate) fn init() -> App {
         edit_stamp_pending: false,
         diff: rune_kit::diff::DiffState::default(),
         diff_open: false,
-      
-      history: None,
+        history: None,
         nav_back: Vec::new(),
         nav_forward: Vec::new(),
         last_watch: 0.0,
