@@ -441,7 +441,7 @@ pub(crate) struct App {
     pub pending_code_action_resolves: std::collections::HashSet<(String, i64)>,
     /// In-flight `textDocument/definition` requests `(client.lang, id)` -> `(origin_uri, is_peek)`.
     pub pending_definition_reqs: std::collections::HashMap<(String, i64), (String, bool)>,
-    /// In-flight LSP formatting requests keyed by `(client.lang, request_id)`.
+    /// In-flight `textDocument/formatting` requests keyed by `(client.lang, request_id)`.
     pub pending_formats: std::collections::HashMap<(String, i64), PendingFormat>,
     pub pending_focus: Option<String>,
     pub pending_font: Option<usize>,
@@ -636,12 +636,12 @@ impl App {
         liditor_core::config::save_lsp_entry(key, cmd);
         self.config.lsp.retain(|e| !e.key.trim_start_matches('.').eq_ignore_ascii_case(key));
         if let Some(cmd) = cmd {
-            let mut parts = cmd.split_whitespace();
+            let mut parts = liditor_core::config::split_command_line(cmd).into_iter();
             if let Some(prog) = parts.next() {
                 self.config.lsp.push(liditor_core::config::LspEntry {
                     key: key.to_string(),
-                    program: prog.to_string(),
-                    args: parts.map(str::to_string).collect(),
+                    program: prog,
+                    args: parts.collect(),
                 });
             }
         }
@@ -652,7 +652,16 @@ impl App {
 
     /// Record (or clear, with `None`) a keybinding override and persist it under `[keys]`.
     pub(crate) fn persist_key_override(&mut self, action: &str, combo: Option<&str>) {
-        self.config.keys.retain(|(_, a)| a != action);
+        let want_combo = combo.map(liditor_core::config::normalize_combo);
+        self.config.keys.retain(|(c, a)| {
+            if a == action {
+                return false;
+            }
+            match &want_combo {
+                Some(n) if !n.is_empty() => liditor_core::config::normalize_combo(c) != *n,
+                _ => true,
+            }
+        });
         if let Some(c) = combo {
             self.config.keys.push((c.to_string(), action.to_string()));
         }
@@ -2625,5 +2634,70 @@ mod tab_and_workspace_tests {
         assert_eq!(active_name(&app), "b.txt");
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+
+#[cfg(test)]
+mod config_override_tests {
+    use crate::app::{test_app, SESSION_IO_LOCK};
+
+    #[test]
+    fn lsp_and_key_overrides_keep_memory_and_disk_consistent() {
+        let _g = SESSION_IO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let cfg_path = liditor_core::config::config_path();
+        struct CfgGuard {
+            path: std::path::PathBuf,
+            orig: Option<Vec<u8>>,
+        }
+        impl Drop for CfgGuard {
+            fn drop(&mut self) {
+                match &self.orig {
+                    Some(bytes) => {
+                        let _ = liditor_core::encoding::write_bytes_atomic(&self.path, bytes);
+                    }
+                    None => {
+                        let _ = std::fs::remove_file(&self.path);
+                    }
+                }
+            }
+        }
+        let orig = std::fs::read(&cfg_path).ok();
+        let _guard = CfgGuard { path: cfg_path.clone(), orig };
+        liditor_core::encoding::write_bytes_atomic(&cfg_path, b"# isolated test config\n").unwrap();
+
+        let dir = std::env::temp_dir().join(format!("liditor-app-cfg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mut app = test_app(&dir);
+        let cmd = r#""/opt/My Clang/clangd" --compile-commands-dir="C:\my build" --stdio"#;
+        app.set_lsp_override("rust", Some(cmd));
+        assert_eq!(
+            app.config.lsp.iter().filter(|e| e.key == "rust").count(),
+            1,
+            "set_lsp_override must not accumulate duplicate entries"
+        );
+        let e = app.config.lsp.iter().find(|e| e.key == "rust").unwrap();
+        assert_eq!(e.program, "/opt/My Clang/clangd");
+        assert_eq!(e.args, vec!["--compile-commands-dir=C:\\my build", "--stdio"]);
+
+        app.persist_key_override("save", Some("Ctrl+S"));
+        app.persist_key_override("sidebar", Some("Ctrl+B"));
+        // Rebind `save` onto the shortcut already occupied by `sidebar` (case/spacing differ).
+        app.persist_key_override("save", Some("ctrl + b"));
+        assert_eq!(app.config.keys.len(), 1, "in-memory keys must evict combo owner: {:?}", app.config.keys);
+        assert_eq!(app.config.keys[0], ("ctrl + b".to_string(), "save".to_string()));
+
+        let disk = liditor_core::config::Config::load();
+        assert_eq!(disk.keys, vec![("ctrl + b".to_string(), "save".to_string())]);
+        assert_eq!(
+            disk.lsp_entry("rust", "rs", &["rs"]),
+            Some(Some(("/opt/My Clang/clangd".to_string(), vec!["--compile-commands-dir=C:\\my build".to_string(), "--stdio".to_string()])))
+        );
+        assert_eq!(liditor_core::config::validate_simple_toml(&std::fs::read_to_string(&cfg_path).unwrap()), Ok(()));
+
+        drop(_guard);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
