@@ -816,6 +816,43 @@ pub fn update_lang_line(raw: &str, lang: Language) -> String {
     out
 }
 
+/// Sanity-check the simple TOML subset `Config::parse` understands: only comments, `[section]`
+/// headers and `key = value` lines, with no duplicate key in the same table. Returns a human-readable
+/// reason on the first problem. Used to keep shipped README / default-config examples copy-pasteable.
+pub fn validate_simple_toml(raw: &str) -> Result<(), String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut section = String::new();
+    for (idx, raw_line) in raw.lines().enumerate() {
+        let n = idx + 1;
+        let line = strip_comment(raw_line).trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') {
+            let Some(inner) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) else {
+                return Err(format!("line {n}: invalid table header `{line}`"));
+            };
+            let inner = inner.trim();
+            if inner.is_empty() {
+                return Err(format!("line {n}: empty table header"));
+            }
+            section = inner.to_string();
+            continue;
+        }
+        let Some((k, _)) = line.split_once('=') else {
+            return Err(format!("line {n}: expected `key = value`, got `{line}`"));
+        };
+        let key = k.trim().trim_matches('"').trim_matches('\'');
+        if key.is_empty() {
+            return Err(format!("line {n}: empty key"));
+        }
+        if !seen.insert((section.clone(), key.to_string())) {
+            return Err(format!("line {n}: duplicate key `{key}` in section `{section}`"));
+        }
+    }
+    Ok(())
+}
+
 fn strip_comment(line: &str) -> &str {
     // A `#` starts a comment unless it is inside quotes.
     let mut quote: Option<char> = None;
@@ -984,7 +1021,7 @@ pub fn remove_key_override(raw: &str, action: &str) -> String {
 }
 
 /// Persist (or clear, when `combo` is `None`) a `[keys]` override for a command.
-pub fn save_key_override(action: &str, combo: Option<&str>) {
+pub fn save_key_override(action: &str, combo: Option<&str>) -> String {
     let path = config_path();
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
@@ -1098,6 +1135,35 @@ mod tests {
         assert_eq!(c.theme, ThemeChoice::Night);
         assert_eq!(c.auto_save, AutoSaveMode::Off);
         assert_eq!(c.tab_width, 4);
+    }
+
+    #[test]
+    fn validate_simple_toml_catches_duplicates_per_table() {
+        assert!(validate_simple_toml("a = 1\nb = 2\n[t]\na = 3\n# a = 4\n").is_ok());
+        assert!(validate_simple_toml("a = 1\na = 2\n").unwrap_err().contains("duplicate key `a`"));
+        assert!(validate_simple_toml("[t]\n\"a\" = 1\na = 2\n").is_err());
+        assert!(validate_simple_toml("not a setting\n").is_err());
+        assert!(validate_simple_toml("[broken\n").is_err());
+    }
+
+    #[test]
+    fn readme_toml_blocks_have_unique_keys_and_parse() {
+        let readme = include_str!("../../../README.md");
+        let mut blocks = 0usize;
+        let mut rest = readme;
+        while let Some(start) = rest.find("```toml\n") {
+            let after = &rest[start + "```toml\n".len()..];
+            let end = after.find("```").expect("closing fence for ```toml block");
+            let block = &after[..end];
+            validate_simple_toml(block).unwrap_or_else(|e| panic!("README ```toml block invalid: {e}\n{block}"));
+            let cfg = Config::parse(block);
+            if block.contains("git_blame") {
+                assert!(cfg.git_blame, "documented git_blame = true should parse as true");
+            }
+            blocks += 1;
+            rest = &after[end + 3..];
+        }
+        assert!(blocks >= 1, "README should contain at least one ```toml example");
     }
 
     #[test]

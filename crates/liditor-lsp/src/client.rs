@@ -49,6 +49,8 @@ pub enum PendingKind {
 /// A response pulled from a server, ready for the app to parse.
 #[derive(Clone, Debug)]
 pub struct Response {
+    /// JSON-RPC request id, so callers can match a response to the document/request that issued it.
+    pub id: i64,
     pub kind: PendingKind,
     pub result: Value,
     pub error: Option<Value>,
@@ -118,7 +120,7 @@ pub fn client_capabilities() -> Value {
                     "documentationFormat": ["markdown", "plaintext"],
                     "resolveSupport": {"properties": ["documentation", "detail", "additionalTextEdits"]}
                 },
-                "completionItemKind": {"valueSet": (1..=25).collect::<Vec<u32>>()}
+                "completionItemKind": {"valueSet": (1..=25).collect::<Vec<u32>()>()}
             },
             "signatureHelp": {
                 "signatureInformation": {
@@ -127,7 +129,7 @@ pub fn client_capabilities() -> Value {
                     "activeParameterSupport": true
                 }
             },
-            "documentSymbol": {"hierarchicalDocumentSymbolSupport": true, "symbolKind": {"valueSet": (1..=26).collect::<Vec<u32>>()}},
+            "documentSymbol": {"hierarchicalDocumentSymbolSupport": true, "symbolKind": {"valueSet": (1..=26).collect::<Vec<u32>()>()}},
             "foldingRange": {"lineFoldingOnly": true},
             "selectionRange": {},
             "documentFormatting": {"dynamicRegistration": false},
@@ -450,7 +452,7 @@ impl LspClient {
                         self.notify("textDocument/didOpen", json!({"textDocument": {"uri": uri, "languageId": lang_id, "version": state.version, "text": state.text}}));
                     }
                 }
-                self.responses.push(Response { kind, result, error });
+                self.responses.push(Response { id, kind, result, error });
                 changed = true;
             }
         }
