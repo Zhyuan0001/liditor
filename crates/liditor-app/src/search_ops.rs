@@ -362,12 +362,13 @@ impl App {
     }
 
     /// Jump to a 1-based line and column in the active buffer.
+    /// 跳转到 1 起的行、列（列按 UTF-16 码元与 `pos_byte` 对齐）：行号上界用 `line_starts` 的长度而不是 `line_count`（`text.lines().count()` 不把末尾 `\n` 后的空白行算进去，会导致以换行结尾的文件跳到最后一行空行时被错误夹紧回上一行）。
     pub(crate) fn goto_line_col(&mut self, line: usize, col: usize) {
-        let total = self.docs.get(self.active).map(|d| liditor_core::text::line_count(&d.edit.text)).unwrap_or(1);
+        let starts = self.docs.get(self.active).map(|d| liditor_core::text::line_starts(&d.edit.text)).unwrap_or_else(|| vec![0]);
+        let total = starts.len().max(1);
         let line_idx = line.saturating_sub(1).min(total.saturating_sub(1));
         self.unfold_for_line(line_idx as u32);
         let Some(d) = self.docs.get_mut(self.active) else { return };
-        let starts = liditor_core::text::line_starts(&d.edit.text);
         let at = liditor_core::text::pos_byte(&d.edit.text, &starts, line_idx as u32, col.saturating_sub(1) as u32);
         d.edit.set_selection(at, at);
     }
@@ -378,8 +379,10 @@ impl App {
         let mut f = Find::new(replace);
         // Prefill from the selection when it is a single line.
         if let Some(d) = self.docs.get(self.active) {
-            let (a, b) = d.edit.range();
+            let (raw_a, raw_b) = d.edit.range();
             let text = &d.edit.text;
+            let a = liditor_core::text::clamp_char_boundary(text, raw_a.min(text.len()));
+            let b = liditor_core::text::clamp_char_boundary(text, raw_b.min(text.len()));
             if b > a && !text[a..b].contains('\n') {
                 f.input.set_selection(0, 0);
                 f.input.text = text[a..b].to_string();
@@ -392,7 +395,8 @@ impl App {
         tx.focus("find-input", false);
     }
 
-    /// 文件内查找匹配重算：支持「在选区内查找」——若 `f.selection` 有选区，则在文本子切片 `text[a..b]` 里搜并把返回的字节偏移加回 `a` 还原到全文绝对偏移（细节：必须保证选区边界是合法 UTF-8 字符边界）；同时把当前选中项 `index` 夹紧到匹配数范围内，避免越界。
+    /// 文件内查找匹配重算：支持「在选区内查找」——若 `f.selection` 有选区，则在文本子切片 `text[a..b]` 里搜并把返回的字节偏移加回 `a` 还原到全文绝对偏移。
+    /// 防 panic 细节：`f.selection` 记下的是按下「选区内查找」那一刻的旧字节区间，用户之后回编辑器打字/撤销可能让旧下标落进新的多字节汉字中间（`&text[a..b]` 直接 panic！）；这里先用 `clamp_char_boundary` 把两端都收敛到当前文本的合法字符边界，再判断 `a < b` 决定切片或回退全文件搜索。同时把当前选中项 `index` 夹紧到匹配数范围内，避免越界。
     pub(crate) fn recompute_find(&mut self) {
         let text = self.docs.get(self.active).map(|d| d.edit.text.clone()).unwrap_or_default();
         let Some(f) = &mut self.find else { return };
@@ -404,11 +408,17 @@ impl App {
         }
         let opts = FindOptions { case: f.case, word: f.word, regex: f.regex };
         f.matches = match f.selection {
-            Some((a, b)) if a < b && b <= text.len() => {
-                search::find_all_limited(&text[a..b], &f.input.text, opts, search::DEFAULT_FIND_LIMIT)
-                    .into_iter()
-                    .map(|(s, e)| (s + a, e + a))
-                    .collect()
+            Some((raw_a, raw_b)) if raw_a < raw_b && raw_a < text.len() => {
+                let a = liditor_core::text::clamp_char_boundary(&text, raw_a.min(text.len()));
+                let b = liditor_core::text::clamp_char_boundary(&text, raw_b.min(text.len()));
+                if a < b {
+                    search::find_all_limited(&text[a..b], &f.input.text, opts, search::DEFAULT_FIND_LIMIT)
+                        .into_iter()
+                        .map(|(s, e)| (s + a, e + a))
+                        .collect()
+                } else {
+                    Vec::new()
+                }
             }
             _ => search::find_all(&text, &f.input.text, opts),
         };
@@ -875,23 +885,20 @@ impl App {
 
     /// Open the file behind a search hit and select the matched text.
     /// 点击/回车打开一条项目搜索命中：打开对应文件、`unfold_for_line` 展开折叠，再把 `hit.line`（1 起行号）和 `hit.col` 换算成字节偏移选中命中词并滚动可见。
+    /// 过期命中护栏：后台项目搜索完成后用户可能已修改该文件（上方插了汉字导致字节偏移位移，或本行变短），旧 `hit.col`/`hit.len` 若不加约束地 `offset + col` 累加，会把选区扩散到下一行。这里直接在当前文本的目标行 `[ls, le]`（`line_bounds` 不含换行符）内计算并夹紧 `at` 和 `end`，保证选区绝不跨行（字符边界由 Rune `set_selection` 与本层 `clamp_char_boundary` 双重保证）。
     pub(crate) fn open_hit(&mut self, i: usize) {
         let Some(hit) = self.search.as_ref().and_then(|s| s.hits.get(i).cloned()) else { return };
         let path = hit.path.clone();
         self.open(&path);
         self.unfold_for_line((hit.line.saturating_sub(1)) as u32);
         if let Some(doc) = self.docs.get_mut(self.active) {
-            let mut offset = 0usize;
-            let mut line_no = 1usize;
-            for line in doc.edit.text.split_inclusive('\n') {
-                if line_no == hit.line {
-                    let at = (offset + hit.col).min(doc.edit.text.len());
-                    doc.edit.set_selection(at, (at + hit.len).min(doc.edit.text.len()));
-                    break;
-                }
-                offset += line.len();
-                line_no += 1;
-            }
+            let text = &doc.edit.text;
+            let (ls, le) = liditor_core::text::line_bounds(text, hit.line.saturating_sub(1));
+            let at = (ls + hit.col.min(le.saturating_sub(ls))).min(text.len());
+            let end = at.saturating_add(hit.len).min(le).min(text.len());
+            let a = liditor_core::text::clamp_char_boundary(text, at);
+            let b = liditor_core::text::clamp_char_boundary(text, end).max(a);
+            doc.edit.set_selection(a, b);
         }
     }
 }
@@ -960,7 +967,7 @@ mod tests {
 
         let (m, f) = app.replace_in_project();
         assert_eq!((m, f), (3, 2));
-        assert_eq!(app.docs[a_idx].edit.text, "unsaved RUNE alpha\nsecond RUNE beta\n");
+        assert_eq!(app.docs[a_idx].edit.text, "unsaved RUNE alpha\nsecond rune beta\n");
         assert!(app.docs[a_idx].dirty, "open buffer stays dirty after in-memory replace");
         assert_eq!(
             std::fs::read_to_string(&a).unwrap(),
@@ -1012,6 +1019,72 @@ mod tests {
         assert!(crlf_bytes.starts_with(&[0xEF, 0xBB, 0xBF]), "UTF-8 BOM preserved");
         assert_eq!(&crlf_bytes[3..], b"RUNE a\r\nRUNE b\r\n", "CRLF preserved without BOM loss");
         assert_eq!(std::fs::read(&lossy_path).unwrap(), lossy_bytes, "lossy-decodable binary left untouched");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn goto_line_col_can_reach_trailing_empty_line_after_final_newline() {
+        let _io = SESSION_IO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut app = test_app(&std::env::temp_dir());
+        // 文件以换行结尾：逻辑行首 `line_starts` 有 3 个（第 3 行是末尾换行后的空行），旧 `line_count` 只数出 2 导致跳第 3 行被夹回第 2 行。
+        let text = "第一行\nsecond\n";
+        app.docs.push(crate::app::test_doc(Some(PathBuf::from("/tmp/goto-last.rs")), text));
+        app.active = 0;
+        app.goto_line_col(3, 1);
+        assert_eq!(app.docs[0].edit.focus, text.len(), "goto last line (3) must land on trailing empty line start, not line 2");
+        // 超大行号安全夹紧到最后一行，不 panic。
+        app.goto_line_col(999, 999);
+        assert!(app.docs[0].edit.text.is_char_boundary(app.docs[0].edit.focus));
+        assert_eq!(app.docs[0].edit.focus, text.len());
+    }
+
+    #[test]
+    fn recompute_find_survives_stale_selection_on_multibyte_chars() {
+        let _io = SESSION_IO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut app = test_app(&std::env::temp_dir());
+        let text = "alpha 中文beta\n其他中文行\n";
+        app.docs.push(crate::app::test_doc(Some(PathBuf::from("/tmp/find-sel.rs")), text));
+        app.active = 0;
+        let first_nl = text.find('\n').unwrap();
+        let mut f = Find::new(false);
+        f.input = single_line("中文");
+        // 故意给一个落在「中」字内部（"alpha " 6 字节，「中」占 6..9，故字节 7 非字符边界）的过期选区起点：旧代码 &text[7..nl] 直接 panic。
+        assert!(!text.is_char_boundary(7));
+        f.selection = Some((7, first_nl));
+        app.find = Some(f);
+        app.recompute_find();
+        let f = app.find.as_ref().unwrap();
+        assert!(!f.matches.is_empty(), "clamped selection still contains 中文");
+        assert!(f.matches.iter().any(|&(s, e)| s == 6 && &text[s..e] == "中文"), "offsets remapped back to full text byte coordinates: {:?}", f.matches);
+    }
+
+    #[test]
+    fn open_hit_clamps_stale_column_inside_target_line() {
+        let _io = SESSION_IO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = temp_dir("open-hit");
+        let p = dir.join("note.txt");
+        std::fs::write(&p, "line1 long enough\n短\nline3 should not be selected\n").unwrap();
+
+        let mut app = test_app(&dir);
+        let mut sr = Search::with_replace(false);
+        sr.hits = vec![
+            // col=1 落在第 2 行「短」字中间（非字符边界），期望夹紧后精确选中「短」且不碰第 3 行。
+            Hit { path: p.clone(), line: 2, col: 1, len: 2, text: "短".into() },
+            // col 超过本行长度、len 跨到后面多行：旧实现会把选区拖进第 3 行，新实现必须限制在本行行尾内。
+            Hit { path: p.clone(), line: 2, col: 50, len: 50, text: "stale".into() },
+        ];
+        app.search = Some(sr);
+
+        app.open_hit(0);
+        let idx = app.docs.iter().position(|d| d.path.as_deref() == Some(p.as_path())).unwrap();
+        assert_eq!(app.docs[idx].edit.selected(), "短", "stale col inside multi-byte char clamps cleanly and selects 短");
+
+        app.open_hit(1);
+        let (a, b) = app.docs[idx].edit.range();
+        assert_eq!(a, b, "oversized col+len collapses selection at line end rather than spanning lines");
+        let text = &app.docs[idx].edit.text;
+        let (_, le) = liditor_core::text::line_bounds(text, 1);
+        assert_eq!(a, le);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
