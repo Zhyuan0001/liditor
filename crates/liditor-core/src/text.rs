@@ -258,6 +258,23 @@ pub fn text_diff(old: &str, new: &str) -> (usize, usize, String) {
     (prefix, end, new[prefix..new.len() - suffix].to_string())
 }
 
+/// Map a byte caret position through a single replacement of `old[start..old_end]` with new text
+/// spanning `start..new_end` (so `new_end - start` is the inserted byte length). Callers should
+/// pass the result through `clamp_char_boundary` on the new text.
+/// 单区间替换后的光标智能映射（格式化/最小差异替换保持光标行与列的语义位置）：
+/// - 光标在替换起点之前（`caret <= start`）：位置纹丝不动；
+/// - 光标在替换终点之后（`caret >= old_end`）：按新旧区间长度差整体平移（前面格式化插入了 12 字节，后面的光标也跟着后移 12 字节，保持仍在原来的行和列！）；
+/// - 光标正好落在被替换区间内部：跟随插入内容末尾 `new_end`。
+pub fn map_caret_after_replace(caret: usize, start: usize, old_end: usize, new_end: usize) -> usize {
+    if caret <= start {
+        caret
+    } else if caret >= old_end {
+        new_end.saturating_add(caret.saturating_sub(old_end))
+    } else {
+        new_end
+    }
+}
+
 pub fn is_word_char(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
@@ -465,6 +482,29 @@ mod tests {
         assert_eq!(with_eol("a\nb", Eol::Lf), "a\nb");
         assert_eq!(Eol::Lf.next(), Eol::Crlf);
         assert_eq!(Eol::from_label("CRLF"), Eol::Crlf);
+    }
+
+    #[test]
+    fn map_caret_after_replace_keeps_relative_position() {
+        // 在顶部 [0, 0) 插入 10 字节：前面的 0 不动，后面的 25 跟着平移到 35（同列新行号由文本行首自然决定）。
+        assert_eq!(map_caret_after_replace(0, 0, 0, 10), 0);
+        assert_eq!(map_caret_after_replace(25, 0, 0, 10), 35);
+        // 收缩替换 [10, 20) -> [10, 15)：后面的光标 30 变为 25；区间内的光标 12 落到新区间末尾 15；前面的 5 不动。
+        assert_eq!(map_caret_after_replace(30, 10, 20, 15), 25);
+        assert_eq!(map_caret_after_replace(12, 10, 20, 15), 15);
+        assert_eq!(map_caret_after_replace(5, 10, 20, 15), 5);
+        // 与 text_diff 联调：在中文文本首行插入一行注释，第 3 行的光标偏移后仍在原行原列。
+        let old = "fn a() {}\nfn b() { let 中文 = 1; }\n";
+        let new = "// header\nfn a() {}\nfn b() { let 中文 = 1; }\n";
+        let caret_old = old.find("中文").unwrap();
+        let (s, e, repl) = text_diff(old, new);
+        let mapped = map_caret_after_replace(caret_old, s, e, s + repl.len());
+        let mapped = clamp_char_boundary(new, mapped);
+        assert_eq!(&new[mapped..mapped + 6], "中文");
+        // 光标若在「中文」之后（" = " 前），顶部插入注释后仍停在「 = 」之前，不会落在词内部。
+        let caret_after_word = caret_old + "中文".len();
+        let mapped_after = map_caret_after_replace(caret_after_word, s, e, s + repl.len());
+        assert_eq!(&new[mapped_after..mapped_after + 3], " = ");
     }
 
 
