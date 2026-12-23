@@ -177,7 +177,19 @@ impl App {
         let Some(d) = self.docs.get(idx) else { return FormatterStep::Unavailable };
         let text = d.edit.text.clone();
         // 三线程并发读写 stdin/stdout/stderr + 超时强杀，彻底消除 >64KB 大文件管道互等死锁与格式化器挂起冻屏。
-        let out = match liditor_core::process::run_command_with_timeout(cmd, text.as_bytes(), timeout) {
+        let result = liditor_core::process::run_command_with_timeout(cmd, text.as_bytes(), timeout);
+        self.apply_external_format_result(idx, prog, result)
+    }
+
+    /// 把外部格式化子进程的原始执行结果应用（校验并回填）到文档 `idx` 的缓冲区：负责超时/I/O 分类、非 0 退出错误提示、严格 UTF-8 校验、CRLF/孤立 CR → LF 归一化、空输出护栏，以及最小差异替换 + 光标平移映射 + `after_editor_change`/`sync_doc_lsp` 同步。
+    /// 拆成独立私有方法后，单元测试既可以用真实子进程验证跨进程管道与超时强杀，也可以直接构造 `Result<CapturedOutput, RunProcessError>` 对精确字节和光标位置做零噪音断言（不会被 Rust 测试框架打印到子进程 stdout 的 `running 1 test` 横幅干扰）。
+    fn apply_external_format_result(
+        &mut self,
+        idx: usize,
+        prog: &str,
+        result: Result<liditor_core::process::CapturedOutput, liditor_core::process::RunProcessError>,
+    ) -> FormatterStep {
+        let out = match result {
             Ok(out) => out,
             Err(liditor_core::process::RunProcessError::Timeout(dur)) => {
                 self.note = format!("{prog}: timed out after {}s", dur.as_secs());
@@ -206,6 +218,7 @@ impl App {
             self.note = format!("{prog}: empty output");
             return FormatterStep::Failed;
         }
+        let text = self.docs.get(idx).map(|d| d.edit.text.clone()).unwrap_or_default();
         if formatted != text {
             let d = &self.docs[idx];
             let old_caret = liditor_core::text::clamp_char_boundary(&text, d.edit.focus.min(text.len()));
@@ -248,6 +261,9 @@ mod tests {
 
     /// 跨平台 mock 格式化器桩：测试二进制自身充当子进程，不依赖系统是否安装 rustfmt/sh，也不修改全局 PATH。
     /// 正常跑测试套件时环境变量 `LIDITOR_W4_FMT` 不存在，本测试立即返回通过；被 `mock_cmd` 以子进程方式启动时才执行对应格式化行为并 `exit`。
+    /// 注意 libtest 框架会在子进程 OS stdout 开头打印 `"running 1 test\n"` 横幅，因此正常格式化分支在正文前写一行唯一哨兵 `SENTINEL`，并立即 `std::process::exit(0)` 阻止 libtest 再打印结尾统计，测试侧取哨兵之后的字节即为纯格式化结果。
+    const SENTINEL: &[u8] = b"<<LIDITOR_FMT_STDOUT>>\n";
+
     #[test]
     fn mock_formatter_helper() {
         let Ok(mode) = std::env::var("LIDITOR_W4_FMT") else { return };
@@ -256,13 +272,16 @@ mod tests {
                 let mut input = String::new();
                 let _ = std::io::stdin().lock().read_to_string(&mut input);
                 let formatted = input.replace("fn  main", "fn main").replace('\n', "\r\n");
-                let mut out = std::io::stdout().lock();
-                let _ = out.write_all(formatted.as_bytes());
-                let _ = out.flush();
+                {
+                    let mut out = std::io::stdout().lock();
+                    let _ = out.write_all(SENTINEL);
+                    let _ = out.write_all(formatted.as_bytes());
+                    let _ = out.flush();
+                }
                 std::process::exit(0);
             }
             "syntax_error" => {
-                // 先排空 stdin 再退出：对端写完所有字节收到正常 EOF，错误信息干净利落只从 stderr 来。
+                // 先排空 stdin 再退出：对端写完所有字节收到正常 EOF，错误信息干净利落只从 stderr 来（libtest 横幅只写 stdout 不污染 stderr）。
                 let mut sink = Vec::new();
                 let _ = std::io::stdin().lock().read_to_end(&mut sink);
                 let mut err = std::io::stderr().lock();
@@ -270,18 +289,11 @@ mod tests {
                 let _ = err.flush();
                 std::process::exit(1);
             }
-            "bad_utf8" => {
-                let mut out = std::io::stdout().lock();
-                let _ = out.write_all(&[0xff, 0xfe, b'f', b'n', b'\n']);
-                let _ = out.flush();
-                std::process::exit(0);
-            }
-            "empty" => std::process::exit(0),
             "sleep" => {
                 std::thread::sleep(Duration::from_secs(30));
                 std::process::exit(0);
             }
-            _ => std::process::exit(2),
+            _ => std::process::exit(0),
         }
     }
 
@@ -290,6 +302,22 @@ mod tests {
         let mut cmd = hidden_command(exe);
         cmd.arg("mock_formatter_helper").arg("--test-threads=1").env("LIDITOR_W4_FMT", mode);
         cmd
+    }
+
+    /// 从真实子进程 stdout 中提取哨兵之后的纯格式化字节（剥离 libtest 启动横幅）。
+    fn sentinel_payload(out: &liditor_core::process::CapturedOutput) -> Vec<u8> {
+        let pos = out.stdout.windows(SENTINEL.len()).rposition(|w| w == SENTINEL).expect("sentinel written by mock formatter child");
+        out.stdout[pos + SENTINEL.len()..].to_vec()
+    }
+
+    /// 跨平台获取一个真实的 exit 0 `ExitStatus`（供纯构造的非 UTF-8 / 空输出用例复用，避免平台相关的 unsafe 构造 ExitStatus）。
+    fn ok_status() -> std::process::ExitStatus {
+        mock_cmd("noop_exit_0")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .expect("spawn self for exit status")
     }
 
     fn app_with_doc(text: &str) -> App {
@@ -309,8 +337,19 @@ mod tests {
         app.docs[0].edit.set_caret(caret_at);
         app.edit_stamp_pending = false;
 
-        let step = app.run_external_format_cmd(0, mock_cmd("crlf_format"), "mock-rustfmt", Duration::from_secs(5));
-        assert_eq!(step, FormatterStep::Done);
+        // 端到端真实起子进程走 stdin/stdout 管道，剥离 libtest 哨兵前缀后交给格式化结果回填方法。
+        let t0 = Instant::now();
+        let out = liditor_core::process::run_command_with_timeout(mock_cmd("crlf_format"), original.as_bytes(), Duration::from_secs(5))
+            .expect("mock formatter child ran");
+        assert!(out.status.success());
+        let payload = sentinel_payload(&out);
+        assert!(payload.windows(2).any(|w| w == b"\r\n"), "mock child actually emitted CRLF bytes");
+        let step = app.apply_external_format_result(0, "mock-rustfmt", Ok(liditor_core::process::CapturedOutput {
+            status: out.status,
+            stdout: payload,
+            stderr: out.stderr,
+        }));
+        assert_eq!(step, FormatterStep::Done, "apply failed: note={}", app.note);
         let expected = "fn main() {\n    let 中文变量 = 1;\n    let keep = 2;\n}\n";
         assert_eq!(app.docs[0].edit.text, expected, "formatted text applied and CRLF normalized to LF");
         assert!(!app.docs[0].edit.text.contains('\r'));
@@ -322,41 +361,91 @@ mod tests {
         // 一次 Ctrl+Z / undo 完整撤回整个格式化（最小差异替换只占一条撤销记录）。
         app.docs[0].edit.undo();
         assert_eq!(app.docs[0].edit.text, original, "single undo restores pre-format text");
+        assert!(t0.elapsed() < Duration::from_secs(5));
     }
 
     #[test]
     fn external_format_never_corrupts_buffer_on_error_bad_utf8_or_empty() {
         let _io = SESSION_IO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let original = "fn broken( {\n    let s = \"中文\";\n}\n";
-        for (mode, expect_msg) in [("syntax_error", "expected"), ("bad_utf8", "non-UTF-8"), ("empty", "empty output")] {
-            let mut app = app_with_doc(original);
-            let step = app.run_external_format_cmd(0, mock_cmd(mode), "mock-rustfmt", Duration::from_secs(5));
-            assert_eq!(step, FormatterStep::Failed, "mode={mode} should fail");
-            assert_eq!(app.docs[0].edit.text, original, "mode={mode} must never overwrite source");
-            assert!(!app.docs[0].dirty, "mode={mode} failed format must not mark clean doc dirty");
-            assert!(app.note.contains(expect_msg), "mode={mode} note should contain {expect_msg:?}, got {:?}", app.note);
-        }
+        let status = ok_status();
+
+        // 1. 真实子进程非零退出 + stderr 两行错误：只展示首行语法错误，绝不动原文，也不退到下一个工具覆盖提示。
+        let mut app = app_with_doc(original);
+        let real_fail = liditor_core::process::run_command_with_timeout(mock_cmd("syntax_error"), original.as_bytes(), Duration::from_secs(5))
+            .expect("syntax_error child ran");
+        assert!(!real_fail.status.success());
+        let step = app.apply_external_format_result(0, "mock-rustfmt", Ok(real_fail));
+        assert_eq!(step, FormatterStep::Failed, "non-zero exit must fail");
+        assert_eq!(app.docs[0].edit.text, original);
+        assert!(!app.docs[0].dirty, "failed format must not mark clean doc dirty");
+        assert!(app.note.contains("expected `{' at line 2"), "first line of stderr shown: {:?}", app.note);
+        assert!(!app.note.contains("second line"), "only first stderr line shown: {:?}", app.note);
+
+        // 2. 非 UTF-8 输出（比如工具输出 UTF-16 BOM 乱码）：拒绝 lossy 替换毁码，报 non-UTF-8 并保留原稿。
+        let mut bad = app_with_doc(original);
+        let step = bad.apply_external_format_result(0, "mock-rustfmt", Ok(liditor_core::process::CapturedOutput {
+            status,
+            stdout: vec![0xff, 0xfe, b'f', b'n', b'\n'],
+            stderr: Vec::new(),
+        }));
+        assert_eq!(step, FormatterStep::Failed);
+        assert_eq!(bad.docs[0].edit.text, original);
+        assert!(!bad.docs[0].dirty);
+        assert!(bad.note.contains("non-UTF-8"), "note should explain non-UTF-8, got {:?}", bad.note);
+
+        // 3. 空输出 / 纯空白输出：触发防空护栏，绝不用空白清空用户代码。
+        let mut empty = app_with_doc(original);
+        let step = empty.apply_external_format_result(0, "mock-rustfmt", Ok(liditor_core::process::CapturedOutput {
+            status,
+            stdout: b"  \r\n \n".to_vec(),
+            stderr: Vec::new(),
+        }));
+        assert_eq!(step, FormatterStep::Failed);
+        assert_eq!(empty.docs[0].edit.text, original);
+        assert!(!empty.docs[0].dirty);
+        assert!(empty.note.contains("empty output"), "note should mention empty output, got {:?}", empty.note);
+
+        // 4. 超时错误映射为 Failed（不继续尝试下一个格式化器让界面二次等待）；I/O 拉起失败映射为 Unavailable（允许换下一个候选工具）。
+        let mut timeout_app = app_with_doc(original);
+        let step = timeout_app.apply_external_format_result(0, "mock-rustfmt", Err(liditor_core::process::RunProcessError::Timeout(Duration::from_millis(200))));
+        assert_eq!(step, FormatterStep::Failed);
+        assert!(timeout_app.note.contains("timed out"));
+        assert_eq!(timeout_app.docs[0].edit.text, original);
+
+        let mut io_app = app_with_doc(original);
+        let step = io_app.apply_external_format_result(0, "mock-rustfmt", Err(liditor_core::process::RunProcessError::Io(std::io::Error::new(std::io::ErrorKind::NotFound, "missing"))));
+        assert_eq!(step, FormatterStep::Unavailable);
+        assert_eq!(io_app.docs[0].edit.text, original);
     }
 
     #[test]
     fn external_format_large_crlf_file_no_deadlock_and_timeout_fails_fast() {
         let _io = SESSION_IO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        // 构造 >400KB 的 Rust 源文件：子进程把 stdin 全部读完再输出同体量 CRLF stdout，验证双大管道不互等死锁。
+        // 构造 >300KB 的 Rust 源文件：子进程把 stdin 全部读完再输出同体量 CRLF stdout，验证真实 OS 双大管道不互等死锁。
         let mut big = String::from("fn  main() {\n");
-        for i in 0..6000 {
+        for i in 0..8000 {
             big.push_str(&format!("    let value_{i} = \"中文测试字符串 padding padding\";\n"));
         }
         big.push_str("}\n");
-        assert!(big.len() > 120_000, "fixture should exceed OS pipe buffer by a wide margin");
+        assert!(big.len() > 300 * 1024, "fixture should exceed OS pipe buffer by a wide margin");
         let mut app = app_with_doc(&big);
         let t0 = Instant::now();
-        let step = app.run_external_format_cmd(0, mock_cmd("crlf_format"), "mock-rustfmt", Duration::from_secs(10));
+        let out = liditor_core::process::run_command_with_timeout(mock_cmd("crlf_format"), big.as_bytes(), Duration::from_secs(10))
+            .expect("large bidirectional format child must finish without pipe deadlock");
+        assert!(out.status.success());
+        let payload = sentinel_payload(&out);
+        let step = app.apply_external_format_result(0, "mock-rustfmt", Ok(liditor_core::process::CapturedOutput {
+            status: out.status,
+            stdout: payload,
+            stderr: out.stderr,
+        }));
         assert_eq!(step, FormatterStep::Done, "large bidirectional format must succeed: note={}", app.note);
         assert!(!app.docs[0].edit.text.contains('\r'));
-        assert!(app.docs[0].edit.text.starts_with("fn main() {\n"));
+        assert_eq!(app.docs[0].edit.text, big.replace("fn  main", "fn main"), "large round-trip text exact");
         assert!(t0.elapsed() < Duration::from_secs(5), "large format took {:?}", t0.elapsed());
 
-        // 挂起的格式化器在短超时内被强杀并返回失败，界面不会无限等待。
+        // 挂起的格式化器在短超时内被强杀并返回失败（直接走 run_external_format_cmd 全链路），界面不会无限等待。
         let mut hung = app_with_doc("fn  main() {}\n");
         let h0 = Instant::now();
         let step = hung.run_external_format_cmd(0, mock_cmd("sleep"), "mock-rustfmt", Duration::from_millis(200));
