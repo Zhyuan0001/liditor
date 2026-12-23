@@ -1,0 +1,28 @@
+name: w4-apply-lspops-once
+on:
+  push:
+    branches:
+      - fix/demo-safety-polish
+    paths:
+      - '.w4/do_apply'
+
+permissions:
+  contents: write
+
+jobs:
+  apply-lspops:
+    if: ${{ github.actor != 'github-actions[bot]' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: fix/demo-safety-polish
+      - name: Apply verified patch and commit exact lsp_ops.rs
+        run: |
+          set -euo pipefail
+          git apply --verbose .w4/lsp_ops.patch
+          echo "56312d6e19a7e8e3288c29eca21b2dbfc558e0191bbf6a845867ec1abaf7b385  crates/liditor-app/src/lsp_ops.rs" | sha256sum -c -
+          git rm -q .w4/lsp_ops.patch .w4/do_apply .github/workflows/w4-apply-lspops.yml
+          git add crates/liditor-app/src/lsp_ops.rs
+          git -c user.name="github-actions[bot]" -c user.email="github-actions[bot]@users.noreply.github.com" commit -m "fix(lsp): minimal-diff formatting edits with caret mapping and LF invariant [skip ci]"
+          git push origin HEAD:refs/heads/fix/demo-safety-polish
