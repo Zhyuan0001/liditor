@@ -916,8 +916,7 @@ fn percent_decode(s: &str) -> String {
 fn hex_val(b: u8) -> Option<u8> {
     match b {
         b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
+        b'a'..=b'z' => Some(b - b'a' + 10),
         _ => None,
     }
 }
@@ -926,12 +925,13 @@ fn hex_val(b: u8) -> Option<u8> {
 /// 把一组 LSP 文本替换应用到纯字符串 `text` 上并返回新字符串（格式化、纯文本批量修改使用）。
 /// 两步关键算法：① 先用 `pos_byte` 把所有 LSP `(line, utf16_col)` 一次性换算成**原文**的字节区间 `(a, b)` 并按起点升序排序，检查相邻区间是否有重叠（`pair[0].1 > pair[1].0` 有重叠则返回 `None` 拒绝应用——因为重叠替换在 LSP 里语义未定义，硬改必坏代码！）。② 应用时**逆序（从后往前）**调用 `replace_range`：先改文件后面的位置，后面文本长度怎么变都不会影响前面尚未修改位置的 `[a, b)` 字节下标！
 /// 一句话答辩总结：「先统一换算成字节坐标 + 校验不重叠，再从后往前替换，偏移量永不失效」。
+/// 换行符不变量保护：编辑器内存缓冲统一只存 `\n`（LF），但 Windows 上的语言服务器（rust-analyzer/clangd）或格式化器返回的 `newText` 常带 `\r\n`。若原样塞进内存缓冲，之后按 `Eol::Crlf` 保存时 `with_eol` 会把 `\n` 替换成 `\r\n`，导致原 `\r\n` 膨胀成 `\r\r\n`（双回车换行损坏文件）！这里统一把 `newText` 里的 `\r\n` 和孤立 `\r` 归一成 `\n`；落盘文件的 CRLF 由后续 `encoding::encode` 统一还原，职责单一不打架。
 pub fn apply_text_edits(text: &str, edits: &[TextEditItem]) -> Option<String> {
     if edits.is_empty() {
         return Some(text.to_string());
     }
     let starts = line_starts(text);
-    let mut spans: Vec<(usize, usize, &str)> = Vec::with_capacity(edits.len());
+    let mut spans: Vec<(usize, usize, std::borrow::Cow<'_, str>)> = Vec::with_capacity(edits.len());
     for e in edits {
         if e.range.start > e.range.end {
             return None;
@@ -941,7 +941,13 @@ pub fn apply_text_edits(text: &str, edits: &[TextEditItem]) -> Option<String> {
         if b < a {
             return None;
         }
-        spans.push((a, b, e.new_text.as_str()));
+        // 不含 `\r` 时用 Cow::Borrowed 零拷贝借用原文；含 CR 时才分配新 String 归一化，热路径零额外开销。
+        let norm = if e.new_text.contains('\r') {
+            std::borrow::Cow::Owned(e.new_text.replace("\r\n", "\n").replace('\r', "\n"))
+        } else {
+            std::borrow::Cow::Borrowed(e.new_text.as_str())
+        };
+        spans.push((a, b, norm));
     }
     spans.sort_by(|x, y| x.0.cmp(&y.0).then(x.1.cmp(&y.1)));
     for pair in spans.windows(2) {
@@ -952,7 +958,7 @@ pub fn apply_text_edits(text: &str, edits: &[TextEditItem]) -> Option<String> {
     let mut out = text.to_string();
     // 核心逆序替换循环：倒着遍历已排好序的区间执行替换，保证每个待替换区间的下标 `a..b` 始终对应未改动的原文位置。
     for (a, b, new_text) in spans.into_iter().rev() {
-        out.replace_range(a..b, new_text);
+        out.replace_range(a..b, new_text.as_ref());
     }
     Some(out)
 }
@@ -1115,6 +1121,19 @@ mod tests {
         ];
         let out = apply_text_edits("ab", &inserts).unwrap();
         assert!(out == "aXYb" || out == "aYXb");
+    }
+
+    #[test]
+    fn apply_text_edits_normalizes_crlf_to_lf_buffer_invariant() {
+        let r = |sl, sc, el, ec| Range { start: Position { line: sl, character: sc }, end: Position { line: el, character: ec } };
+        // 模拟 Windows 语言服务器格式化返回带 \r\n 和孤立 \r 的 newText。
+        let edits = vec![TextEditItem { range: r(0, 2, 0, 2), new_text: "\r\nlet s = \"中\";\rx = 1".into() }];
+        let out = apply_text_edits("ab\n", &edits).unwrap();
+        assert_eq!(out, "ab\nlet s = \"中\";\nx = 1\n", "CRLF and lone CR must become LF in memory");
+        assert!(!out.contains('\r'), "memory buffer must stay LF-only");
+        // 落盘按 CRLF 编码时绝不应出现 \r\r\n（双回车）。
+        let encoded = liditor_core::encoding::encode(&out, liditor_core::text::Eol::Crlf, false, liditor_core::encoding::TextEncoding::Utf8);
+        assert_eq!(String::from_utf8(encoded).unwrap(), "ab\r\nlet s = \"中\";\r\nx = 1\r\n");
     }
 
     #[test]
