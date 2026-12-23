@@ -45,7 +45,7 @@
 
 | Crate | 核心职责 | 关键文件入口 | 安全性约束 | 演示讲解优先级 |
 | --- | --- | --- | --- | --- |
-| `liditor-core` | 纯逻辑底层积木，不依赖 GUI：文本偏移/最小 diff、编码嗅探与原子写、保注释 TOML 配置、搜索/模糊匹配、折叠计算、glob 遍历 | [`lib.rs`](../crates/liditor-core/src/lib.rs#L1)、[`encoding.rs`](../crates/liditor-core/src/encoding.rs#L1)、[`config.rs`](../crates/liditor-core/src/config.rs#L1) | 纯安全 Rust | ★★★★★（UTF-8/UTF-16、编码与原子写必讲） |
+| `liditor-core` | 纯逻辑底层积木，不依赖 GUI：文本偏移/最小 diff、编码嗅探与原子写、保注释 TOML 配置、搜索/模糊匹配、折叠计算、glob 遍历、防死锁子进程执行器 | [`lib.rs`](../crates/liditor-core/src/lib.rs#L1)、[`encoding.rs`](../crates/liditor-core/src/encoding.rs#L1)、[`config.rs`](../crates/liditor-core/src/config.rs#L1)、[`process.rs`](../crates/liditor-core/src/process.rs#L1) | 纯安全 Rust | ★★★★★（UTF-8/UTF-16、编码与原子写必讲） |
 | `liditor-editor` | 编辑器纯操作层：`TextEdit` 上的行移动/多光标/缩进/注释操作、折叠到显示模型的映射、装饰 span 计算 | [`lib.rs`](../crates/liditor-editor/src/lib.rs#L1)、[`ops.rs`](../crates/liditor-editor/src/ops.rs#L1)、[`folding.rs`](../crates/liditor-editor/src/folding.rs#L1) | `#![forbid(unsafe_code)]` | ★★★（说明 `TextEdit` 怎么被操作即可） |
 | `liditor-lsp` | LSP 客户端库：JSON-RPC `Content-Length` 分帧、双后台读写线程与 channel 通信、`SyncTracker` 握手状态、LSP 协议类型与 `WorkspaceEdit` 应用、语言服务器默认表 | [`client.rs`](../crates/liditor-lsp/src/client.rs#L1)、[`protocol.rs`](../crates/liditor-lsp/src/protocol.rs#L1)、[`lang.rs`](../crates/liditor-lsp/src/lang.rs#L1) | `#![forbid(unsafe_code)]` | ★★★★★（协议分帧与同步握手很出彩） |
 | `liditor-ui` | 主题色板与毛玻璃材质参数、命令定义总表 `COMMANDS`、中英双语词条表与 `tr`、通用小控件与矢量图标 | [`lib.rs`](../crates/liditor-ui/src/lib.rs#L1)、[`theme.rs`](../crates/liditor-ui/src/theme.rs#L1)、[`commands.rs`](../crates/liditor-ui/src/commands.rs#L1) | `#![forbid(unsafe_code)]` | ★★★（讲主题令牌与双语切换很直观） |
@@ -104,7 +104,7 @@
 
 ## 4. 源码注释使用指南（3 秒钟在 IDE 里找到讲解点）
 
-本分支在 **53 个 `.rs` 文件**里新增了 **1,000 行中文注释，删除/修改原代码行数为 0**。注释分三级，各有用处：
+纯注释底座分支 `docs/code-comments-walkthrough` 在 **53 个 `.rs` 文件**里新增了 **1,000 行中文注释，底座上删除/修改原代码行数为 0**（完全体分支 `fix/demo-safety-polish` 是在底座之上叠加了 Wave 4 稳定性加固代码）。注释分三级，各有用处：
 
 1. **`//!` 中文模块导读**（每个文件最顶部）：一句话讲清文件职责、模块在整体架构中的位置、推荐阅读顺序，以及答辩可讲的亮点坑点。
 2. **`///` 函数/类型说明**：挂在核心结构体、枚举和几乎所有生产函数上方（`app.rs`、`lsp_ops.rs` 等核心文件生产函数已基本 100% 覆盖），用「说人话」的方式解释做什么、为什么这么做、参数返回值含义。
@@ -164,7 +164,7 @@
 | 1 | 用户按 Ctrl+S 触发命令 `save`（经 `run_command` 分发）进入 `save` → `save_path`：新文件无路径先弹另存为输入框 | [`save`](../crates/liditor-app/src/app.rs#L1620) → [`save_path`](../crates/liditor-app/src/app.rs#L1668)（分发见 [`run_command`](../crates/liditor-app/src/commands.rs#L26)） |
 | 2 | 若开启 `format_on_save` 且文件为脏：`try_lsp_format_for_save` 向 LSP 发格式化请求，把 `(client_key, id)` 和 `PendingFormat { uri, save_after: true, since }` 记入挂起表，本次保存**先挂起等格式化结果** | [`try_lsp_format_for_save`](../crates/liditor-app/src/app.rs#L1683) → [`format_document`](../crates/liditor-app/src/lsp_ops.rs#L779) |
 | 3 | 正常路径：格式化响应 `handle_formatting_response` 按 `req.uri`（而非当前 `active`）找目标文档，用 `apply_text_edits_at` 在单次撤销里应用编辑，随后调 `save_doc_at` 写盘；若格式化报错或无结果也照常写盘 | [`handle_formatting_response`](../crates/liditor-app/src/lsp_ops.rs#L1035) → [`apply_text_edits_at`](../crates/liditor-app/src/lsp_ops.rs#L1012) |
-| 4 | 异常兜底：`poll` 每帧调用 `handle_pending_format_timeouts`，挂起超过 3 秒则强制走 `save_doc_at(..., allow_external_format=true)`（尝试外部格式化器 `external_format_doc`，失败则存原稿），并用 `wake_after` 精确唤醒 | [`handle_pending_format_timeouts`](../crates/liditor-app/src/app.rs#L1708)（外部格式化兜底见 [`external_format_doc`](../crates/liditor-app/src/fallback.rs#L130)） |
+| 4 | 异常兜底：`poll` 每帧调用 `handle_pending_format_timeouts`，挂起超过 3 秒则强制走 `save_doc_at(..., allow_external_format=true)`（尝试外部格式化器 `external_format_doc`，失败则存原稿），并用 `wake_after` 精确唤醒 | [`handle_pending_format_timeouts`](../crates/liditor-app/src/app.rs#L1708)（外部格式化兜底见 [`external_format_doc`](../crates/liditor-app/src/fallback.rs#L133)） |
 | 5 | `save_doc_at` 核心落盘前处理：检查 `read_only`（`lossy` 文件拒写）→ Markdown 跳过 `trim_on_save` 保留行尾两空格硬换行 → `insert_final_newline` → `encoding::write_file` 按原编码/EOL/BOM 编码并原子写 | [`save_doc_at`](../crates/liditor-app/src/app.rs#L1751) → [`write_file`](../crates/liditor-core/src/encoding.rs#L260) → [`write_bytes_atomic`](../crates/liditor-core/src/encoding.rs#L211) |
 | 6 | 写盘成功后状态收尾：更新 `saved`/`dirty=false`/`stamp`（防误判外部修改）、预览标签转正、删 Hot Exit `.bak` 备份、写本地历史快照、存会话、`notify_saved` 发 LSP `didSave`；若保存的是 `config.toml` 或主题文件则热重载生效 | [`save_doc_at`](../crates/liditor-app/src/app.rs#L1751)、[`notify_saved`](../crates/liditor-app/src/lsp_ops.rs#L123)、[`save_local_history`](../crates/liditor-app/src/session_ops.rs#L287) |
 
@@ -173,7 +173,7 @@
 ### 5.5 跳转/前进后退导航与跨文件 WorkspaceEdit 安全应用（Navigation & WorkspaceEdit）
 | 步骤 | 发生什么（数据流/状态变化） | 源码位置（点行号直达） |
 | --- | --- | --- |
-| 1 | 按 F12 调 `request_definition`：先同步文档，向就绪 LSP 发 `definition` 请求并在 `pending_definition_reqs` 记录 `(client_key, id) -> (origin_uri, is_peek)`；无 LSP 时走本地文本启发 `lightweight_definition` 兜底 | [`request_definition`](../crates/liditor-app/src/lsp_ops.rs#L604)、[`lightweight_definition`](../crates/liditor-app/src/fallback.rs#L77) |
+| 1 | 按 F12 调 `request_definition`：先同步文档，向就绪 LSP 发 `definition` 请求并在 `pending_definition_reqs` 记录 `(client_key, id) -> (origin_uri, is_peek)`；无 LSP 时走本地文本启发 `lightweight_definition` 兜底 | [`request_definition`](../crates/liditor-app/src/lsp_ops.rs#L604)、[`lightweight_definition`](../crates/liditor-app/src/fallback.rs#L75) |
 | 2 | 响应回来核对 `(client_key, id)` 与来源 URI 后：单结果直接 `open_location`，多结果 `open_locations` 弹位置列表选择，Peek 请求则 `open_peek` 弹 24 行上下文内联预览 | [`handle_lsp_response`](../crates/liditor-app/src/lsp_ops.rs#L262) → [`open_location`](../crates/liditor-app/src/lsp_ops.rs#L1551) / [`open_locations`](../crates/liditor-app/src/lsp_ops.rs#L1572) / [`open_peek`](../crates/liditor-app/src/lsp_ops.rs#L1596) |
 | 3 | `open_location` 维护浏览器式双栈历史：跳转前把当前位置压入 `nav_back`、清空 `nav_forward`；打开目标文件后先 `unfold_for_line` 展开遮挡目标行的折叠再设光标 | [`open_location`](../crates/liditor-app/src/lsp_ops.rs#L1551)、[`unfold_for_line`](../crates/liditor-app/src/editor_ops.rs#L358) |
 | 4 | Alt+← / Alt+→ 分别调 `nav_back` / `nav_forward`：两个栈互相弹栈压栈恢复位置，前进后退都不会乱 | [`nav_back`](../crates/liditor-app/src/lsp_ops.rs#L1614) / [`nav_forward`](../crates/liditor-app/src/lsp_ops.rs#L1630) |
@@ -186,11 +186,11 @@
 ### 5.6 后台线程双范本：项目搜索替换与 Git 工作流（Background Workers）
 | 步骤 | 发生什么（数据流/状态变化） | 源码位置（点行号直达） |
 | --- | --- | --- |
-| 1 | 搜索框每敲一个字符 `on_input_change` 触发 `start_project_search`：把旧任务的原子取消标志 `Arc<AtomicBool>` 置 true 协作取消旧线程，创建新 channel 与新后台线程遍历文件 | [`start_project_search`](../crates/liditor-app/src/search_ops.rs#L566)（视图入口 [`search_view`](../crates/liditor-app/src/views/overlays/search.rs#L20)） |
-| 2 | 后台线程尊重 glob include/exclude、跳过 >2MB 和二进制/非 UTF-8 文件、定期发 `Progress` 进度、命中达上限或收到取消标志提前退出并发 `Done` | [`start_project_search`](../crates/liditor-app/src/search_ops.rs#L566)（`std::thread::spawn` 闭包内） |
-| 3 | 主线程 `poll` 里调 `poll_search` 用 `try_recv()` 非阻塞收取进度和最终结果，更新列表，主线程全程不卡 | [`poll_search`](../crates/liditor-app/src/search_ops.rs#L645)（[`poll`](../crates/liditor-app/src/app.rs#L2330) 内调用） |
-| 4 | 跨文件替换「预览」与「执行」共用同一数据源函数 `replace_source_text`，保证所见即所得；`build_replace_preview` 生成改前红/改后绿对照列表供确认 | [`replace_source_text`](../crates/liditor-app/src/search_ops.rs#L798) → [`build_replace_preview`](../crates/liditor-app/src/search_ops.rs#L811)（UI 见 [`replace_preview_view`](../crates/liditor-app/src/views/overlays/search.rs#L310)） |
-| 5 | 确认后 `replace_in_project` 执行：已打开文件在内存里 `undo_group` 一次替换并保持 `dirty` 不自动写盘、同步 LSP；未打开文件 `lossy` 跳过 + 原编码原子写盘 | [`replace_in_project`](../crates/liditor-app/src/search_ops.rs#L694) |
+| 1 | 搜索框每敲一个字符 `on_input_change` 触发 `start_project_search`：把旧任务的原子取消标志 `Arc<AtomicBool>` 置 true 协作取消旧线程，创建新 channel 与新后台线程遍历文件 | [`start_project_search`](../crates/liditor-app/src/search_ops.rs#L576)（视图入口 [`search_view`](../crates/liditor-app/src/views/overlays/search.rs#L20)） |
+| 2 | 后台线程尊重 glob include/exclude、跳过 >2MB 和二进制/非 UTF-8 文件、定期发 `Progress` 进度、命中达上限或收到取消标志提前退出并发 `Done` | [`start_project_search`](../crates/liditor-app/src/search_ops.rs#L576)（`std::thread::spawn` 闭包内） |
+| 3 | 主线程 `poll` 里调 `poll_search` 用 `try_recv()` 非阻塞收取进度和最终结果，更新列表，主线程全程不卡 | [`poll_search`](../crates/liditor-app/src/search_ops.rs#L655)（[`poll`](../crates/liditor-app/src/app.rs#L2330) 内调用） |
+| 4 | 跨文件替换「预览」与「执行」共用同一数据源函数 `replace_source_text`，保证所见即所得；`build_replace_preview` 生成改前红/改后绿对照列表供确认 | [`replace_source_text`](../crates/liditor-app/src/search_ops.rs#L808) → [`build_replace_preview`](../crates/liditor-app/src/search_ops.rs#L821)（UI 见 [`replace_preview_view`](../crates/liditor-app/src/views/overlays/search.rs#L310)） |
+| 5 | 确认后 `replace_in_project` 执行：已打开文件在内存里 `undo_group` 一次替换并保持 `dirty` 不自动写盘、同步 LSP；未打开文件 `lossy` 跳过 + 原编码原子写盘 | [`replace_in_project`](../crates/liditor-app/src/search_ops.rs#L704) |
 | 6 | Git 侧：`poll_git` 每 2 秒（非仓库每 10 秒）向 `git_worker` 后台线程发请求，`--no-optional-locks` 读 porcelain v2 `-z` 状态，主线程收 `GitEvent` 先核对 `ev_root == self.root` 再更新 | [`poll_git`](../crates/liditor-app/src/git.rs#L1465) → [`worker`](../crates/liditor-app/src/git_worker.rs#L75) → [`read_status`](../crates/liditor-app/src/git.rs#L120) / [`parse_porcelain_v2`](../crates/liditor-app/src/git.rs#L135) → [`apply_git_event`](../crates/liditor-app/src/git.rs#L1503) |
 | 7 | Diff 视图勾选某几行代码（`git_toggle_hunk_line`）后点暂存：`partial_hunk_patch` 用 LCS 动态规划生成只含所选改动的合法补丁，`apply_cached_patch` 经 stdin 执行 `git apply --cached` 只改暂存区 | [`git_toggle_hunk_line`](../crates/liditor-app/src/git.rs#L1827) → [`partial_hunk_patch`](../crates/liditor-app/src/git.rs#L471) → [`apply_cached_patch`](../crates/liditor-app/src/git.rs#L605)（勾选 UI 见 [`diff_view`](../crates/liditor-app/src/views/overlays/modals.rs#L485)） |
 
@@ -212,12 +212,12 @@
 | --- | --- | --- | --- |
 | 0:00–1:30 | 启动 Liditor（当前目录作为工作区），打开一个项目源文件；展示启动快、界面干净、左上角中英文可切 | [`main`](../crates/liditor-app/src/main.rs#L46)、[`init`](../crates/liditor-app/src/app.rs#L1214)、[`set_language`](../crates/liditor-app/src/app.rs#L1099)、[`tr`](../crates/liditor-ui/src/i18n.rs#L810) | 「Liditor 是介于记事本和 IDE 之间的原生 Rust 编辑器，基于 Rune 渲染，无 Electron/无遥测，单文件便携运行。整个程序只有一个 `App` 状态源，`view` 根据它画界面。」 |
 | 1:30–4:00 | 在 `config.toml` 里手加一行中文注释，通过设置面板（Ctrl+,）改主题/字体大小，再按 Ctrl+S 保存 `config.toml`：注释没丢且配置热重载；演示 GBK/编码菜单或另存 | [`save_value`](../crates/liditor-core/src/config.rs#L1183)、[`set_top_level`](../crates/liditor-core/src/config.rs#L1138)、[`persist`](../crates/liditor-app/src/app.rs#L657)、[`save_doc_at`](../crates/liditor-app/src/app.rs#L1751)、[`write_bytes_atomic`](../crates/liditor-core/src/encoding.rs#L211) | 「配置不是暴力序列化覆盖，而是行级替换保住用户注释；写盘按原编码/EOL/BOM 编码并做原子写，乱码风险文件直接只读保护。」 |
-| 4:00–7:00 | LSP 联动演示：输入触发补全（展示自动 import），F12 跳定义，Alt+← 跳回，F2 重命名跨文件符号，故意打错代码看 Problems 面板实时报错；若现场没装 LSP 就展示本地轻量跳转兜底并说明 | [`ensure_lsp`](../crates/liditor-app/src/lsp_ops.rs#L75)、[`request_completion`](../crates/liditor-app/src/lsp_ops.rs#L693)、[`handle_lsp_response`](../crates/liditor-app/src/lsp_ops.rs#L262)、[`accept_completion`](../crates/liditor-app/src/lsp_ops.rs#L1395)、[`plan_completion_edit`](../crates/liditor-app/src/lsp_ops.rs#L2151)、[`open_location`](../crates/liditor-app/src/lsp_ops.rs#L1551)、[`apply_workspace_edit_inner`](../crates/liditor-app/src/lsp_ops.rs#L1110)、[`lightweight_definition`](../crates/liditor-app/src/fallback.rs#L77) | 「最麻烦的不是把请求发出去，而是异步响应别串台：我们用 `(client_key, id)`、来源 URI 核对和弹窗代际号 `popup_gen` 三重隔离，再用 `undo_group` 把补全和自动 import 合成一步撤销。」 |
-| 7:00–9:30 | Ctrl+Shift+F 全局搜索某函数名（看实时进度），输入替换词点「预览替换」看红绿对照再确认；Ctrl+P 快速打开，Ctrl+\ 分栏，Markdown 文件按 Ctrl+E 切分屏预览 | [`start_project_search`](../crates/liditor-app/src/search_ops.rs#L566)、[`poll_search`](../crates/liditor-app/src/search_ops.rs#L645)、[`build_replace_preview`](../crates/liditor-app/src/search_ops.rs#L811)、[`replace_in_project`](../crates/liditor-app/src/search_ops.rs#L694)、[`palette_command_hits`](../crates/liditor-app/src/search_ops.rs#L216)、[`open_split`](../crates/liditor-app/src/app.rs#L2221)、[`preview_pane`](../crates/liditor-app/src/views/editor.rs#L765) | 「跨文件替换预览和执行共用同一数据源；打开的脏缓冲区在内存替换保 dirty 可一次撤销，磁盘文件保护编码原子写。分栏存的是文档下标引用而非复制文件。」 |
+| 4:00–7:00 | LSP 联动演示：输入触发补全（展示自动 import），F12 跳定义，Alt+← 跳回，F2 重命名跨文件符号，故意打错代码看 Problems 面板实时报错；若现场没装 LSP 就展示本地轻量跳转兜底并说明 | [`ensure_lsp`](../crates/liditor-app/src/lsp_ops.rs#L75)、[`request_completion`](../crates/liditor-app/src/lsp_ops.rs#L693)、[`handle_lsp_response`](../crates/liditor-app/src/lsp_ops.rs#L262)、[`accept_completion`](../crates/liditor-app/src/lsp_ops.rs#L1395)、[`plan_completion_edit`](../crates/liditor-app/src/lsp_ops.rs#L2151)、[`open_location`](../crates/liditor-app/src/lsp_ops.rs#L1551)、[`apply_workspace_edit_inner`](../crates/liditor-app/src/lsp_ops.rs#L1110)、[`lightweight_definition`](../crates/liditor-app/src/fallback.rs#L75) | 「最麻烦的不是把请求发出去，而是异步响应别串台：我们用 `(client_key, id)`、来源 URI 核对和弹窗代际号 `popup_gen` 三重隔离，再用 `undo_group` 把补全和自动 import 合成一步撤销。」 |
+| 7:00–9:30 | Ctrl+Shift+F 全局搜索某函数名（看实时进度），输入替换词点「预览替换」看红绿对照再确认；Ctrl+P 快速打开，Ctrl+\ 分栏，Markdown 文件按 Ctrl+E 切分屏预览 | [`start_project_search`](../crates/liditor-app/src/search_ops.rs#L576)、[`poll_search`](../crates/liditor-app/src/search_ops.rs#L655)、[`build_replace_preview`](../crates/liditor-app/src/search_ops.rs#L821)、[`replace_in_project`](../crates/liditor-app/src/search_ops.rs#L704)、[`palette_command_hits`](../crates/liditor-app/src/search_ops.rs#L216)、[`open_split`](../crates/liditor-app/src/app.rs#L2221)、[`preview_pane`](../crates/liditor-app/src/views/editor.rs#L765) | 「跨文件替换预览和执行共用同一数据源；打开的脏缓冲区在内存替换保 dirty 可一次撤销，磁盘文件保护编码原子写。分栏存的是文档下标引用而非复制文件。」 |
 | 9:30–12:30 | 切到 Source Control 侧栏：展示改动文件、点 Diff 视图、**勾选某几行点部分暂存**、提交框写消息提交；切分支弹窗看彩色提交分支拓扑图 | [`source_control`](../crates/liditor-app/src/views/sidebar.rs#L695)、[`diff_view`](../crates/liditor-app/src/views/overlays/modals.rs#L485)、[`git_toggle_hunk_line`](../crates/liditor-app/src/git.rs#L1827)、[`partial_hunk_patch`](../crates/liditor-app/src/git.rs#L471)、[`apply_cached_patch`](../crates/liditor-app/src/git.rs#L605)、[`parse_log`](../crates/liditor-app/src/git.rs#L701)、[`poll_git`](../crates/liditor-app/src/git.rs#L1465) | 「所有 git 命令都在 `liditor-git` 后台线程跑，状态查询加 `--no-optional-locks` 绝不锁用户的 git。按行暂存用 LCS 动态规划重新拼合法补丁喂给 `git apply --cached`。」 |
 | 12:30–14:00 | 开启 Vim（Ctrl+Alt+V）：`ci"` 改引号内容、`3dd` 删三行、Ctrl+V 选列块按 `I` 插 `//` 按 Esc 后按 `u` 一次撤回整块；点状态栏 Vim 模式徽标或主题切换看毛玻璃外观 | [`vim_cmd`](../crates/liditor-app/src/vim_ops.rs#L484)、[`vim_object_range`](../crates/liditor-app/src/vim_ops.rs#L1114)、[`vim_apply_op`](../crates/liditor-app/src/vim_ops.rs#L1236)、[`vim_block_insert_finish`](../crates/liditor-app/src/vim_ops.rs#L188)、[`glass_card`](../crates/liditor-app/src/views/mod.rs#L666) | 「Vim 用操作符 × 动作/文本对象正交拆解；块插入收进单个 `undo_group` 一次撤销。毛玻璃是背景模糊、半透明填充、渐变高光描边和多层阴影实时合成的。」 |
 | 14:00–15:00 | 收尾总结架构并回答提问；若老师要求现场看结构，打开 `docs/CODE_WALKTHROUGH.md` 第 2 节的 crate 依赖图与本文件第 5 节调用链 | [`App`](../crates/liditor-app/src/app.rs#L271)、[`poll`](../crates/liditor-app/src/app.rs#L2330)、[`view`](../crates/liditor-app/src/views/mod.rs#L26) | 「一句话总结架构：底层纯逻辑拆在 `liditor-core` 方便单测，协议在 `liditor-lsp`，文本操作在 `liditor-editor`，UI 配色和文案在 `liditor-ui`，所有组装和异步编排收敛在 `liditor-app` 的 `App` 与 `poll`。」 |
-## 7. 老师高频追问 Q&A（20 题，附一句话回答与代码链接）
+## 7. 老师高频追问 Q&A（22 题，附一句话回答与代码链接）
 
 回答技巧：**先用一句话给结论，再用一个类比或关键函数名佐证，需要时再点开代码行指给老师看**。下面每题都配好了直达代码链接。
 
@@ -243,7 +243,7 @@ Wave 1 做的三重隔离：① 挂起请求键是 `(client_key, request_id)`，
 
 ### Q6. LSP 返回多个文本编辑时，为什么不能从前往后按顺序替换字符串？
 
-文本编辑（如插入 import 和改函数体）的位置都是基于「修改前原文」的绝对坐标。如果先把前面的短文本换成一长串，后面所有编辑的位置就整体偏移失效了。所以标准做法是先把所有 Range 转成字节区间并检查重叠/版本号，再**按起点降序（从后往前）替换**——后面的改动不改变前面区间的偏移。
+文本编辑（如插入 import 和改函数体）的位置都是基于「修改前原文」的绝对坐标。如果先把前面的短文本换成一长串，后面所有编辑的位置就整体偏移失效了。所以标准做法是先把所有 Range 转成字节区间并检查重叠/版本号，再**按起点降序（从后往前）替换**——后面的改动不改变前面区间的偏移。另外，内存缓冲约定只存 LF（`\n`），但 Windows 上的语言服务器常在 `newText` 里返回 `\r\n`，因此 [`apply_text_edits`](../crates/liditor-lsp/src/protocol.rs#L930) 在替换前统一把编辑文本里的 `\r\n` 和孤立 `\r` 归一为 `\n`，避免后续按 CRLF 保存时翻倍成 `\r\r\n`。
 
 ### Q7. 补全时的「自动 import」是怎么实现的？按 Enter 为什么要等 resolve？
 
@@ -299,7 +299,20 @@ Git 本身有 `git apply --cached` 能把补丁只写进暂存区（index）而�
 
 ### Q20. 你们怎么证明改动没有破坏功能？测试体系是什么样的？
 
-三层质量门：① Rust 单元测试（5 个 crate 共 178 个 `#[test]`，覆盖编码/BOM/EOL、TOML 注释保留、字节↔UTF-16 换算、LSP URI/编辑顺序、Vim 区间、LCS 补丁等纯逻辑，秒级跑完）；② `tests/smoke.py` 无头 UI 冒烟测试（模拟按键/点击验证真实窗口状态）；③ CI 跑 Linux + Windows 双平台（`build.yml`），Linux 上还专门跑一条真实 pyright 服务器的 F12 跳定义 live 测试。本次注释分支零代码改动，所有测试全绿。
+三层质量门：① Rust 单元测试（5 个 crate 共 **193** 个 `#[test]`，覆盖编码/BOM/EOL、TOML 注释保留、字节↔UTF-16 换算、LSP URI/编辑顺序、Vim 区间、LCS 补丁，以及 Wave 4 新增的大文件双管道防死锁、子进程超时强杀、格式化 CRLF/光标保护、UTF-8 字符边界夹紧等回归用例）；② `tests/smoke.py` 无头 UI 冒烟测试（模拟按键/点击验证真实窗口状态）；③ CI 跑 Linux + Windows 双平台（`build.yml`），Linux 上还专门跑一条真实 pyright 服务器的 F12 跳定义 live 测试。纯注释底座分支零代码改动全绿，叠加 Wave 4 稳定性的完全体分支同样全绿。
+
+
+### Q21. 外部格式化器处理大文件时为什么会「管道死锁」冻住界面？你是怎么解决的？
+
+操作系统管道（pipe）是固定容量的环形缓冲区（Linux 通常 64KB）。如果父进程按「先 `stdin.write_all` 写完全部输入，再 `wait_with_output` 读 stdout」的顺序同步执行：一旦源码超过 64KB，且格式化器在读完所有 stdin 之前就写出超过 64KB 的结果，子进程会因为 **stdout 管道塞满**而阻塞、不再读取 stdin；父进程则因为 **stdin 管道塞满**而卡在 `write_all`、永远不去读 stdout——两边互相等待，UI 主线程永久冻死！
+
+Liditor 在 [`run_command_with_timeout`](../crates/liditor-core/src/process.rs#L72) 里用**三条独立线程分别写 stdin、读 stdout、读 stderr**（stderr 也必须并发排空，否则错误输出超过 64KB 同样会卡死子进程），主线程只做 `try_wait` 轮询和超时计时：超过预算就 `kill` + `wait` 强杀收尸防僵尸进程，且超时时**只 `drop` 不 `join`** 读取线程（防止格式化器派生的孙进程继承管道句柄不退出导致 `join` 又卡死主线程）。外部格式化调用入口见 [`external_format_doc`](../crates/liditor-app/src/fallback.rs#L133)。
+
+### Q22. 格式化之后光标为什么不会飞到文件末尾？Windows 下为什么保存后不会出现双回车 `\r\r\n`？
+
+早期朴素做法是「全选 `0..len` + `insert` 替换全文」：光标会落在插入文本末尾（整个文件底部）；而 Windows 格式化器/LSP 返回的 `\r\n` 若原样进入内存缓冲，保存按 `Eol::Crlf` 把每个 `\n` 替换成 `\r\n` 时，原来的 `\r\n` 就会翻倍成 `\r\r\n`。
+
+现在的做法是：① 入口处统一把 `\r\n` 和孤立 `\r` 归一为 `\n`（LSP 侧在 [`apply_text_edits`](../crates/liditor-lsp/src/protocol.rs#L930)，外部格式化在 [`apply_external_format_result`](../crates/liditor-app/src/fallback.rs#L186)（由 `run_external_format_cmd` 在收到子进程结果后调用），同时用 `String::from_utf8` 严格校验拒绝非 UTF-8 字节流、保留空输出护栏防把代码清成空白）；② 用 [`text_diff`](../crates/liditor-core/src/text.rs#L231)（公共前后缀剥离）只替换**最小差异区间**，一次撤销完整还原；③ 用 [`map_caret_after_replace`](../crates/liditor-core/src/text.rs#L268) 按「编辑前不动、编辑后按长度差平移、区间内部落到插入末尾」映射光标并 `clamp_char_boundary` 对齐 UTF-8 边界。LSP 格式化应用入口见 [`apply_text_edits_at`](../crates/liditor-app/src/lsp_ops.rs#L1012)。
 
 ## 8. 测试与质量保障速览
 
@@ -307,12 +320,13 @@ Git 本身有 `git apply --cached` 能把补丁只写进暂存区（index）而�
 
 | 质量维度 | 本仓库做法与规模 | 验证命令 / 位置 |
 | --- | --- | --- |
-| Rust 单元测试 | workspace 5 个 crate 共 **178 个 `#[test]`**（本分支实测 `cargo test` 全通过）：覆盖编码/EOL/BOM 往返、TOML 注释保留、UTF-8/UTF-16 换算、LSP URI 与编辑顺序、Vim 块插入撤销、LCS 部分暂存补丁等 | `cargo test -p liditor-core -p liditor-lsp -p liditor-editor -p liditor-ui -p liditor-app --offline` |
+| Rust 单元测试 | workspace 5 个 crate 共 **193 个 `#[test]`**（本分支实测 `cargo test --workspace` 全通过）：覆盖编码/EOL/BOM 往返、TOML 注释保留、UTF-8/UTF-16 换算、LSP URI 与编辑顺序、Vim 块插入撤销、LCS 部分暂存补丁，以及外部进程通信/超时、格式化 EOL 与光标、UTF-8 边界安全 | `cargo test --workspace --offline` |
 | 纯函数单元测试可测性 | 把易错的字符串/编码/偏移/补丁计算抽成不依赖 `App` 的纯函数放在 `liditor-core` 和 `git.rs`/`lsp_ops.rs` 自由函数里，秒级无窗口跑测试 | [`decode`](../crates/liditor-core/src/encoding.rs#L117)、[`partial_hunk_patch`](../crates/liditor-app/src/git.rs#L471)、[`plan_completion_edit`](../crates/liditor-app/src/lsp_ops.rs#L2151) |
 | 无头 UI 冒烟测试 | `tests/smoke.py` 启动真实二进制窗口，在无显示环境下模拟按键/鼠标/菜单点击验证行为（含真实 LSP 集成冒烟与假 LSP 脚本 `fake_lsp.py`） | `python3 tests/smoke.py target/debug/liditor --fast`（脚本在仓库 `tests/` 目录） |
 | 跨平台 CI | GitHub Actions `build.yml` 在 Linux（含真实 `pyright` F12 跳定义 live 测试）和 Windows（`cargo test --workspace`）双平台跑测试 | `.github/workflows/build.yml`（仓库内直接查看） |
 | 安全代码约束 | `liditor-lsp`、`liditor-editor`、`liditor-ui` 三个库 crate 均声明 `#![forbid(unsafe_code)]`；主 crate 文件写盘与编码转换也全部走安全 Rust 标准库/成熟依赖 | [`liditor-editor/src/lib.rs`](../crates/liditor-editor/src/lib.rs#L1)、[`liditor-ui/src/lib.rs`](../crates/liditor-ui/src/lib.rs#L1) |
-| 本注释分支的改动边界 | 仅新增中文 `//` 注释（共 1,000 行、53 个文件）+ 本导读手册（中英两版）+ README 文档表各加一行导航 + `.gitignore` 放行白名单；**零业务代码逻辑改动** | `git diff --numstat` 所有 `.rs` 文件删除列均为 `0` |
+| 分层分支边界与 Wave 4 边界安全 | 底座分支 `docs/code-comments-walkthrough` 为纯注释（1,000 行、53 个文件）+ 手册/文档，零业务逻辑改动；其上的 `fix/demo-safety-polish` 只追加演示防翻车加固：外部格式化与 LSP 编辑 LF 不变量、防管道死锁/超时、字符边界夹紧（[`recompute_find`](../crates/liditor-app/src/search_ops.rs#L400)、[`open_hit`](../crates/liditor-app/src/search_ops.rs#L889)、[`move_line`](../crates/liditor-editor/src/ops.rs#L34)）与跳行末行对齐，全部配回归测试 | `git diff docs/code-comments-walkthrough...fix/demo-safety-polish` 可单独审阅 Wave 4 改动 |
+| 跨平台子进程测试桩（零 unsafe） | 测试桩直接以子进程方式启动**测试二进制自身**，靠命令行过滤参数 + 环境变量开关进入 mock 模式（不依赖 Unix `sh` 或 Windows `cmd`，也不调用 `set_var` 改全局环境，兼容 Rust 2024 与 `#![forbid(unsafe_code)]`）。进阶细节：libtest 会往子进程 OS stdout 打印 `running 1 test` 横幅，因此对 stdout 要求逐字节精确的格式化测试用**唯一哨兵剥离横幅**或直接向回填层构造 `CapturedOutput`，测真实管道的死锁/超时用例则直接跑全链路 `run_command_with_timeout` | [`process_child_helper`](../crates/liditor-core/src/process.rs#L137)、[`mock_formatter_helper`](../crates/liditor-app/src/fallback.rs#L268)、[`apply_external_format_result`](../crates/liditor-app/src/fallback.rs#L186) |
 
 ---
 
