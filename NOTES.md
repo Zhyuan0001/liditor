@@ -544,3 +544,10 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 ### 第五十批：v0.6.0 发布准备
 
 - 版本升级：`Cargo.toml` 与 `Cargo.lock`（5 个 liditor crate）→ **0.6.0**；`.release-trigger`、`release-portable.yml`（VERSION 0.6.0、发布说明新增 0.6.0 许可变更/语法高亮/Sticky Scroll/Git 按行暂存与提交图/Vim 块/LSP 智能选区、测试数 120 单测/182 冒烟、Rune 补丁 0001–0007、已知限制）同步；README 状态、功能/已知限制标题与许可段落（自 0.6.0 起 MITNC-1.0，0.5.2 及更早仍为 MIT）更新。
+
+### 第五十一批：接收云智能体分支并发布 v0.6.1
+
+- **接收**：云端 `fix/demo-safety-polish` 线性链（98 个提交，CI Linux+Windows 全绿）快进合并进本地 `main` / `v0.3-refactor`；敏感扫描无课程文档/个人路径；Rune 补丁 0001–0007 校验通过。
+- **文案与讲解清理**：源码注释和 `docs/CODE_WALKTHROUGH*.md` 中内部 Wave 1–4 / 底座分支 / 完整分支叙述改为版本化表述（保持行号不变以维持导读链接）；`brand.rs` 补顶部中文模块导读；导读统计改为“53 个 `.rs` 约 1,000 行中文注释，所有生产文件第一屏有中文 `//!` 导读”；更新 Q20/质量表为当前版本描述。
+- **版本发布**：`Cargo.toml` / `Cargo.lock` 五个 crate → 0.6.1；`.release-trigger` 更新触发便携包发布；`CHANGELOG.md` 转入 v0.6.1（2026-12-23）条目；`release-notes/v0.6.1.md` 补充「代码导读与注释」亮点；双语 README 校验示例文件名更新为 0.6.1；发布由 `release-portable.yml` 自动从 `release-notes/v0.6.1.md` 生成双语正文并读取 Cargo 版本号。
+- **验证**：本地 193 个单元测试、关键冒烟（配置往返、跨文件替换、Vim 块插入）通过；推送 `main` / `v0.3-refactor` 后 CI 与 Release 待确认。

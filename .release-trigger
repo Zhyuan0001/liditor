@@ -1,1 +1,1 @@
-liditor 0.6.0 portable release: MITNC-1.0 license, syntax highlight fixes, sticky scroll, git line staging + graph, vim block visual, LSP smart selection
+liditor 0.6.1 portable release: stability hardening, safe cross-file replace, config round-trip, bilingual docs, code walkthrough and comments

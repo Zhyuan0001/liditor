@@ -16,9 +16,10 @@ Every released version lists concise **English** highlights first, followed by *
 
 ---
 
-## Unreleased / 未发布（0.6.1 候选）
+## v0.6.1 — 2026-12-23
 
-Full release notes ready for publication / 可直接用于发版的完整双语说明：[`release-notes/v0.6.1.md`](./release-notes/v0.6.1.md)（在 `Cargo.toml` 版本号改为 `0.6.1` 后由发布工作流自动采用）。
+[GitHub Release](https://github.com/Zhyuan0001/liditor/releases/tag/v0.6.1) · Licence: **MITNC-1.0** · Archives: `liditor-0.6.1-*`
+Standalone bilingual file: [`release-notes/v0.6.1.md`](./release-notes/v0.6.1.md)
 
 **English**
 
@@ -26,6 +27,7 @@ Full release notes ready for publication / 可直接用于发版的完整双语�
 - Git line-staging CRLF/EOF handling, cross-workspace stale event isolation, Discard reload semantics, and gutter marks on unborn `HEAD`.
 - Lossless TOML string round-trips, shell-style quoted LSP command parsing, `[keys]` deduplication, and atomic config writes.
 - Preview-matched cross-file replace (memory-only undo-grouped edits on open buffers, lossless encoding + atomic writes on disk, read-only safe), Vim block-insert grouped undo, and LSP format-on-save routing/fallback.
+- Bilingual README/CHANGELOG/release notes, Chinese module/function comments across 53 source files, and a bilingual code walkthrough with architecture, call chains, demo script and Q&As.
 
 **简体中文**
 
@@ -33,6 +35,7 @@ Full release notes ready for publication / 可直接用于发版的完整双语�
 - Git 按行暂存的 CRLF/末尾无换行处理、跨工作区迟到事件隔离、Discard 正确重载语义，以及未出生分支（unborn HEAD）gutter 变更条支持。
 - TOML 字符串无损读写往返、带空格引号 LSP 命令的 shell 式分词、`[keys]` 冲突去重与配置原子写入。
 - 与预览一致的跨文件替换（已打开缓冲区在内存中替换并合并为一次撤销、未打开文件无损编码保留并原子写盘、跳过只读缓冲区）、Vim 块插入合并一次撤销，以及 LSP 保存格式化的精确路由与回退。
+- 中英双语 README/更新日志/发布说明、53 个源文件的中文模块/函数注释，以及包含架构、调用链、演示剧本与答辩 Q&A 的双语代码导读。
 
 ---
 
