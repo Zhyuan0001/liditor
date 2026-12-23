@@ -1008,22 +1008,22 @@ impl App {
     /// Apply text edits to document `idx` as one undoable edit, update dirty/fold state and sync
     /// that document to LSP (without stealing `self.active` from the user).
     /// 把一组 LSP 文本编辑应用到指定已打开缓冲区 `idx`（格式化响应使用）。
-    /// 步骤：先用 `protocol::apply_text_edits` 在字符串副本上算出新全文（不重叠校验 + 逆序替换），再**一次全选 + insert** 替换进 `TextEdit`（只占一条撤销记录！），保留并修正光标到合法 UTF-8 边界，最后调 `after_editor_change` 更新 UI 状态并 `sync_doc_lsp` 同步回服务器。
+    /// 步骤：先用 `protocol::apply_text_edits` 在字符串副本上算出新全文（区间不重叠校验 + 逆序替换 + CRLF 归一为 LF），再用 `text_diff` 求出**最小差异区间**只替换变化的中段（一次 insert 只占一条撤销记录，且不扰动无关部分的内部标记/折叠），最后用 `map_caret_after_replace` 按长度差把光标平移回**同一行同一列**（避免旧实现 `old_caret.min(new_len)` 在顶部插入 import 后光标错位）并夹紧到合法 UTF-8 边界，最后调 `after_editor_change` 更新 UI 状态并 `sync_doc_lsp` 同步回服务器。
     pub(crate) fn apply_text_edits_at(&mut self, idx: usize, edits: &[protocol::TextEditItem]) -> bool {
         let Some(d) = self.docs.get(idx) else { return false };
-        let old_caret = d.edit.focus.min(d.edit.text.len());
         let text = d.edit.text.clone();
+        let old_caret = liditor_core::text::clamp_char_boundary(&text, d.edit.focus.min(text.len()));
         let Some(new_text) = protocol::apply_text_edits(&text, edits) else { return false };
         if new_text == text {
             return false;
         }
+        let (start, end, repl) = liditor_core::text::text_diff(&text, &new_text);
+        let new_end = start + repl.len();
         let d = &mut self.docs[idx];
-        d.edit.set_selection(0, d.edit.text.len());
-        d.edit.insert(&new_text);
-        let mut caret = old_caret.min(d.edit.text.len());
-        while !d.edit.text.is_char_boundary(caret) {
-            caret = caret.saturating_sub(1);
-        }
+        d.edit.set_selection(start, end);
+        d.edit.insert(&repl);
+        let mapped = liditor_core::text::map_caret_after_replace(old_caret, start, end, new_end);
+        let caret = liditor_core::text::clamp_char_boundary(&d.edit.text, mapped.min(d.edit.text.len()));
         d.edit.set_caret(caret);
         self.after_editor_change(idx);
         self.sync_doc_lsp(idx);
@@ -2531,6 +2531,37 @@ mod format_routing_tests {
         assert_eq!(std::fs::read_to_string(&pa).unwrap(), "saved despite lsp error\n");
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lsp_format_minimal_diff_keeps_caret_on_same_target_and_normalizes_crlf() {
+        let _io = SESSION_IO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let original = "fn main() {\n    let 变量 = 1;\n    println!(\"{}\", 变量);\n}\n";
+        let mut app = test_app(&std::env::temp_dir());
+        app.docs.push(crate::app::test_doc(Some(PathBuf::from("/tmp/lsp-fmt-caret.rs")), original));
+        app.active = 0;
+        // 光标放在第 2 行（0 起 line 1）「变量」前面。
+        app.docs[0].edit.set_caret(original.find("变量").unwrap());
+
+        // 真实格式化器常见的全文档替换：顶部插一行注释 + 全文换行变 CRLF。
+        let crlf_out = "// formatted header\r\nfn main() {\r\n    let 变量 = 1;\r\n    println!(\"{}\", 变量);\r\n}\r\n";
+        let json = serde_json::json!([{
+            "range": {"start": {"line": 0, "character": 0}, "end": {"line": 4, "character": 0}},
+            "newText": crlf_out,
+        }]);
+        let edits = protocol::parse_text_edits(&json);
+        assert_eq!(edits.len(), 1);
+        assert!(app.apply_text_edits_at(0, &edits));
+
+        let expected = "// formatted header\nfn main() {\n    let 变量 = 1;\n    println!(\"{}\", 变量);\n}\n";
+        assert_eq!(app.docs[0].edit.text, expected, "LSP format applied with LF-only memory invariant");
+        assert!(!app.docs[0].edit.text.contains('\r'), "CRLF from LSP must not enter LF buffer");
+        let focus = app.docs[0].edit.focus;
+        assert_eq!(app.docs[0].edit.text[focus..].chars().next(), Some('变'), "caret must follow 变量 onto its new line/column instead of staying at stale byte offset");
+        assert!(app.docs[0].dirty);
+
+        app.docs[0].edit.undo();
+        assert_eq!(app.docs[0].edit.text, original, "single undo reverts minimal-diff formatting cleanly");
     }
 }
 
