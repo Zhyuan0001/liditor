@@ -104,7 +104,7 @@
 
 ## 4. 源码注释使用指南（3 秒钟在 IDE 里找到讲解点）
 
-纯注释底座分支 `docs/code-comments-walkthrough` 在 **53 个 `.rs` 文件**里新增了 **1,000 行中文注释，底座上删除/修改原代码行数为 0**（完全体分支 `fix/demo-safety-polish` 是在底座之上叠加了 Wave 4 稳定性加固代码）。注释分三级，各有用处：
+本版在 **53 个 `.rs` 文件**里新增了 **约 1,000 行中文注释**（纯注释说明，不改变原代码语义；功能修复与边界加固另行配有回归测试），所有生产源码文件第一屏都有中文 `//!` 模块/入口导读。注释分三级，各有用处：
 
 1. **`//!` 中文模块导读**（每个文件最顶部）：一句话讲清文件职责、模块在整体架构中的位置、推荐阅读顺序，以及答辩可讲的亮点坑点。
 2. **`///` 函数/类型说明**：挂在核心结构体、枚举和几乎所有生产函数上方（`app.rs`、`lsp_ops.rs` 等核心文件生产函数已基本 100% 覆盖），用「说人话」的方式解释做什么、为什么这么做、参数返回值含义。
@@ -239,7 +239,7 @@ Stream 是字节流，一次 `read` 可能读到半条或多条 JSON。协议规
 
 ### Q5. 用户切换了标签页，旧服务器晚到的补全/悬停结果怎么防止弹到新文件上？
 
-Wave 1 做的三重隔离：① 挂起请求键是 `(client_key, request_id)`，因为 rust-analyzer 和 pyright 各自从 1 递增请求号会撞号；② 发起请求时记录来源 URI `origin_uri`，响应回来时检查 `origin_uri_matches_active` 仍是当前激活文件；③ 补全弹窗有自增代际号 `popup_gen`，resolve 详情回来时还要同时核对 `popup_gen`、下标和 `label` 三者一致才回填。
+响应处理做了三重隔离：① 挂起请求键是 `(client_key, request_id)`，因为 rust-analyzer 和 pyright 各自从 1 递增请求号会撞号；② 发起请求时记录来源 URI `origin_uri`，响应回来时检查 `origin_uri_matches_active` 仍是当前激活文件；③ 补全弹窗有自增代际号 `popup_gen`，resolve 详情回来时还要同时核对 `popup_gen`、下标和 `label` 三者一致才回填。
 
 ### Q6. LSP 返回多个文本编辑时，为什么不能从前往后按顺序替换字符串？
 
@@ -279,7 +279,7 @@ Git 本身有 `git apply --cached` 能把补丁只写进暂存区（index）而�
 
 ### Q15. LSP 跨文件重命名（Rename）在 Windows 上踩过什么坑？
 
-典型坑是顺序问题：如果先执行 `fs::rename` 移动磁盘文件，之后再拿旧路径算 URI 时 canonicalize 找不到旧文件了；而且在 Windows 上移动后解析路径有时返回 `RUNNER~1` 这类 8.3 短文件名，导致和编辑器里已有 URI 字符串匹配不上。Wave 1 的修法是：**在 `fs::rename` 之前**先按路径前缀收集好所有受影响打开缓冲区的 `(旧URI, 新路径)` 映射 `moves`（目录重命名时子文件也一起映射），rename 成功后再统一关旧 URI、更新 path 重开 LSP。
+典型坑是顺序问题：如果先执行 `fs::rename` 移动磁盘文件，之后再拿旧路径算 URI 时 canonicalize 找不到旧文件了；而且在 Windows 上移动后解析路径有时返回 `RUNNER~1` 这类 8.3 短文件名，导致和编辑器里已有 URI 字符串匹配不上。修复方法是：**在 `fs::rename` 之前**先按路径前缀收集好所有受影响打开缓冲区的 `(旧URI, 新路径)` 映射 `moves`（目录重命名时子文件也一起映射），rename 成功后再统一关旧 URI、更新 path 重开 LSP。
 
 ### Q16. 删除一个指向外部文件夹的符号链接（symlink），会把外部真文件夹一起删掉吗？
 
@@ -299,7 +299,7 @@ Git 本身有 `git apply --cached` 能把补丁只写进暂存区（index）而�
 
 ### Q20. 你们怎么证明改动没有破坏功能？测试体系是什么样的？
 
-三层质量门：① Rust 单元测试（5 个 crate 共 **193** 个 `#[test]`，覆盖编码/BOM/EOL、TOML 注释保留、字节↔UTF-16 换算、LSP URI/编辑顺序、Vim 区间、LCS 补丁，以及 Wave 4 新增的大文件双管道防死锁、子进程超时强杀、格式化 CRLF/光标保护、UTF-8 字符边界夹紧等回归用例）；② `tests/smoke.py` 无头 UI 冒烟测试（模拟按键/点击验证真实窗口状态）；③ CI 跑 Linux + Windows 双平台（`build.yml`），Linux 上还专门跑一条真实 pyright 服务器的 F12 跳定义 live 测试。纯注释底座分支零代码改动全绿，叠加 Wave 4 稳定性的完全体分支同样全绿。
+三层质量门：① Rust 单元测试（5 个 crate 共 **193** 个 `#[test]`，覆盖编码/BOM/EOL、TOML 注释保留、字节↔UTF-16 换算、LSP URI/编辑顺序、Vim 区间、LCS 补丁，以及大文件双管道防死锁、子进程超时强杀、格式化 CRLF/光标保护、UTF-8 字符边界夹紧等回归用例）；② `tests/smoke.py` 无头 UI 冒烟测试（模拟按键/点击验证真实窗口状态）；③ CI 跑 Linux + Windows 双平台（`build.yml`），Linux 上还专门跑一条真实 pyright 服务器的 F12 跳定义 live 测试。Linux + Windows 双平台 CI 全绿。
 
 
 ### Q21. 外部格式化器处理大文件时为什么会「管道死锁」冻住界面？你是怎么解决的？
@@ -325,7 +325,7 @@ Liditor 在 [`run_command_with_timeout`](../crates/liditor-core/src/process.rs#L
 | 无头 UI 冒烟测试 | `tests/smoke.py` 启动真实二进制窗口，在无显示环境下模拟按键/鼠标/菜单点击验证行为（含真实 LSP 集成冒烟与假 LSP 脚本 `fake_lsp.py`） | `python3 tests/smoke.py target/debug/liditor --fast`（脚本在仓库 `tests/` 目录） |
 | 跨平台 CI | GitHub Actions `build.yml` 在 Linux（含真实 `pyright` F12 跳定义 live 测试）和 Windows（`cargo test --workspace`）双平台跑测试 | `.github/workflows/build.yml`（仓库内直接查看） |
 | 安全代码约束 | `liditor-lsp`、`liditor-editor`、`liditor-ui` 三个库 crate 均声明 `#![forbid(unsafe_code)]`；主 crate 文件写盘与编码转换也全部走安全 Rust 标准库/成熟依赖 | [`liditor-editor/src/lib.rs`](../crates/liditor-editor/src/lib.rs#L1)、[`liditor-ui/src/lib.rs`](../crates/liditor-ui/src/lib.rs#L1) |
-| 分层分支边界与 Wave 4 边界安全 | 底座分支 `docs/code-comments-walkthrough` 为纯注释（1,000 行、53 个文件）+ 手册/文档，零业务逻辑改动；其上的 `fix/demo-safety-polish` 只追加演示防翻车加固：外部格式化与 LSP 编辑 LF 不变量、防管道死锁/超时、字符边界夹紧（[`recompute_find`](../crates/liditor-app/src/search_ops.rs#L400)、[`open_hit`](../crates/liditor-app/src/search_ops.rs#L889)、[`move_line`](../crates/liditor-editor/src/ops.rs#L34)）与跳行末行对齐，全部配回归测试 | `git diff docs/code-comments-walkthrough...fix/demo-safety-polish` 可单独审阅 Wave 4 改动 |
+| 演示防翻车与边界安全 | 本版对核心流程追加演示防翻车加固：外部格式化与 LSP 编辑 LF 不变量、防管道死锁/超时、字符边界夹紧（[`recompute_find`](../crates/liditor-app/src/search_ops.rs#L400)、[`open_hit`](../crates/liditor-app/src/search_ops.rs#L889)、[`move_line`](../crates/liditor-editor/src/ops.rs#L34)）、跳行末行对齐与跨文件替换安全化，全部配回归测试 | [`process.rs`](../crates/liditor-core/src/process.rs)、[`fallback.rs`](../crates/liditor-app/src/fallback.rs)、[`search_ops.rs`](../crates/liditor-app/src/search_ops.rs) |
 | 跨平台子进程测试桩（零 unsafe） | 测试桩直接以子进程方式启动**测试二进制自身**，靠命令行过滤参数 + 环境变量开关进入 mock 模式（不依赖 Unix `sh` 或 Windows `cmd`，也不调用 `set_var` 改全局环境，兼容 Rust 2024 与 `#![forbid(unsafe_code)]`）。进阶细节：libtest 会往子进程 OS stdout 打印 `running 1 test` 横幅，因此对 stdout 要求逐字节精确的格式化测试用**唯一哨兵剥离横幅**或直接向回填层构造 `CapturedOutput`，测真实管道的死锁/超时用例则直接跑全链路 `run_command_with_timeout` | [`process_child_helper`](../crates/liditor-core/src/process.rs#L137)、[`mock_formatter_helper`](../crates/liditor-app/src/fallback.rs#L268)、[`apply_external_format_result`](../crates/liditor-app/src/fallback.rs#L186) |
 
 ---

@@ -3,7 +3,7 @@
 //! 中文模块导读（搜索与导航三件套：顶部快速打开/命令面板 `Palette`、文件内查找替换 `Find`、跨文件项目搜索与批量替换 `Search`）：
 //! - 命令面板是一个输入框撑起六种模式（`PaletteMode`），看 `input` 第一个字符决定当前模式：无前缀=搜文件、`>`=命令面板、`:`=跳转到行（支持 `行:列`）、`@`=当前文件符号、`#`=全工作区符号、`?`=帮助。
 //! - 项目全局搜索使用**后台线程 + 原子取消标志 + mpsc 非阻塞轮询**的标准异步模式：每敲一个字符重搜时会取消旧线程（`AtomicBool` 取消令牌），主线程在 `poll` 里调 `poll_search` 用 `try_recv()` 收进度和最终结果，UI 全程不卡。
-//! - Wave 3 安全重构重点：跨文件替换「预览」与「真正执行」共用同一套数据源函数 `replace_source_text`（保证你看到的预览就是实际会改的内容），并且区分「已打开缓冲区」（改内存、保留 dirty、合并一次撤销、同步 LSP）与「未打开文件」（磁盘读字节、保护编码 `lossy` 拒绝、原 EOL/BOM/编码原子写回）两条路径。
+//! - 跨文件替换安全要点：「预览」与「真正执行」共用同一套数据源函数 `replace_source_text`（保证你看到的预览就是实际会改的内容），并且区分「已打开缓冲区」（改内存、保留 dirty、合并一次撤销、同步 LSP）与「未打开文件」（磁盘读字节、保护编码 `lossy` 拒绝、原 EOL/BOM/编码原子写回）两条路径。
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -696,7 +696,7 @@ impl App {
     /// Replace every match across the files of the current hit list. Open buffers change in
     /// memory (marked dirty, one undo step); closed files are rewritten on disk. Returns
     /// `(matches, files)`.
-    /// 项目跨文件批量替换执行器（Wave 3 安全逻辑，答辩重点）：
+    /// 项目跨文件批量替换执行器（安全替换逻辑，答辩重点）：
     /// 先把所有命中文件路径去重，逐个文件判断**是否已在编辑器中打开**（`open_idx`）：
     /// - **已打开的文件**：只读跳过；基于**内存缓冲区最新文本**（包含用户未保存的修改！）计算替换结果，有变化则放进 `undo_group` 里一次全选替换（Ctrl+Z 一次撤回整个文件的替换），修正光标到合法 UTF-8 边界，调 `after_editor_change` 保持 `dirty` 标记（**不会擅自帮你保存文件**，给你检查的机会！）并 `sync_doc_lsp` 同步给语言服务器；
     /// - **未打开的文件**：从磁盘读原始字节，用 `encoding::decode` 解码，**若 `dec.lossy`（非无损编码识别）直接 `continue` 跳过不写盘**，替换后按原 `eol`/`bom`/`encoding` 用 `encode` 编码回去并 `write_bytes_atomic` 原子写盘（不会把 GBK/CRLF 文件写坏）；

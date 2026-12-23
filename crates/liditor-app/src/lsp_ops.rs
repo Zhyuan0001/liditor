@@ -2,7 +2,7 @@
 //!
 //! 中文模块导读（LSP 应用层胶水：把 liditor-lsp 客户端接到编辑器 App 上）：
 //! - 本文件是 `impl App` 的一大块实现（约 2000 行生产代码 + 文件后半的测试模块），负责：语言服务器按需拉起（`ensure_lsp`）、文档同步、每帧消息泵与响应分发（`pump_lsp` / `pump_clients` / `handle_lsp_response`）、跳转/悬停/补全/签名/重命名/格式化/代码操作请求与回调，以及**跨文件安全编辑**（`apply_workspace_edit` 系列）和**补全落笔计划**（`apply_completion_entry` / `plan_completion_edit`）。
-//! - Wave 1 重点防线（答辩可讲）：异步 LSP 响应可能晚到、乱序到或发错窗口——所有交互型响应都必须通过三重校验：① 请求 ID 匹配当前挂起请求（且匹配发起客户端 `client_key`）→ ② 来源文件 `origin_uri` 仍是当前激活文档（防止切了标签后旧文件补全框弹到新文件上！）→ ③ 补全还有 `popup_gen` 弹窗代际号，防止旧弹窗的 resolve 结果覆盖新弹窗同名项。
+//! - 异步 LSP 响应防串台重点防线（答辩可讲）：可能晚到、乱序到或发错窗口——所有交互型响应都必须通过三重校验：① 请求 ID 匹配当前挂起请求（且匹配发起客户端 `client_key`）→ ② 来源文件 `origin_uri` 仍是当前激活文档（防止切了标签后旧文件补全框弹到新文件上！）→ ③ 补全还有 `popup_gen` 弹窗代际号，防止旧弹窗的 resolve 结果覆盖新弹窗同名项。
 //! - 服务器未就绪时的兜底：跳转/引用找不到 LSP 时回退到 `lightweight_definition` / `lightweight_references`（基于 `search::find_definition` 的本地符号搜索）。
 
 use std::path::{Path, PathBuf};
@@ -1173,7 +1173,7 @@ impl App {
                     // Match open buffers BEFORE moving on disk: once `old_path` is gone, `path_to_uri`
                     // can no longer canonicalize `d.path`, so paths opened via symlinks or Windows 8.3
                     // short names stop matching canonical LSP URIs. Compare normalized URI keys.
-                    // Rename 关键顺序（Wave 1 修过的真实 bug）：磁盘 `std::fs::rename` 之前，先用旧路径预收集好所有受影响的打开文档 `(下标, 旧路径, 旧URI, 新路径)`！因为一旦文件移走，`path_to_uri` 里的 `canonicalize` 就找不到旧文件了。
+                    // Rename 关键顺序（0.6.1 修过的真实 bug）：磁盘 `std::fs::rename` 之前，先用旧路径预收集好所有受影响的打开文档 `(下标, 旧路径, 旧URI, 新路径)`！因为一旦文件移走，`path_to_uri` 里的 `canonicalize` 就找不到旧文件了。
                     let old_key = protocol::normalize_uri_key(&protocol::path_to_uri(&old_path));
                     let new_key = protocol::normalize_uri_key(&new_uri);
                     let old_prefix = if old_key.ends_with('/') { old_key.clone() } else { format!("{old_key}/") };

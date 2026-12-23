@@ -184,7 +184,7 @@ impl App {
     /// the block column on every other selected line.
     /// 列块插入的收尾函数（在用户按 Esc 退出插入模式时被调用，**单次撤销撤销整个块插入**）：
     /// 计算用户在第一行实际输入的文本 `inserted = text[ins.ins_at..caret]`（排除换行和空输入），然后收集后续每一行对应列的字节位置 `positions`，放进**同一个 `d.edit.undo_group` 闭包**里从后往前逐行插入。
-    /// 为什么用 `undo_group`？如果用普通的循环 insert，用户按 Esc 后按一次 `u`（撤销）只能撤回最后一行，得按十几下才能撤完；包进一个 `undo_group` 后按一次 `u` 整块插入一次性撤回——这就是 Wave 2/3 修掉的经典体验缺陷。
+    /// 为什么用 `undo_group`？如果用普通的循环 insert，用户按 Esc 后按一次 `u`（撤销）只能撤回最后一行，得按十几下才能撤完；包进一个 `undo_group` 后按一次 `u` 整块插入一次性撤回——这就是 0.6.1 加固修掉的经典体验缺陷。
     fn vim_block_insert_finish(&mut self) {
         let Some(ins) = self.vim_block_insert.take() else { return };
         let idx = self.active;

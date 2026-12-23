@@ -883,7 +883,7 @@ fn encode_uri_path(p: &str) -> String {
 
 /// Convert a path to a `file://` URI (normalized key form, without Windows `\\?\` prefixes).
 /// 把本地路径转成规范 URI：先 `canonicalize()` 解析符号链接和 `.`/`..`（Windows 上顺带解析 8.3 短路径如 `RUNNER~1` 为长路径！），再剥掉 Windows `\\?\` 扩展路径前缀，最后交给 `Url::from_file_path` 与 `normalize_uri_key` 统一格式化。
-/// 注意：正因为内部调用 `canonicalize` 要求文件**真实存在**，所以 Wave 1 在处理「删除/移动文件前」的 URI key 时必须提前算好或换用不依赖存在的规范化逻辑。
+/// 注意：正因为内部调用 `canonicalize` 要求文件**真实存在**，所以在处理「删除/移动文件前」的 URI key 时必须提前算好或换用不依赖存在的规范化逻辑。
 pub fn path_to_uri(path: &Path) -> String {
     let abs = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     let abs = strip_verbatim(&abs);

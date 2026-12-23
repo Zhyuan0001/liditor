@@ -125,7 +125,7 @@ impl App {
     /// 外部格式化器调度核心（接受文档下标 `idx` 而非写死 `active`——因为 format-on-save 超时回退时要格式化的是当初发起保存的那个文件！）。
     /// 按语言选工具链并支持多候选顺序尝试：Rust → `rustfmt`；Python → `ruff format -` 失败再试 `black -q -`；Go → `gofmt`；JS/TS/JSON → `prettier --stdin-filepath`；C/C++ → `clang-format`。
     /// 交互方式：通过 `Stdio::piped()` 把源码写进子进程 stdin，等待进程结束从 stdout 读格式化结果（不用落临时文件）。**安全护栏**：若子进程非 0 退出（比如代码有语法错误 rustfmt 失败）或输出为空，直接把错误首行显示在底部提示并返回 `None`，**绝不覆盖原文**（绝不因格式化失败把代码清成空白！）；只有成功输出非空时才替换文本。
-    /// Wave 4 现场防翻车加固要点（相比朴素 `write_all` + `wait_with_output` 的四处关键升级）：
+    /// 外部格式化防翻车加固要点（相比朴素 `write_all` + `wait_with_output` 的四处关键升级）：
     /// 1. **不死锁不超时**：委托给 `liditor_core::process::run_command_with_timeout`（三线程并发读写三管道 + 10 秒超时强杀），格式化几百 KB 的大文件也不会因 64KB 管道缓冲互等冻死编辑器；`process` 超时时直接放弃本次格式化并明确提示，不继续串行尝试下一个工具让界面再等一轮 10 秒。
     /// 2. **字节流严格 UTF-8 校验**：`String::from_utf8` 失败说明子进程吐出了非 UTF-8 字节，宁可报错保留原稿也**绝不用 `from_utf8_lossy` 往用户源码里塞 U+FFFD 替换符毁代码**。
     /// 3. **EOL 归一化**：格式化器（尤其 Windows 上的 prettier/clang-format 或 CRLF 文件）输出常带 `\r\n`，必须先归一成 `\n` 才能进内存缓冲，否则保存按 `Eol::Crlf` 编码时会出现 `\r\r\n`。

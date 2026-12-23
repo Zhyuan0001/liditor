@@ -1,5 +1,6 @@
 //! Brand assets shared by the chrome.
-
+//!
+//! 中文模块导读（应用内嵌 Logo 像素缓存）：把 `icon_rgba.rs` 里的 256×256 RGBA 原始字节在首次使用时包装成 Rune 的 `Pixels` 并缓存在线程局部 `RefCell<Option<Pixels>>` 中，之后各处只 clone 轻量句柄，不在运行时读磁盘图片。
 use std::cell::RefCell;
 
 use rune::Pixels;

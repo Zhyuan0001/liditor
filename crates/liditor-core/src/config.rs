@@ -1134,7 +1134,7 @@ pub fn sibling_backups_dir(session_file: &Path) -> PathBuf {
 /// and every table (`[keys]`, `[lsp]`, …). A missing key is appended at the end of the
 /// top-level section (or at the end of the file when there are no tables before it).
 /// 改单个顶层配置键的核心纯函数：只替换或插入顶层那一行 `key = "value"`，**原样保留其他所有行、注释、空行和 `[table]` 表格**。
-/// 边界细节：TOML 规范规定所有 `key = value` 若出现在第一个 `[table]` 之后就属于那个 table 了！所以新键若不存在，必须插在第一个 `[table]` 表头**之前**（顶部顶层区），而不是无脑追加到文件末尾——这是 Wave 2 专门修过并加测试锁住的点。
+/// 边界细节：TOML 规范规定所有 `key = value` 若出现在第一个 `[table]` 之后就属于那个 table 了！所以新键若不存在，必须插在第一个 `[table]` 表头**之前**（顶部顶层区），而不是无脑追加到文件末尾——这是 0.6.1 专门修复并加测试锁住的点。
 pub fn set_top_level(raw: &str, key: &str, value: &str) -> String {
     let rendered = format!("{key} = {}", quote_toml_value(value));
     let mut out = String::new();
