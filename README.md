@@ -277,7 +277,7 @@ To understand why code is layered this way and where a new feature belongs, read
 | [`CHANGELOG.md`](./CHANGELOG.md) | English · 简体中文 (per version) | Curated highlights and download info for every published release |
 | [`release-notes/`](./release-notes/) | English · 简体中文 | Ready-to-publish release note files read by the release workflow |
 | [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) / [`docs/ARCHITECTURE.en.md`](./docs/ARCHITECTURE.en.md) | 中文 · English | Crate boundaries, runtime model, theme/glass internals, cross-platform pitfalls |
-| [`docs/CODE_WALKTHROUGH.md`](./docs/CODE_WALKTHROUGH.md) / [`docs/CODE_WALKTHROUGH.en.md`](./docs/CODE_WALKTHROUGH.en.md) | 中文 · English | Code defense & demo guide: architecture map, core structs, 6 end-to-end call chains with line links, 15-min demo script and 20 Q&As |
+| [`docs/CODE_WALKTHROUGH.md`](./docs/CODE_WALKTHROUGH.md) / [`docs/CODE_WALKTHROUGH.en.md`](./docs/CODE_WALKTHROUGH.en.md) | 中文 · English | Code defense & demo guide: architecture map, core structs, 6 end-to-end call chains with line links, 15-min demo script and 22 Q&As |
 | [`docs/windows-verification.md`](./docs/windows-verification.md) / [`docs/windows-verification.zh-CN.md`](./docs/windows-verification.zh-CN.md) | English · 简体中文 | Manual Windows desktop verification checklist (CI links Windows; hands-on pass complements it) |
 | [`patches/rune/README.md`](./patches/rune/README.md) / [`patches/rune/README.en.md`](./patches/rune/README.en.md) | 中文 · English | Rune vendor patches and pinned revision |
 | [`NOTES.md`](./NOTES.md) | 中文 (maintainer log) | Dated development notes and design history — dev logs live here, not in the README |
