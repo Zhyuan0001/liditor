@@ -967,7 +967,7 @@ mod tests {
 
         let (m, f) = app.replace_in_project();
         assert_eq!((m, f), (3, 2));
-        assert_eq!(app.docs[a_idx].edit.text, "unsaved RUNE alpha\nsecond rune beta\n");
+        assert_eq!(app.docs[a_idx].edit.text, "unsaved RUNE alpha\nsecond RUNE beta\n");
         assert!(app.docs[a_idx].dirty, "open buffer stays dirty after in-memory replace");
         assert_eq!(
             std::fs::read_to_string(&a).unwrap(),
