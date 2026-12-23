@@ -277,7 +277,7 @@ pwsh scripts/package-portable.ps1       # Windows -> dist/liditor-<版本>-windo
 | [`CHANGELOG.md`](./CHANGELOG.md) | English · 简体中文（逐版本双语） | 每个已发布版本的精选亮点与下载说明 |
 | [`release-notes/`](./release-notes/) | English · 简体中文 | 供发布工作流直接读取的单版本发布说明文件 |
 | [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) / [`docs/ARCHITECTURE.en.md`](./docs/ARCHITECTURE.en.md) | 中文 · English | Crate 边界、运行时模型、主题与玻璃内部实现、跨平台踩坑记录 |
-| [`docs/CODE_WALKTHROUGH.md`](./docs/CODE_WALKTHROUGH.md) / [`docs/CODE_WALKTHROUGH.en.md`](./docs/CODE_WALKTHROUGH.en.md) | 中文 · English | 课程演示与代码答辩导读：架构地图、核心结构体、6 条端到端调用链（精确行号）、15 分钟演示剧本与 20 题答辩 Q&A |
+| [`docs/CODE_WALKTHROUGH.md`](./docs/CODE_WALKTHROUGH.md) / [`docs/CODE_WALKTHROUGH.en.md`](./docs/CODE_WALKTHROUGH.en.md) | 中文 · English | 课程演示与代码答辩导读：架构地图、核心结构体、6 条端到端调用链（精确行号）、15 分钟演示剧本与 22 题答辩 Q&A |
 | [`docs/windows-verification.md`](./docs/windows-verification.md) / [`docs/windows-verification.zh-CN.md`](./docs/windows-verification.zh-CN.md) | English · 简体中文 | Windows 实机手动验证清单（CI 负责编译与单测，真机界面体验按此清单过一遍） |
 | [`patches/rune/README.md`](./patches/rune/README.md) / [`patches/rune/README.en.md`](./patches/rune/README.en.md) | 中文 · English | Rune 厂商补丁说明与固定版本号 |
 | [`NOTES.md`](./NOTES.md) | 中文（维护者开发笔记） | 按日期记录的开发过程与设计演进——开发日志放在这里，不再塞进 README |
