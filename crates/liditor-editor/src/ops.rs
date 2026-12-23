@@ -48,18 +48,21 @@ pub fn move_line(edit: &mut TextEdit, delta: isize) -> bool {
     };
     let (target_start, target_end) = line_bounds_with_newline(&text, target_line);
     let block = text[start..end].to_string();
-    let caret = edit.focus;
+    // 先把光标夹紧到合法 UTF-8 字符边界（原始 `edit.focus` 可能越界或落在多字节字符中间），列偏移以「不含换行符的行内容末尾」封顶，防止光标落在换行符上时跨到下一行中间。
+    let caret = clamp_char_boundary(&text, edit.focus.min(text.len()));
+    let content_end = if end > start && text.as_bytes().get(end - 1) == Some(&b'\n') { end - 1 } else { end };
+    let offset = caret.min(content_end).saturating_sub(start);
     // 算出需要整体替换的字节区间 `[lo, hi)` 和交换后的文本：向上移覆盖 `[上一行首, 本行尾)`，向下移覆盖 `[本行首, 下一行尾)`。
     let (lo, hi, replaced, new_start) = if delta < 0 {
         (target_start, end, format!("{block}{}", &text[target_start..start]), target_start)
     } else {
         (start, target_end, format!("{}{block}", &text[end..target_end]), start + (target_end - end))
     };
-    // 先记下光标距离本行行首的列偏移 `offset`，行块交换完后再加回新行首 `new_start`，光标列位置就不跑了。
-    let offset = caret.saturating_sub(start);
     edit.set_selection(lo, hi);
     edit.insert(&replaced);
-    edit.set_caret((new_start + offset).min(edit.text.len()));
+    let target_caret = (new_start + offset).min(edit.text.len());
+    let target_caret = clamp_char_boundary(&edit.text, target_caret);
+    edit.set_caret(target_caret);
     true
 }
 
@@ -241,6 +244,25 @@ mod tests {
         assert_eq!(e.text, "two\nthree\none\n");
         e.set_caret(0);
         assert!(!move_line(&mut e, -1));
+    }
+
+    #[test]
+    fn move_line_keeps_utf8_caret_and_never_crosses_newline() {
+        let mut e = edit("汉字甲\n短行\n");
+        // 直接把内部 focus 字段设为「行」字（13..16 字节）中间的 14，模拟异常非字符边界 focus。
+        e.focus = 14;
+        assert!(move_line(&mut e, -1));
+        assert_eq!(e.text, "短行\n汉字甲\n");
+        assert!(e.text.is_char_boundary(e.focus));
+        assert_eq!(e.focus, 3, "clamped caret was at start of 「行」 (offset 3 on moved line)");
+
+        // 光标落在换行符字节上（原第 0 行「汉字甲\n」的 '\n' 在字节 9）：移动后偏移不能超过行内容末尾。
+        let mut e2 = edit("汉字甲\n短行\n");
+        e2.focus = 9;
+        assert!(move_line(&mut e2, 1));
+        assert_eq!(e2.text, "短行\n汉字甲\n");
+        assert_eq!(e2.focus, 16, "moved line starts at byte 7 after 「短行\\n」; offset 9 lands right before its '\\n' at byte 16");
+        assert!(e2.text.is_char_boundary(e2.focus));
     }
 
     #[test]
