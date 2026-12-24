@@ -16,6 +16,21 @@ Liditor 的所有发布版本与历史版本（包括 `v0.1.0`–`v0.5.2`）均�
 
 ---
 
+## v0.6.3 — 2026-12-24
+
+[GitHub Release](https://github.com/Zhyuan0001/liditor/releases/tag/v0.6.3) · Licence: **MITNC-1.0** · Archives: `liditor-0.6.3-*`
+Standalone bilingual file: [`release-notes/v0.6.3.md`](./release-notes/v0.6.3.md)
+
+**English**
+
+- **Logo hotfix:** regenerated the 512px transparent logo asset with clean gradients and rounded corners, removing the horizontal banding/stripes introduced in 0.6.2.
+- Includes the stabilized edited-Markdown LaTeX smoke-test timing from the post-0.6.2 test fix.
+
+**简体中文**
+
+- **Logo 热修复：** 重新生成 512px 透明 Logo 资源，渐变与圆角干净无横纹，修复 0.6.2 引入的横向条纹问题。
+- 包含 0.6.2 发布后补推的 Markdown 内输入 LaTeX 冒烟时序修复。
+
 ## v0.6.2 — 2026-12-24
 
 [GitHub Release](https://github.com/Zhyuan0001/liditor/releases/tag/v0.6.2) · Licence: **MITNC-1.0** · Archives: `liditor-0.6.2-*`

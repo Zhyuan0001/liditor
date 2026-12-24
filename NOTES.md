@@ -586,3 +586,10 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 
 - `Cargo.toml` / `Cargo.lock` 五个 liditor crate → **0.6.2**；`.release-trigger` 更新；`CHANGELOG.md` 将 Unreleased 转入 v0.6.2（2026-12-24）并加发布链接；新建 `release-notes/v0.6.2.md` 双语发布说明（粘性滚动/小地图、Markdown/LaTeX/Mermaid、Logo/SVG 图标/关于面板、lsp.no_result 与 demo.md 修复）；双语 README 校验示例更新为 0.6.2；`release-notes/README.md` 示例同步。
 - 发布由 `release-portable.yml` 自动读取 Cargo 版本号与 `release-notes/v0.6.2.md` 生成双语正文与 v0.6.2 便携包。
+
+
+### 第五十七批：v0.6.3 条纹 Logo 热修复
+
+- 发现 0.6.2 的 512px Logo 由 ImageMagick MSVG 渲染渐变时每行交替输出渐变色端点，产生横向条纹；改用 Python/Pillow 超采样矢量路径（圆角/折角/渐变/内描边）重新生成无条纹透明 `assets/icons/liditor-512.png` 与 `liditor-512.rgba`，浅色主题截图确认干净。
+- 同步修复 CI 失败的编辑 Markdown 自动渲染 LaTeX 冒烟：`typed()` 每字符 35ms，按键 Enter 需排在字符串输入完成后，公式改为多行 `$$` 块并延长等待；本地通过。
+- 版本升至 0.6.3：Cargo.toml/Cargo.lock、README 校验示例、`.release-trigger`、`CHANGELOG.md`、`release-notes/v0.6.3.md`。
