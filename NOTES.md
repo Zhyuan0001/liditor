@@ -580,3 +580,9 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 - **lsp.no_result**：`crates/liditor-ui/src/i18n.rs` 补 `("lsp.no_result", "无悬停信息", "No hover info")`；`lsp_ops.rs` 悬停测试补充空结果断言（使用翻译而非原始 key）；i18n 单测同步。
 - **demo.md**：根目录演示文档从旧的 “Rune Edit / LSP 故意不做” 更新为 Liditor 专属展示（能力表、Rust 代码块、Mermaid 架构图、LaTeX 公式、任务列表、项目仓库/许可/开发者信息）。
 - **云端建议保留项**：主动 Git 操作/外部格式化同步执行、Snippet 单停点保持现状，封板前不改架构。
+
+
+### 第五十六批：v0.6.2 发布准备
+
+- `Cargo.toml` / `Cargo.lock` 五个 liditor crate → **0.6.2**；`.release-trigger` 更新；`CHANGELOG.md` 将 Unreleased 转入 v0.6.2（2026-12-24）并加发布链接；新建 `release-notes/v0.6.2.md` 双语发布说明（粘性滚动/小地图、Markdown/LaTeX/Mermaid、Logo/SVG 图标/关于面板、lsp.no_result 与 demo.md 修复）；双语 README 校验示例更新为 0.6.2；`release-notes/README.md` 示例同步。
+- 发布由 `release-portable.yml` 自动读取 Cargo 版本号与 `release-notes/v0.6.2.md` 生成双语正文与 v0.6.2 便携包。

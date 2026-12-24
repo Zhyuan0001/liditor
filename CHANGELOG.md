@@ -16,7 +16,10 @@ Liditor 的所有发布版本与历史版本（包括 `v0.1.0`–`v0.5.2`）均�
 
 ---
 
-## Unreleased / 未发布
+## v0.6.2 — 2026-12-24
+
+[GitHub Release](https://github.com/Zhyuan0001/liditor/releases/tag/v0.6.2) · Licence: **MITNC-1.0** · Archives: `liditor-0.6.2-*`
+Standalone bilingual file: [`release-notes/v0.6.2.md`](./release-notes/v0.6.2.md)
 
 **English**
 
