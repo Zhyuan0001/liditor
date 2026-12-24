@@ -14,7 +14,7 @@ This directory holds the **English + 简体中文 release notes** for each versi
    - `{{REPO}}`：仓库全名，如 `Zhyuan0001/liditor`
    - `{{SERVER}}`：GitHub 服务地址，如 `https://github.com`
 4. **Structure convention / 排版约定**：建议每个文件只包含当前版本的内容——下载表格、`## English`（本版亮点 + 运行与要求）、`## 简体中文`（与英文对应的中文说明）。**不要把历史旧版本的 changelog 复制进来**；完整历史见根目录 `../CHANGELOG.md`。
-5. **Bilingual balance / 双语平衡**：英文与中文部分的要点数量和顺序保持一致。历史版本（`v0.1.0`–`v0.6.0`）的 GitHub 网页正文保持原始英文记录不动，它们的双语版本统一维护在 [`CHANGELOG.md`](../CHANGELOG.md)（其中 `v0.6.0` 也单独保存在 [`v0.6.0.md`](./v0.6.0.md)）。
+5. **Bilingual balance / 双语平衡**：英文与中文部分的要点数量和顺序保持一致。`v0.6.1` 起的 GitHub Release 网页正文均为中英双语；更早发布时只有英文正文的历史版本（`v0.1.0`–`v0.6.0`），其双语版本统一维护在 [`CHANGELOG.md`](../CHANGELOG.md)（`v0.6.0` 的单文件也保存在 [`v0.6.0.md`](./v0.6.0.md)）。
 
 ## How to cut a release / 发版步骤
 

@@ -8,11 +8,11 @@ Every released version lists concise **English** highlights first, followed by *
 
 每个版本均先列出英文亮点，再列出对应的简体中文说明，只写该版本自身的变化，不重复堆砌历史日志。
 
-**License note / 许可证说明：** All Liditor releases and historical versions (including `v0.1.0` through `v0.5.2`) are relicensed and distributed under **MITNC-1.0** (`LicenseRef-MITNC-1.0`, source-available). The earlier MIT license terms are withdrawn and replaced. See [`LICENSE`](./LICENSE).
-Liditor 的所有发布版本与历史版本（包括 `v0.1.0`–`v0.5.2`）均统一改按 **MITNC-1.0**（源码可用许可证）授权与分发，此前 MIT 许可证条款已撤回并被替代，详见 [`LICENSE`](./LICENSE)。
+**License note / 许可证说明：** Current Liditor source and new releases are distributed under **MITNC-1.0** (`LicenseRef-MITNC-1.0`, source-available). Copies and release archives originally obtained under the MIT license remain licensed under their original MIT terms — an MIT license grant to an existing copy cannot be retroactively withdrawn by editing a repository's license file. See [`LICENSE`](./LICENSE).
+当前 Liditor 源码与新发布版本按 **MITNC-1.0**（`LicenseRef-MITNC-1.0`，源码可用许可证）分发。此前已按 MIT 许可证获取的副本与发布压缩包，仍按其原本获得的 MIT 条款继续有效——修改仓库 `LICENSE` 文件不能追溯撤回已经授予给既有副本的 MIT 授权。详见 [`LICENSE`](./LICENSE)。
 
-**Bilingual release policy / 双语发布政策：** Starting after `v0.6.0`, new GitHub Release pages are generated automatically from `release-notes/v<version>.md` in **English + 简体中文**. The historical Release pages below were originally published with English-only bodies and remain unchanged on GitHub; their Chinese translations are maintained right here.
-自 `v0.6.0` 之后的下一个版本起，新的 GitHub Release 网页正文由 `release-notes/v<version>.md` 自动生成中英双语。以下历史 Release 网页正文保持原始英文记录不变，对应的中文说明统一维护在本文件中。
+**Bilingual release policy / 双语发布政策：** Starting after `v0.6.0`, new GitHub Release pages are generated automatically from `release-notes/v<version>.md` in **English + 简体中文** (`v0.6.1` onward is already live). Earlier Releases (`v0.1.0`–`v0.6.0`) were published with English-only pages; their pages and assets stay untouched and their per-version bilingual notes are collected right here.
+自 `v0.6.0` 之后的下一个版本起，新的 GitHub Release 网页正文由 `release-notes/v<version>.md` 自动生成中英双语（`v0.6.1` 起均已双语上线）。更早的 Release 页面（`v0.1.0`–`v0.6.0`）发布时为英文正文，原网页与附件保持不动，对应的双语说明按版本整理在本文件中。
 
 ---
 

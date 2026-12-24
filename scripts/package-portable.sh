@@ -77,7 +77,7 @@ Docs and source (English / 简体中文):
   https://github.com/Zhyuan0001/liditor
   https://github.com/Zhyuan0001/liditor/blob/main/README.zh-CN.md
 Licence: MITNC-1.0 (MIT + NO CLAUDE, source-available), see LICENSE.txt.
-  All releases and historical versions are distributed under MITNC-1.0.
+  Distributed under MITNC-1.0. Copies originally obtained under MIT keep their MIT terms.
 
 ------------------------------------------------------------------------
 
@@ -112,7 +112,7 @@ Ubuntu 22.04 构建，需 glibc 2.35 或更新。无显卡机器先运行一次 
 文档与源码：
   https://github.com/Zhyuan0001/liditor/blob/main/README.zh-CN.md
 许可证：MITNC-1.0（MIT + NO CLAUDE，源码可用），详见 LICENSE.txt。
-  所有发布版本与历史版本均按 MITNC-1.0 分发。
+  按 MITNC-1.0 分发；已按 MIT 获取的历史副本仍保持原 MIT 授权。
 EOF
 
 if command -v strip >/dev/null 2>&1; then
