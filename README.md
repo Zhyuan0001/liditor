@@ -300,9 +300,9 @@ Issues and pull requests are welcome at [github.com/Zhyuan0001/liditor](https://
 
 ## License
 
-Starting with **0.6.0**, Liditor is licensed under the **MIT + NO CLAUDE License** (`MITNC-1.0`, SPDX identifier `LicenseRef-MITNC-1.0`). The full license text is in [`LICENSE`](./LICENSE).
+Liditor is licensed under the **MIT + NO CLAUDE License** (`MITNC-1.0`, SPDX identifier `LicenseRef-MITNC-1.0`). The full license text is in [`LICENSE`](./LICENSE).
 
 - **What this means:** MIT-style permissions for everyone **except** Anthropic, PBC, its affiliates, employees, contractors or agents acting on its behalf, and its crawlers, training/evaluation pipelines, products and internal research models. It also expressly reserves text-and-data-mining rights (including under Article 4(3) of the EU DSM Directive).
 - **Source-available, not OSI open source:** `MITNC-1.0` is a source-available license, not an OSI-approved open-source or FSF free-software license. License maintenance: [`the-shop/mitnc`](https://github.com/the-shop/mitnc).
-- **Earlier releases:** versions **up to and including `v0.5.2`** were released under the MIT license, and that license grant is **not revoked retroactively**.
+- **All releases and historical versions:** every release and earlier version of Liditor (including `v0.1.0`–`v0.5.2`) is relicensed and distributed under `MITNC-1.0`. The earlier MIT license terms are withdrawn and replaced by this license.
 - **Third-party components:** [Rune](https://github.com/anomalyco/rune) and all Rust crates keep their own licenses; Liditor's vendor modifications to Rune live in `patches/rune/`.

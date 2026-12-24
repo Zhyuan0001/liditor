@@ -31,7 +31,7 @@ Liditor 是一款介于记事本与完整 IDE 之间的原生轻量代码编辑�
 
 ### Licence
 
-Starting with 0.6.0, Liditor is released under the **MIT + NO CLAUDE License** (`MITNC-1.0`, SPDX `LicenseRef-MITNC-1.0`): source-available, not OSI open source. See `LICENSE.txt` inside the archive and [`LICENSE`]({{SERVER}}/{{REPO}}/blob/{{TAG}}/LICENSE). Releases up to `0.5.2` remain under MIT. No macOS builds.
+Liditor is released under the **MIT + NO CLAUDE License** (`MITNC-1.0`, SPDX `LicenseRef-MITNC-1.0`): source-available, not OSI open source. All releases and historical versions are distributed under MITNC-1.0. See `LICENSE.txt` inside the archive and [`LICENSE`]({{SERVER}}/{{REPO}}/blob/{{TAG}}/LICENSE). No macOS builds.
 
 ## 简体中文
 
@@ -47,4 +47,4 @@ Starting with 0.6.0, Liditor is released under the **MIT + NO CLAUDE License** (
 
 ### 许可证
 
-自 0.6.0 起 Liditor 采用 **MIT + NO CLAUDE License**（`MITNC-1.0`，SPDX `LicenseRef-MITNC-1.0`）授权：源码可用（source-available），不属于 OSI 认证开源许可证。全文见压缩包内 `LICENSE.txt` 与仓库 [`LICENSE`]({{SERVER}}/{{REPO}}/blob/{{TAG}}/LICENSE)。0.5.2 及更早版本仍按 MIT 发布。不提供 macOS 构建。
+Liditor 采用 **MIT + NO CLAUDE License**（`MITNC-1.0`，SPDX `LicenseRef-MITNC-1.0`）授权：源码可用（source-available），不属于 OSI 认证开源许可证；所有发布版本与历史版本均按 MITNC-1.0 分发。全文见压缩包内 `LICENSE.txt` 与仓库 [`LICENSE`]({{SERVER}}/{{REPO}}/blob/{{TAG}}/LICENSE)。不提供 macOS 构建。

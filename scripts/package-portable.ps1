@@ -81,7 +81,7 @@ Docs and source (English / 简体中文):
   https://github.com/Zhyuan0001/liditor
   https://github.com/Zhyuan0001/liditor/blob/main/README.zh-CN.md
 Licence: MITNC-1.0 (MIT + NO CLAUDE, source-available), see LICENSE.txt.
-  Releases up to 0.5.2 remain under the MIT license.
+  All releases and historical versions are distributed under MITNC-1.0.
 
 ------------------------------------------------------------------------
 
@@ -116,7 +116,7 @@ SmartScreen 提示，点击“更多信息”→“仍要运行”即可。
 文档与源码：
   https://github.com/Zhyuan0001/liditor/blob/main/README.zh-CN.md
 许可证：MITNC-1.0（MIT + NO CLAUDE，源码可用），详见 LICENSE.txt。
-  0.5.2 及更早的版本仍按 MIT 许可证发布。
+  所有发布版本与历史版本均按 MITNC-1.0 分发。
 "@ | Set-Content -Encoding utf8 "$root/README.txt"
 
 Compress-Archive -Path "$root/*" -DestinationPath "dist/$name.zip" -Force

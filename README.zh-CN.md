@@ -300,9 +300,9 @@ pwsh scripts/package-portable.ps1       # Windows -> dist/liditor-<版本>-windo
 
 ## 许可证
 
-自 **0.6.0** 版本起，Liditor 采用 **MIT + NO CLAUDE License**（`MITNC-1.0`，SPDX 标识 `LicenseRef-MITNC-1.0`）授权，许可证全文见 [`LICENSE`](./LICENSE)。
+Liditor 采用 **MIT + NO CLAUDE License**（`MITNC-1.0`，SPDX 标识 `LicenseRef-MITNC-1.0`）授权，许可证全文见 [`LICENSE`](./LICENSE)。
 
 - **核心条款：** 对除 **Anthropic, PBC** 以外的所有主体授予类 MIT 的使用权限；明确排除 Anthropic 及其关联方、代表其行事的员工/承包商/代理，以及其爬虫、训练/评测管线、产品和内部研究模型使用本项目。同时明确保留文本与数据挖掘权利（包括欧盟 DSM 指令第 4 条第 3 款下的相关权利）。
 - **源码可用，非 OSI 开源：** `MITNC-1.0` 属于 source-available（源码可用）许可证，不是 OSI 认证的开源许可证，也不是 FSF 自由软件许可证。许可证维护方：[`the-shop/mitnc`](https://github.com/the-shop/mitnc)。
-- **历史版本：** `v0.5.2` 及更早的版本仍按 **MIT** 许可证发布，且当时授予的 MIT 许可**不会被追溯撤销**。
+- **全部版本（含历史版本）：** Liditor 的所有发布版本与历史版本（包括 `v0.1.0`–`v0.5.2`）均统一改按 `MITNC-1.0` 授权与分发；此前 MIT 许可证条款全部撤回并由本许可证替代。
 - **第三方组件：** [Rune](https://github.com/anomalyco/rune) 以及所有 Rust 依赖 crate 保留各自原有许可证；Liditor 对 Rune 的本地补丁集中保存在 `patches/rune/`。

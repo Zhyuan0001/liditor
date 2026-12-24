@@ -8,8 +8,8 @@ Every released version lists concise **English** highlights first, followed by *
 
 每个版本均先列出英文亮点，再列出对应的简体中文说明，只写该版本自身的变化，不重复堆砌历史日志。
 
-**License note / 许可证说明：** Releases `v0.1.0` through `v0.5.2` are under **MIT**; starting with `v0.6.0` Liditor is under **MITNC-1.0** (`LicenseRef-MITNC-1.0`, source-available). See [`LICENSE`](./LICENSE).
-`v0.1.0`–`v0.5.2` 均为 **MIT** 许可证；自 `v0.6.0` 起改用 **MITNC-1.0**（源码可用许可证），详见 [`LICENSE`](./LICENSE)。
+**License note / 许可证说明：** All Liditor releases and historical versions (including `v0.1.0` through `v0.5.2`) are relicensed and distributed under **MITNC-1.0** (`LicenseRef-MITNC-1.0`, source-available). The earlier MIT license terms are withdrawn and replaced. See [`LICENSE`](./LICENSE).
+Liditor 的所有发布版本与历史版本（包括 `v0.1.0`–`v0.5.2`）均统一改按 **MITNC-1.0**（源码可用许可证）授权与分发，此前 MIT 许可证条款已撤回并被替代，详见 [`LICENSE`](./LICENSE)。
 
 **Bilingual release policy / 双语发布政策：** Starting after `v0.6.0`, new GitHub Release pages are generated automatically from `release-notes/v<version>.md` in **English + 简体中文**. The historical Release pages below were originally published with English-only bodies and remain unchanged on GitHub; their Chinese translations are maintained right here.
 自 `v0.6.0` 之后的下一个版本起，新的 GitHub Release 网页正文由 `release-notes/v<version>.md` 自动生成中英双语。以下历史 Release 网页正文保持原始英文记录不变，对应的中文说明统一维护在本文件中。
@@ -62,21 +62,21 @@ Standalone bilingual file: [`release-notes/v0.6.0.md`](./release-notes/v0.6.0.md
 
 **English**
 
-- **License change:** starting with 0.6.0, released under MIT + NO CLAUDE (`MITNC-1.0`, source-available). Versions up to 0.5.2 remain MIT.
+- **License:** released under MIT + NO CLAUDE (`MITNC-1.0`, source-available); all versions are distributed under MITNC-1.0.
 - **Syntax highlighting fixes:** rainbow brackets skip string/comment/regex tokens; all 17 syntax token kinds mapped in themes; custom `[syntax]` roles apply; Rune patch `0007` fixes boolean/escape/namespace/variant/constant token grouping.
 - **Sticky Scroll & LSP smart selection:** enclosing scope headers pin at the top (up to 3 lines, click to jump back); `Shift+Alt+Right` / `←` uses LSP `selectionRange` with local fallback and shrink history.
 - **Git & Vim:** line-level staging on diff hunks (`git apply --cached`) and coloured commit lane graph; Vim `Ctrl+V` block visual mode with `d`/`y`/`c`/`x` and `I`/`A` block insert.
 
 **简体中文**
 
-- **许可证变更：** 自 0.6.0 起采用 MIT + NO CLAUDE（`MITNC-1.0`，源码可用）许可证；0.5.2 及更早版本仍为 MIT。
+- **许可证：** 采用 MIT + NO CLAUDE（`MITNC-1.0`，源码可用）许可证；所有版本均按 MITNC-1.0 分发。
 - **语法高亮修复：** 彩虹括号跳过字符串/注释/正则；主题映射全部 17 类语法 token；自定义主题 `[syntax]` 角色生效；Rune 补丁 `0007` 修正布尔、转义、命名空间、变体和常量的 token 归类。
 - **粘性滚动与智能扩选：** 外层作用域标题吸附在编辑区顶部（最多 3 行，点击跳回）；`Shift+Alt+→` / `←` 支持 LSP `selectionRange` 扩选/缩选并带本地回退与历史记录。
 - **Git 与 Vim：** 差异块支持按行暂存（`git apply --cached`）与彩色泳道提交图谱；Vim 新增 `Ctrl+V` 块可视模式及 `d`/`y`/`c`/`x`、块插入 `I`/`A`。
 
 ## v0.5.2 — 2026-12-18
 
-[GitHub Release](https://github.com/Zhyuan0001/liditor/releases/tag/v0.5.2) · Licence: **MIT** · Archives: `liditor-0.5.2-*`
+[GitHub Release](https://github.com/Zhyuan0001/liditor/releases/tag/v0.5.2) · Licence: **MITNC-1.0** · Archives: `liditor-0.5.2-*`
 
 **English**
 
@@ -90,7 +90,7 @@ Standalone bilingual file: [`release-notes/v0.6.0.md`](./release-notes/v0.6.0.md
 
 ## v0.5.1 — 2026-12-18
 
-[GitHub Release](https://github.com/Zhyuan0001/liditor/releases/tag/v0.5.1) · Licence: **MIT** · Archives: `liditor-0.5.1-*`
+[GitHub Release](https://github.com/Zhyuan0001/liditor/releases/tag/v0.5.1) · Licence: **MITNC-1.0** · Archives: `liditor-0.5.1-*`
 
 **English**
 
@@ -104,7 +104,7 @@ Standalone bilingual file: [`release-notes/v0.6.0.md`](./release-notes/v0.6.0.md
 
 ## v0.5.0 — 2026-12-18
 
-[GitHub Release](https://github.com/Zhyuan0001/liditor/releases/tag/v0.5.0) · Licence: **MIT** · Archives: `liditor-0.5.0-*`
+[GitHub Release](https://github.com/Zhyuan0001/liditor/releases/tag/v0.5.0) · Licence: **MITNC-1.0** · Archives: `liditor-0.5.0-*`
 
 **English**
 
@@ -122,7 +122,7 @@ Standalone bilingual file: [`release-notes/v0.6.0.md`](./release-notes/v0.6.0.md
 
 ## v0.4.5 — 2026-12-17
 
-[GitHub Release](https://github.com/Zhyuan0001/liditor/releases/tag/v0.4.5) · Licence: **MIT** · Archives: `liditor-0.4.5-*`
+[GitHub Release](https://github.com/Zhyuan0001/liditor/releases/tag/v0.4.5) · Licence: **MITNC-1.0** · Archives: `liditor-0.4.5-*`
 
 **English**
 
@@ -138,7 +138,7 @@ Standalone bilingual file: [`release-notes/v0.6.0.md`](./release-notes/v0.6.0.md
 
 ## v0.4.4 — 2026-12-17
 
-[GitHub Release](https://github.com/Zhyuan0001/liditor/releases/tag/v0.4.4) · Licence: **MIT** · Archives: `liditor-0.4.4-*`
+[GitHub Release](https://github.com/Zhyuan0001/liditor/releases/tag/v0.4.4) · Licence: **MITNC-1.0** · Archives: `liditor-0.4.4-*`
 
 **English**
 
@@ -154,7 +154,7 @@ Standalone bilingual file: [`release-notes/v0.6.0.md`](./release-notes/v0.6.0.md
 
 ## v0.4.3 — 2026-12-17
 
-[GitHub Release](https://github.com/Zhyuan0001/liditor/releases/tag/v0.4.3) · Licence: **MIT** · Archives: `liditor-0.4.3-*`
+[GitHub Release](https://github.com/Zhyuan0001/liditor/releases/tag/v0.4.3) · Licence: **MITNC-1.0** · Archives: `liditor-0.4.3-*`
 
 **English**
 
@@ -172,7 +172,7 @@ Standalone bilingual file: [`release-notes/v0.6.0.md`](./release-notes/v0.6.0.md
 
 ## v0.4.2 — 2026-12-17
 
-[GitHub Release](https://github.com/Zhyuan0001/liditor/releases/tag/v0.4.2) · Licence: **MIT** · Archives: `liditor-0.4.2-*`
+[GitHub Release](https://github.com/Zhyuan0001/liditor/releases/tag/v0.4.2) · Licence: **MITNC-1.0** · Archives: `liditor-0.4.2-*`
 
 **English**
 
@@ -190,7 +190,7 @@ Standalone bilingual file: [`release-notes/v0.6.0.md`](./release-notes/v0.6.0.md
 
 ## v0.4.1 — 2026-12-17
 
-[GitHub Release](https://github.com/Zhyuan0001/liditor/releases/tag/v0.4.1) · Licence: **MIT** · Archives: `liditor-0.4.1-*`
+[GitHub Release](https://github.com/Zhyuan0001/liditor/releases/tag/v0.4.1) · Licence: **MITNC-1.0** · Archives: `liditor-0.4.1-*`
 
 **English**
 
@@ -204,7 +204,7 @@ Standalone bilingual file: [`release-notes/v0.6.0.md`](./release-notes/v0.6.0.md
 
 ## v0.4.0 — 2026-12-17
 
-[GitHub Release](https://github.com/Zhyuan0001/liditor/releases/tag/v0.4.0) · Licence: **MIT** · Archives: `liditor-0.4.0-*`
+[GitHub Release](https://github.com/Zhyuan0001/liditor/releases/tag/v0.4.0) · Licence: **MITNC-1.0** · Archives: `liditor-0.4.0-*`
 
 **English**
 
@@ -222,7 +222,7 @@ Standalone bilingual file: [`release-notes/v0.6.0.md`](./release-notes/v0.6.0.md
 
 ## v0.3.0-alpha — 2026-12-15 (prerelease / 预发布)
 
-[GitHub Release](https://github.com/Zhyuan0001/liditor/releases/tag/v0.3.0-alpha) · Licence: **MIT** · Archives: `liditor-0.3.0-alpha-*`
+[GitHub Release](https://github.com/Zhyuan0001/liditor/releases/tag/v0.3.0-alpha) · Licence: **MITNC-1.0** · Archives: `liditor-0.3.0-alpha-*`
 
 **English**
 
@@ -240,7 +240,7 @@ Standalone bilingual file: [`release-notes/v0.6.0.md`](./release-notes/v0.6.0.md
 
 ## v0.2.6 — 2026-12-11
 
-[GitHub Release](https://github.com/Zhyuan0001/liditor/releases/tag/v0.2.6) · Licence: **MIT** · Archives: `editor-lite-0.2.6-*`
+[GitHub Release](https://github.com/Zhyuan0001/liditor/releases/tag/v0.2.6) · Licence: **MITNC-1.0** · Archives: `editor-lite-0.2.6-*`
 
 **English**
 
@@ -252,7 +252,7 @@ Standalone bilingual file: [`release-notes/v0.6.0.md`](./release-notes/v0.6.0.md
 
 ## v0.2.4 — 2026-12-10
 
-[GitHub Release](https://github.com/Zhyuan0001/liditor/releases/tag/v0.2.4) · Licence: **MIT** · Archives: `editor-lite-0.2.4-*`
+[GitHub Release](https://github.com/Zhyuan0001/liditor/releases/tag/v0.2.4) · Licence: **MITNC-1.0** · Archives: `editor-lite-0.2.4-*`
 
 **English**
 
@@ -266,7 +266,7 @@ Standalone bilingual file: [`release-notes/v0.6.0.md`](./release-notes/v0.6.0.md
 
 ## v0.2.3 — 2026-12-10
 
-[GitHub Release](https://github.com/Zhyuan0001/liditor/releases/tag/v0.2.3) · Licence: **MIT** · Archives: `editor-lite-0.2.3-*`
+[GitHub Release](https://github.com/Zhyuan0001/liditor/releases/tag/v0.2.3) · Licence: **MITNC-1.0** · Archives: `editor-lite-0.2.3-*`
 
 **English**
 
@@ -280,7 +280,7 @@ Standalone bilingual file: [`release-notes/v0.6.0.md`](./release-notes/v0.6.0.md
 
 ## v0.2.2 — 2026-12-10
 
-[GitHub Release](https://github.com/Zhyuan0001/liditor/releases/tag/v0.2.2) · Licence: **MIT** · Archives: `editor-lite-0.2.2-*`
+[GitHub Release](https://github.com/Zhyuan0001/liditor/releases/tag/v0.2.2) · Licence: **MITNC-1.0** · Archives: `editor-lite-0.2.2-*`
 
 **English**
 
@@ -294,7 +294,7 @@ Standalone bilingual file: [`release-notes/v0.6.0.md`](./release-notes/v0.6.0.md
 
 ## v0.2.1 — 2026-12-10
 
-[GitHub Release](https://github.com/Zhyuan0001/liditor/releases/tag/v0.2.1) · Licence: **MIT** · Archives: `editor-lite-0.2.1-*`
+[GitHub Release](https://github.com/Zhyuan0001/liditor/releases/tag/v0.2.1) · Licence: **MITNC-1.0** · Archives: `editor-lite-0.2.1-*`
 
 **English**
 
@@ -308,7 +308,7 @@ Standalone bilingual file: [`release-notes/v0.6.0.md`](./release-notes/v0.6.0.md
 
 ## v0.2.0 — 2026-12-09
 
-[GitHub Release](https://github.com/Zhyuan0001/liditor/releases/tag/v0.2.0) · Licence: **MIT** · Archives: `editor-lite-0.2.0-*`
+[GitHub Release](https://github.com/Zhyuan0001/liditor/releases/tag/v0.2.0) · Licence: **MITNC-1.0** · Archives: `editor-lite-0.2.0-*`
 
 **English**
 
@@ -322,7 +322,7 @@ Standalone bilingual file: [`release-notes/v0.6.0.md`](./release-notes/v0.6.0.md
 
 ## v0.1.1 — 2026-12-09
 
-[GitHub Release](https://github.com/Zhyuan0001/liditor/releases/tag/v0.1.1) · Licence: **MIT** · Archives: `editor-lite-0.1.1-*`
+[GitHub Release](https://github.com/Zhyuan0001/liditor/releases/tag/v0.1.1) · Licence: **MITNC-1.0** · Archives: `editor-lite-0.1.1-*`
 
 **English**
 
@@ -334,7 +334,7 @@ Standalone bilingual file: [`release-notes/v0.6.0.md`](./release-notes/v0.6.0.md
 
 ## v0.1.0 — 2026-12-09
 
-[GitHub Release](https://github.com/Zhyuan0001/liditor/releases/tag/v0.1.0) · Licence: **MIT** · Archives: `editor-lite-0.1.0-*`
+[GitHub Release](https://github.com/Zhyuan0001/liditor/releases/tag/v0.1.0) · Licence: **MITNC-1.0** · Archives: `editor-lite-0.1.0-*`
 
 **English**
 

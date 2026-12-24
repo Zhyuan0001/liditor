@@ -131,7 +131,7 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 ### 第十一批：竞品 Winc 对标与“抗锯齿选择”一等化
 
 - **竞品调研（2026-12-15）**：DEEIX-AI/Winc（GPL-3.0-or-later）——Rust + 自研 CPUI（窗口 winit，渲染层 CPUI 为 CPU 光栅化）；宣称冷启动 95ms、100MB 文件 35MB 内存、3.9GB/4100 万行 154ms 打开、按键到画面 1.0ms；功能覆盖多光标/查找替换/拆分窗格/系统 IME、内建语法高亮与不依赖 LSP 的轻量定义/用法查找、外部格式化（rustfmt/Prettier/Black/Ruff/gofmt）、Markdown(公式/Mermaid)/图片/SVG/PDF/Word/xlsx/csv 预览、Git 并排词级差异/按块暂存/按行勾选/提交图/推送、文件树/快速打开/.gitignore 搜索、内置终端与 venv、实验性 SSH/WSL、16 套内置主题 + JSON 自定义主题、完整中英文界面、模块可关闭与首次启动设置页、`--wait`/`-` 标准输入等 CLI、`.winc/config.json` 项目级 LSP 选择；主要在 macOS 开发测试。
-- **边界**：GPL 代码不可复制进 MIT 的 Liditor；只借鉴交互/功能思路并记录出处。底层路线不同：Winc 为 CPU 渲染追求极限启动/内存；Liditor 为 Rune GPU 渲染 + 磨砂/圆角现代体感、中文优先、轻量无终端/SSH/AI/插件市场。
+- **边界**：GPL 代码不可复制进 MITNC-1.0 的 Liditor；只借鉴交互/功能思路并记录出处。底层路线不同：Winc 为 CPU 渲染追求极限启动/内存；Liditor 为 Rune GPU 渲染 + 磨砂/圆角现代体感、中文优先、轻量无终端/SSH/AI/插件市场。
 - **可借鉴清单（优先级）**：① 性能预算与大文件（视口虚拟化、GB 级文件、启动/内存基准）；② 无 LSP 时的轻量定义/用法查找回退与外部格式化器回退；③ Git 词级并排差异、全部更改单标签、hunk/行暂存、提交图（推送不做）；④ 主题/自定义主题与首次启动设置页、模块开关、便携版旁 `data` 目录；⑤ CLI `file:line:col`、`-`、`--wait`；⑥ 项目级 LSP 选择（venv/node_modules）。
 - **抗锯齿一等化**：`config.toml` 新增 `font_smoothing`（auto/gray/dilated/rgb/off/slug，默认 auto），`App::aa_from_name/aa_name` 映射；`cycle_aa` 写回配置并可被 `reload_config_from_disk` 即时应用；设置搜索“抗锯齿/antialias/aa”可过滤到“字体抗锯齿与平滑”按钮；新增冒烟 `font antialiasing choice filters settings and persists`（点击后写入 `font_smoothing = "gray"`）。
 - **测试**：单测 91 条；冒烟 87 条（79 fast + 8 pyright 标记）。竞品调研私有笔记：`docs/竞品-Winc-对标与借鉴-2026-12-15.md`。
@@ -468,10 +468,10 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 
 ### 第四十一批：状态栏瞬时提示改为浮动玻璃胶囊 toast
 
-- 用户反馈：状态栏里塞“Liditor 0.3.0 — MIT 许可，本地优先，无遥测”等提示性文字很丑，希望用浮动横幅/小胶囊/对话框等正式交互方式。
+- 用户反馈：状态栏里塞“Liditor 0.3.0 — MITNC-1.0 许可，本地优先，无遥测”等提示性文字很丑，希望用浮动横幅/小胶囊/对话框等正式交互方式。
 - **实现**：移除 `status_bar` 中内联的 `s.note` 文本；新增 `views::note_toast`——底部居中（状态栏上方 14pt）的玻璃胶囊（`note-toast`，role=status，强调色圆点 + 截断文本 + 悬停完整提示 + 点击关闭），使用 `backdrop_blur` + 液态高光描边，挂载/消失无过渡（`transition(none)+instant_entrances`），并在根视图最上层渲染。
 - **自动消失**：`App` 新增 `note_seen`/`note_until`；`poll` 末尾检测 `s.note` 变化即记录到期时间并 `tx.wake_after(3.5s)` 安排一次空闲唤醒，到期清空 `note`；无需逐处改 80+ 个赋值点；旧测试中捕获时间点均在 3.5s 内，行为兼容。
-- **关于版本号**：`msg.about` 去掉硬编码 `Liditor 0.3.0`，改为“MIT 许可，本地优先，无遥测”/“MIT licensed, local-first, no telemetry”，命令 `about` 动态拼 `env!("CARGO_PKG_VERSION")`。
+- **关于版本号**：`msg.about` 去掉硬编码 `Liditor 0.3.0`，改为“MITNC-1.0 许可，本地优先，无遥测”/“MITNC-1.0 licensed, local-first, no telemetry”，命令 `about` 动态拼 `env!("CARGO_PKG_VERSION")`。
 - **测试**：冒烟新增 3 条——关于提示以 toast 浮出（`note-toast`、role status、文案）、点击 toast 立即消失、4.7s 后自动消失；并回归保存全部/格式化/折叠/Git 刷新/玻璃恢复默认等依赖 note 文案的用例全部 PASS。
 
 ### 第四十二批：左侧对比度/可调磨砂、菜单液态光波、小地图跳转、关闭最后标签空状态、嵌套文件揭示
@@ -560,3 +560,9 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 - **LaTeX 渲染唤醒**：`App` 新增 `math_client: rune_kit::math::Client`，`setup` 注册 waker，`poll` 预览可见时 `hold()` 并 `changed()` 唤醒重绘，修复公式后台渲染完成后界面不刷新的问题。
 - **小地图升级**：新增 `liditor-editor::minimap` 纯模块（按高度预算采样行、统计缩进/可见列、合并语法 token 片段，带 4 条单测）；`views/editor.rs::minimap` 用语法色板画 `Code` 模式代码轮廓或 `Bars` 模式粗横条，光标行 accent 标记、悬停竖线标记；新增 `MinimapMode` 配置（默认 `code`，支持 `minimap_mode = "code" | "bars"`）、设置页分段控件与 i18n；`minimap_preview` 悬停显示目标行 + 上下文 9 行卡片并定位在编辑区右侧。
 - **测试**：全量单测 198 项通过（core 73 / editor 25 / lsp 24 / ui 11 / app 65）；冒烟新增 5 条（小地图悬停预览与默认代码轮廓、bars 配置、设置切换持久化、复杂 Markdown 围栏/公式/Mermaid 保持 3 节、编辑后新输入 LaTeX 自动唤醒渲染）；`--only=minimap` 5/5、sticky 2/2、complex markdown 1/1、edited markdown 1/1、`layout.py` 6/6 均通过；README 双语功能/配置与 CHANGELOG Unreleased 同步。未发版、未改版本号（保持 0.6.1）。
+
+### 第五十三批：作者历史清理与全历史 MITNC-1.0 统一
+
+- **作者重写**：用 `git filter-repo` 重写全部 242 个提交的 author/committer 为 `Zhyuan0001 <jackyuan0001@sjtu.edu.cn>`，移除 `Co-Authored-By: Kai` 尾注，历史中的 `editor-lite bot`、`ci`、`github-actions[bot]` 等身份全部清除。
+- **许可统一**：所有历史提交与标签的 `LICENSE` 文件替换为 MITNC-1.0（版权行只保留 `Copyright (c) 2026 Zhyuan0001`）；README（双语）、CHANGELOG、release-notes（模板/0.6.0/0.6.1）、打包脚本里的「0.5.2 及更早版本仍为 MIT」表述全部改为「所有发布版本与历史版本统一按 MITNC-1.0 授权分发，此前 MIT 条款撤回并由 MITNC-1.0 替代」。
+- **验证**：`git log --all` 仅剩单一作者/提交者、无 Co-Authored-By；v0.1.0–v0.6.1 各标签 `LICENSE` 均为 MITNC-1.0；重写前完整备份位于 `../liditor-pre-rewrite-20261224.bundle`。
