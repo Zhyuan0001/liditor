@@ -58,7 +58,7 @@ Liditor keeps its scope deliberate:
 | Area | Capabilities |
 | --- | --- |
 | Editing | Multiple cursors (keyboard and `Alt+Click`), column selection (`Shift+Alt+Drag`), line operations, soft tabs, comments, snippets, smart expand/shrink selection (`Shift+Alt+→` / `←`), Hot Exit backups, session restore, external-change conflict detection, encoding / EOL / BOM switching (UTF-8, UTF-16, GBK) |
-| Syntax & Navigation | Built-in syntax highlighting (works without a language server), rainbow brackets that skip strings/comments/regexes, 17 token-kind theme mapping, fold markers in the gutter with original line numbers, indent guides, bracket matching, **Sticky Scroll** for enclosing scopes, clickable/draggable code minimap, breadcrumbs and path popover |
+| Syntax & Navigation | Built-in syntax highlighting (works without a language server), rainbow brackets that skip strings/comments/regexes, 17 token-kind theme mapping, fold markers in the gutter with original line numbers, indent guides, bracket matching, **Sticky Scroll** for enclosing scopes, clickable/draggable syntax-coloured **minimap** (code-shape or bars, with a hover code preview), breadcrumbs and path popover |
 | LSP | Diagnostics and Problems panel (`Ctrl+Shift+M`), hover, completion (with auto-import), signature help, definition / declaration / type / implementation, references & peek, rename, code actions, formatting (and `format_on_save` with external fallback). One server per language, started only when that language is opened |
 | Project & Search | Fuzzy quick open and command palette (`Ctrl+P` / `Ctrl+Shift+P`), background project search with include/exclude globs and **preview-confirmed replace**, file tree with filtering, sorting, keyboard navigation and context menu, local file history, compare with saved |
 | Git | Non-blocking background Git worker, gutter change marks, inline blame, diff view with word-level highlights, **line-level and hunk staging** (`git apply --cached`), coloured commit lane graph, history filter and pagination, branch switching, commit / amend in the sidebar |
@@ -167,6 +167,7 @@ vim_system_clipboard = true
 auto_save = "off"            # "off" | "afterDelay" | "onFocusChange"
 format_on_save = false       # LSP format first, external formatter fallback
 show_minimap = true
+minimap_mode = "code"        # "code" 语法着色轮廓 | "bars" 粗横条；悬停小地图可预览附近代码
 git_blame = true
 git_gutter_marks = true
 

@@ -90,6 +90,13 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
         // always renders in the plain code editor.
         let active_md = s.docs.get(s.active).is_some_and(|d| d.is_markdown());
         let md_mode = if active_md { s.md_mode } else { MarkdownMode::Source };
+        let minimap_shown = matches!(md_mode, MarkdownMode::Source)
+            && !start_page
+            && s.split.is_none()
+            && s.split_extra.is_none()
+            && s.config.show_minimap
+            && editor_w > 520.0
+            && s.docs.get(s.active).is_some_and(|d| d.edit.text.len() <= 512 * 1024);
         let main = match md_mode {
             MarkdownMode::Preview => row()
                 .w_full()
@@ -216,8 +223,7 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
                     }
                 } else {
                     let ed = editor::editor_doc(s, s.active, &k, &t, pane_h, None);
-                    let small_enough = s.docs.get(s.active).is_some_and(|d| d.edit.text.len() <= 512 * 1024);
-                    if s.config.show_minimap && editor_w > 520.0 && small_enough {
+                    if minimap_shown {
                         row()
                             .w_full()
                             .grow(1.0)
@@ -252,7 +258,13 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
             })
             .child(main)
             .child(if !start_page && s.split.is_none() && s.split_extra.is_none() && matches!(md_mode, MarkdownMode::Source) {
-                editor::sticky_scroll(s, &t)
+                let width = (editor_w - if minimap_shown { 74.0 } else { 0.0 }).max(120.0);
+                editor::sticky_scroll(s, &t, width)
+            } else {
+                col().w(0.0).h(0.0)
+            })
+            .child(if minimap_shown {
+                editor::minimap_preview(s, &t, pane_h, editor_w)
             } else {
                 col().w(0.0).h(0.0)
             })

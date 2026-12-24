@@ -300,40 +300,122 @@ pub fn word_range_at(text: &str, at: usize) -> Option<(usize, usize)> {
     if start == end { None } else { Some((start, end)) }
 }
 
-/// Split Markdown into sections that each begin at a heading line, for incremental preview
-/// rendering. Returns `(section index, markdown chunk)` pairs.
-/// 把 Markdown 按一级/二级等 `#` 标题切成若干段落，用于 Markdown 预览的增量刷新（只重渲染变化的那一节，配合 `section_at` 定位光标所在节）。
+/// Split Markdown into sections that each begin at an ATX heading line, for incremental preview
+/// rendering. Fenced code blocks (backtick or tilde) and lines that only look like headings
+/// (`#include`, `#comment`, `#hashtag`) never split a section; documents with reference-link or
+/// footnote definitions are kept as one section so definitions resolve across the whole file.
+/// Returns `(section index, markdown chunk)` pairs.
+/// 把 Markdown 按 ATX 标题切成若干段落，用于 Markdown 预览的增量刷新：跳过围栏代码块（反引号/波浪线）里的 `#` 行与非标题行（如 `#include`），并让包含引用链接/脚注定义的文档保持单段以确保定义可解析；配合 `section_at` 定位光标所在节。
 pub fn markdown_sections(text: &str) -> Vec<(usize, String)> {
-    let mut out = Vec::new();
-    let mut current = String::new();
-    let mut section = 0usize;
-    for line in text.split_inclusive('\n') {
-        if line.starts_with('#') && !current.trim().is_empty() {
-            out.push((section, std::mem::take(&mut current)));
-            section += 1;
-        }
-        current.push_str(line);
+    if text.is_empty() {
+        return Vec::new();
     }
-    if !current.is_empty() {
-        out.push((section, current));
+    let starts = markdown_section_starts(text);
+    let mut out = Vec::with_capacity(starts.len());
+    for (i, &start) in starts.iter().enumerate() {
+        let end = starts.get(i + 1).copied().unwrap_or(text.len());
+        out.push((i, text[start..end].to_string()));
     }
     out
 }
 
+/// Opening fence: up to 3 spaces, then at least 3 backticks or tildes; a backtick fence's info
+/// string may not contain another backtick.
+fn fence_open(line: &str) -> Option<(u8, usize)> {
+    let indent = line.bytes().take_while(|b| *b == b' ').count();
+    if indent > 3 {
+        return None;
+    }
+    let rest = &line[indent..];
+    let ch = *rest.as_bytes().first()?;
+    if ch != b'`' && ch != b'~' {
+        return None;
+    }
+    let n = rest.bytes().take_while(|b| *b == ch).count();
+    if n < 3 {
+        return None;
+    }
+    if ch == b'`' && rest[n..].contains('`') {
+        return None;
+    }
+    Some((ch, n))
+}
+
+fn fence_closes(line: &str, ch: u8, n: usize) -> bool {
+    let indent = line.bytes().take_while(|b| *b == b' ').count();
+    if indent > 3 {
+        return false;
+    }
+    let rest = &line[indent..];
+    let count = rest.bytes().take_while(|b| *b == ch).count();
+    count >= n && rest[count..].bytes().all(|b| b == b' ' || b == b'\t')
+}
+
+fn atx_heading(line: &str) -> bool {
+    let indent = line.bytes().take_while(|b| *b == b' ').count();
+    if indent > 3 {
+        return false;
+    }
+    let rest = &line[indent..];
+    let hashes = rest.bytes().take_while(|b| *b == b'#').count();
+    if hashes == 0 || hashes > 6 {
+        return false;
+    }
+    matches!(rest.as_bytes().get(hashes), None | Some(b' ' | b'\t'))
+}
+
+fn reference_definition(line: &str) -> bool {
+    let indent = line.bytes().take_while(|b| *b == b' ').count();
+    if indent > 3 {
+        return false;
+    }
+    let rest = &line[indent..];
+    rest.starts_with('[') && rest.find("]:").is_some_and(|i| i > 1)
+}
+
+fn markdown_section_starts(text: &str) -> Vec<usize> {
+    let mut starts = vec![0usize];
+    let mut open: Option<(u8, usize)> = None;
+    let mut has_content = false;
+    let mut has_refs = false;
+    let mut pos = 0usize;
+    for raw in text.split_inclusive('\n') {
+        let line = raw.strip_suffix('\n').unwrap_or(raw);
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        if let Some((ch, n)) = open {
+            if fence_closes(line, ch, n) {
+                open = None;
+            }
+        } else if let Some(f) = fence_open(line) {
+            open = Some(f);
+        } else {
+            if reference_definition(line) {
+                has_refs = true;
+            }
+            if atx_heading(line) && has_content && pos > *starts.last().unwrap() {
+                starts.push(pos);
+                has_content = false;
+            }
+        }
+        if !line.trim().is_empty() {
+            has_content = true;
+        }
+        pos += raw.len();
+    }
+    if has_refs {
+        vec![0]
+    } else {
+        starts
+    }
+}
+
 /// Which Markdown section a byte offset falls in.
 pub fn section_at(text: &str, byte: usize) -> usize {
-    let mut section = 0usize;
-    let mut pos = 0usize;
-    for line in text.split_inclusive('\n') {
-        if pos > byte {
-            break;
-        }
-        if line.starts_with('#') && pos > 0 {
-            section += 1;
-        }
-        pos += line.len();
+    if text.is_empty() {
+        return 0;
     }
-    section
+    let starts = markdown_section_starts(text);
+    starts.iter().filter(|&&start| start <= byte).count().saturating_sub(1)
 }
 
 /// Byte range of lines with `\r\n` normalized to `\n`; returns the LF text and whether the
@@ -472,6 +554,24 @@ mod tests {
         assert_eq!(section_at(text, text.find("body").unwrap()), 0);
         assert_eq!(section_at(text, text.find("## Two").unwrap()), 1);
         assert_eq!(section_at(text, text.find("# Three").unwrap()), 2);
+    }
+
+    #[test]
+    fn markdown_sections_skip_fences_non_headings_and_keep_reference_docs_whole() {
+        let text = "# Top\n\n```python\n# not a heading\ndef f():\n    pass\n```\n\n#include <x.h>\n#hashtag\n\n## Real\nbody\n";
+        let sections = markdown_sections(text);
+        assert_eq!(sections.len(), 2, "fence comments and non-headings must not split: {sections:?}");
+        assert_eq!(sections[0].1, "# Top\n\n```python\n# not a heading\ndef f():\n    pass\n```\n\n#include <x.h>\n#hashtag\n\n");
+        assert_eq!(sections[1].1, "## Real\nbody\n");
+        assert_eq!(section_at(text, text.find("# not a heading").unwrap()), 0);
+        assert_eq!(section_at(text, text.find("## Real").unwrap()), 1);
+        // Reference definitions anywhere in the document keep it in one rendered section.
+        let linked = "Intro\n\n[site][s]\n\n# Later\n\n[s]: https://example.com\n";
+        let linked_sections = markdown_sections(linked);
+        assert_eq!(linked_sections.len(), 1);
+        assert_eq!(linked_sections[0].1, linked);
+        assert_eq!(section_at(linked, linked.find("# Later").unwrap()), 0);
+        assert_eq!(markdown_sections("").len(), 0);
     }
 
     #[test]

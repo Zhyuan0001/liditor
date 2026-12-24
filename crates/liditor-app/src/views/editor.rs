@@ -4,10 +4,13 @@
 //! - 最重要的绑定关系都在 `editor_doc` 后半段的链式调用里：`CodeEditor::new(&d.edit)` 直接把 Rune 的文本编辑器绑定到 `Doc.edit`；`.on_edit(...)` 指定底层编辑的是哪个缓冲区；`.on_change(...)` 每次文本变化后调 `after_editor_change(idx)` 同步脏标记/折叠/预览；`.on_key(keys::editor_key)` 把编辑器内部按键先送到我们的补全拦截器再交给文本框。
 //! - 性能细节（答辩可讲）：文本装饰（彩虹括号、缩进参考线、同词高亮、诊断波浪线底色）用 `RefCell<DecorCache>` 缓存，**只有文本、主题色、语言或 tab 宽度真的变了才重算**，并且超过 300KB 的大文件自动关闭重型装饰保证输入不卡。
 
+use liditor_core::config::MinimapMode;
 use liditor_editor::decorations;
+use liditor_editor::minimap;
 use liditor_ui::theme;
 use rune::tok::{self, type_};
 use rune::{El, ScrollSpec, Tx, col, el, row, text};
+use rune_kit::syntax::{Paint, Syntax};
 use rune_kit::{CodeEditor, Kit, Markdown};
 
 use crate::app::App;
@@ -225,20 +228,26 @@ pub(crate) fn editor_doc(s: &App, idx: usize, k: &Kit, t: &tok::Theme, height: f
     e.fill(t.bg)
 }
 
-/// Pinned enclosing scope headers for the active editor, drawn over its top edge while the
-/// header lines have scrolled out of view. Clicking a row jumps to that header line.
-/// 编辑器顶部「吸顶作用域头」视图：把 `sticky_scope_lines` 算出的外层函数/结构体起始行以紧凑行条钉在编辑器可视区最上沿，点击其中一行就跳回该定义行（`goto_line_col`）。
-pub(crate) fn sticky_scroll(s: &App, t: &tok::Theme) -> El {
+/// Pinned enclosing scope headers for the active editor, drawn over the top edge of the code
+/// surface while the header lines have scrolled out of view. Styled to read as a continuation of
+/// the editor (same code background, monospace face, indentation indent and hairline border) and
+/// constrained to the editor width so it never covers the minimap. Clicking a row jumps back.
+/// 编辑器顶部「吸顶作用域头」：把外层函数/结构体标题钉在可视区上沿，背景/字体/缩进与编辑区统一，宽度不含小地图；点击跳回定义行。
+pub(crate) fn sticky_scroll(s: &App, t: &tok::Theme, width: f32) -> El {
     let lines: Vec<u32> = s.sticky_headers.borrow().clone();
     let Some(d) = s.docs.get(s.active) else { return col().w(0.0).h(0.0) };
-    if lines.is_empty() || d.edit.text.len() > 512 * 1024 {
+    if lines.is_empty() || d.edit.text.len() > 512 * 1024 || width <= 0.0 {
         return col().w(0.0).h(0.0);
     }
     let line_h = s.kit().ty.mono.line_px().max(1.0);
     let p = s.palette_colors();
-    let mut stack = col().key("sticky-scroll").w_full().shrink().fill(t.bg);
+    let bg = p.bg;
+    let mut stack = col().key("sticky-scroll").w(width).shrink().fill(bg);
     for (i, line) in lines.iter().enumerate() {
-        let label = d.edit.text.split('\n').nth(*line as usize).unwrap_or("").trim_end().to_string();
+        let raw = d.edit.text.split('\n').nth(*line as usize).unwrap_or("");
+        let label = raw.trim_end().to_string();
+        let indent_chars = raw.chars().take_while(|c| *c == ' ' || *c == '\t').count();
+        let indent_px = (indent_chars as f32 * 4.0).min(36.0);
         let target = *line as usize + 1;
         stack = stack.child(
             row()
@@ -249,15 +258,17 @@ pub(crate) fn sticky_scroll(s: &App, t: &tok::Theme) -> El {
                 .h(line_h)
                 .items_center()
                 .gap(6.0)
-                .px(12.0)
-                .fill(t.bg)
-                .hover_fill(t.control_off)
-                .child(text("›").font(type_::SECTION).color(p.accent))
+                .pl(12.0 + indent_px)
+                .pr(12.0)
+                .fill(bg)
+                .hover_fill(p.accent.alpha(if p.dark { 0.12 } else { 0.09 }))
+                .motion(rune::Spring::NONE)
+                .child(el().w(2.0).h((line_h * 0.55).max(4.0)).radius(1.0).fill(p.accent.alpha(0.55)))
                 .child(text(&label).font(type_::MONO_CAPTION).color(t.text).grow(1.0).truncate())
                 .on_press(move |s: &mut App| s.goto_line_col(target, 1)),
         );
     }
-    stack = stack.child(el().w_full().h(1.0).fill(p.accent.alpha(0.25)));
+    stack = stack.child(el().w(width).h(1.0).fill(p.text.alpha(0.08)));
     stack.pin(Some(0.0), Some(0.0), None, None)
 }
 
@@ -542,42 +553,103 @@ pub(crate) fn preview_divider(t: &tok::Theme, view_w: f32) -> El {
         })
 }
 
-/// Dense, VSCode-style code minimap for the active buffer: one tiny bar per sampled line, the
-/// caret's line in the accent colour, and a viewport indicator driven by live bindings (it
-/// follows scrolling in the same frame without rebuilding the view).
-/// 编辑器右侧代码缩略图（Minimap）：按行把代码简化为彩色短条绘制，并用 `mm_off`/`mm_frac` 画当前可见视口的半透明滑块框；支持拖动滑块滚动，点击缩略图任意位置通过 `minimap_seek` 跳转到对应行。
+/// Small metrics shared by the minimap bars and its hover preview.
+struct MinimapMetrics {
+    total_lines: usize,
+    max_rows: usize,
+    track_h: f32,
+}
+
+fn minimap_metrics(text: &str, height: f32) -> MinimapMetrics {
+    let total_lines = liditor_core::text::line_count(text).max(1);
+    let inner_h = (height - 8.0).max(1.0);
+    let track_h = (total_lines as f32 * 3.0).min(inner_h).max(1.0);
+    let max_rows = (track_h / 3.0).floor().max(1.0) as usize;
+    MinimapMetrics { total_lines, max_rows, track_h }
+}
+
+/// Syntax-coloured code minimap for the active buffer. `MinimapMode::Code` draws each sampled
+/// line as its coloured code shape (indent and per-token segments), while `MinimapMode::Bars`
+/// draws one coarse bar per line. Both use the syntax palette (with plain text muted), mark the
+/// caret line, follow scrolling through live bindings, and show a hover code preview.
+/// 编辑器右侧代码缩略图：`Code` 模式按语法着色复现代码行轮廓（缩进 + token 片段），`Bars` 模式保留轻量粗横条；均用语法色板着色、标记光标行、实时联动视口滑块，并在鼠标悬停时弹出附近代码预览。
 pub(crate) fn minimap(s: &App, t: &tok::Theme, height: f32) -> El {
     let Some(d) = s.docs.get(s.active) else { return el() };
     let p = s.palette_colors();
     let sf = s.surface_style();
+    let st = s.syntax_theme();
     let text = &d.edit.text;
-    let lens: Vec<usize> = text.split('\n').map(|l| l.trim_end().chars().count().min(100)).collect();
-    let total_lines = lens.len().max(1);
-    let inner_h = (height - 8.0).max(1.0);
-    let track_h = (total_lines as f32 * 3.0).min(inner_h).max(1.0);
-    let max_bars = (track_h / 3.0).floor().max(1.0) as usize;
-    let step = (total_lines as f32 / max_bars as f32).max(1.0);
+    let m = minimap_metrics(text, height);
+    let detailed = matches!(s.config.minimap_mode, MinimapMode::Code);
+    let rows = minimap::rows(text, d.lang, m.max_rows);
     let caret = d.edit.focus.min(text.len());
     let caret_line = text[..caret].bytes().filter(|b| *b == b'\n').count();
-    let base = p.muted.alpha(if p.dark { 0.5 } else { 0.42 });
-    let accent = p.accent.alpha(0.85);
-    let mut bars = col().w_full().gap(1.0);
-    for j in 0..max_bars {
-        let li = ((j as f32 * step) as usize).min(total_lines - 1);
-        let n = lens[li];
-        let w = if n == 0 { 0.0 } else { (n as f32 / 72.0).clamp(0.10, 1.0) * 52.0 + 6.0 };
-        bars = bars.child(
-            el()
-                .w(w)
-                .h(2.0)
-                .radius(1.0)
-                .motion(rune::Spring::NONE)
-                .fill(if li == caret_line { accent } else { base }),
-        );
+    let accent = p.accent.alpha(0.9);
+    let plain = p.muted.alpha(if p.dark { 0.42 } else { 0.34 });
+    let paint_color = |paint: Option<Paint>| -> rune::Color {
+        match paint {
+            Some(Paint::Kind(Syntax::Comment)) => st.paint(paint.unwrap()).alpha(if p.dark { 0.48 } else { 0.42 }),
+            Some(pt) => st.paint(pt).alpha(if p.dark { 0.82 } else { 0.78 }),
+            None => plain,
+        }
+    };
+    let mut rows_col = col().key(if detailed { "minimap-code" } else { "minimap-bars" }).w(58.0).gap(1.0);
+    let mut caret_row = None;
+    for (j, mrow) in rows.iter().enumerate() {
+        if mrow.line == caret_line {
+            caret_row = Some(j);
+        }
+        let row_el = if detailed {
+            let mut r = row().h(2.0).w(58.0).items_center().gap(0.0);
+            let px = |c: usize| -> f32 { (c as f32 * 0.56).min(56.0) };
+            let mut used = 0.0f32;
+            for seg in &mrow.segments {
+                if used >= 57.0 {
+                    break;
+                }
+                let x0 = px(seg.start).max(used);
+                let x1 = px(seg.end).max(x0 + 1.5).min(58.0);
+                if x1 <= x0 {
+                    continue;
+                }
+                if x0 > used + 0.01 {
+                    r = r.child(el().w(x0 - used).h(2.0));
+                }
+                r = r.child(
+                    el()
+                        .w(x1 - x0)
+                        .h(2.0)
+                        .radius(1.0)
+                        .motion(rune::Spring::NONE)
+                        .fill(if mrow.line == caret_line { accent } else { paint_color(seg.paint) }),
+                );
+                used = x1;
+            }
+            if mrow.segments.is_empty() {
+                r = r.child(el().w(0.0).h(2.0));
+            }
+            r
+        } else {
+            let indent_px = (mrow.indent as f32 * 0.5).min(14.0);
+            let max_w = (58.0 - indent_px).max(4.0);
+            let w = if mrow.len == 0 { 0.0 } else { ((mrow.len as f32 / 72.0).clamp(0.10, 1.0) * 52.0 + 6.0).min(max_w) };
+            let dominant = mrow.segments.iter().find(|s| s.paint.is_some()).and_then(|s| s.paint);
+            let color = if mrow.line == caret_line { accent } else { paint_color(dominant) };
+            let mut r = row().h(2.0).w(58.0).items_center().gap(0.0);
+            if indent_px > 0.0 {
+                r = r.child(el().w(indent_px).h(2.0));
+            }
+            if w > 0.0 {
+                r = r.child(el().w(w).h(2.0).radius(1.0).motion(rune::Spring::NONE).fill(color));
+            }
+            r
+        };
+        rows_col = rows_col.child(row_el);
     }
+    let bars_el = rows_col.pin(Some(9.0), Some(4.0), None, None);
     let indicator = el()
         .w(64.0)
-        .h(track_h)
+        .h(m.track_h)
         .radius(3.0)
         .fill(p.text.alpha(0.05))
         .border(1.0, p.text.alpha(0.14))
@@ -585,27 +657,138 @@ pub(crate) fn minimap(s: &App, t: &tok::Theme, height: f32) -> El {
         .live_offset(&s.minimap_offset)
         .live_h_frac(&s.minimap_height_frac)
         .pin(Some(5.0), Some(4.0), None, None);
-    let bars_el = bars.pin(Some(9.0), Some(4.0), None, None);
-    let line_h = s.kit().ty.mono.line_px();
     let mut frame = el()
         .key("minimap")
         .w(74.0)
         .h(height)
         .shrink()
         .border_sides([0.0, 0.0, 0.0, 1.0], p.text.alpha(0.06))
-        .child(bars_el)
-        .child(indicator);
-    if total_lines > 1 {
-        frame = frame.on_drag(move |s: &mut App, d: &mut rune::Drag, tx: &mut rune::Tx| match d.phase {
-            rune::Phase::Down | rune::Phase::Move => {
-                let frac = ((d.y - 4.0) / track_h.max(1.0)).clamp(0.0, 1.0);
-                minimap_seek(s, tx, frac, line_h, height);
-            }
-            rune::Phase::Up => {}
-        });
+        .child(bars_el);
+    if let Some(j) = caret_row {
+        frame = frame.child(
+            el()
+                .key("minimap-caret")
+                .w(2.0)
+                .h(2.0)
+                .radius(1.0)
+                .fill(accent)
+                .pin(Some(4.0), Some(4.0 + j as f32 * 3.0), None, None),
+        );
     }
-    frame = if sf.modern && s.glass_on() { frame.fill(p.bg.alpha(s.glass_fill_alpha(0.55))) } else if sf.modern { frame.fill(p.bg.alpha(0.55)) } else { frame.fill(t.bg) };
+    if let Some(line) = s.minimap_hover {
+        let y = 4.0 + (line as f32 / (m.total_lines.saturating_sub(1)).max(1) as f32) * m.track_h;
+        frame = frame.child(
+            el()
+                .key("minimap-hover-line")
+                .w(62.0)
+                .h(2.0)
+                .radius(1.0)
+                .fill(p.accent.alpha(0.45))
+                .motion(rune::Spring::NONE)
+                .pin(Some(6.0), Some(y.clamp(4.0, (height - 6.0).max(4.0))), None, None),
+        );
+    }
+    frame = frame.child(indicator);
+    let line_h = s.kit().ty.mono.line_px();
+    if m.total_lines > 1 {
+        let track = m.track_h;
+        frame = frame
+            .on_drag(move |s: &mut App, d: &mut rune::Drag, tx: &mut rune::Tx| match d.phase {
+                rune::Phase::Down | rune::Phase::Move => {
+                    let frac = ((d.y - 4.0) / track.max(1.0)).clamp(0.0, 1.0);
+                    minimap_seek(s, tx, frac, line_h, height);
+                }
+                rune::Phase::Up => {}
+            })
+            .on_pointer_move_local(move |s: &mut App, ev: rune::PointerEvent, _tx: &mut rune::Tx| {
+                let total = liditor_core::text::line_count(s.docs.get(s.active).map(|d| d.edit.text.as_str()).unwrap_or("")).max(1);
+                let y = ev.y - 4.0;
+                if total <= 1 || y < 0.0 || y > track + 1.0 {
+                    s.minimap_hover = None;
+                    return;
+                }
+                let frac = (y / track.max(1.0)).clamp(0.0, 1.0);
+                let line = ((frac * total.saturating_sub(1) as f32).round() as usize).min(total.saturating_sub(1));
+                s.minimap_hover = Some(line);
+            })
+            .on_hover_change(|s: &mut App, inside, _| {
+                if !inside {
+                    s.minimap_hover = None;
+                }
+            });
+    }
+    frame = if sf.modern && s.glass_on() {
+        frame.fill(p.bg.alpha(s.glass_fill_alpha(0.55)))
+    } else if sf.modern {
+        frame.fill(p.bg.alpha(0.55))
+    } else {
+        frame.fill(t.bg)
+    };
     frame
+}
+
+/// Code preview card shown beside the minimap while a line is hovered: the target line plus
+/// surrounding context, like an IDE minimap inspection tooltip.
+/// 小地图悬停代码预览卡片：显示鼠标所指行及上下各若干行的上下文，目标行高亮；由 `editor_col` 覆盖层定位在小地图左侧。
+pub(crate) fn minimap_preview(s: &App, t: &tok::Theme, height: f32, editor_w: f32) -> El {
+    let Some(line) = s.minimap_hover else { return col().w(0.0).h(0.0) };
+    if !s.config.show_minimap {
+        return col().w(0.0).h(0.0);
+    }
+    let Some(d) = s.docs.get(s.active) else { return col().w(0.0).h(0.0) };
+    let body = &d.edit.text;
+    let total = liditor_core::text::line_count(body).max(1);
+    let line = line.min(total - 1);
+    let m = minimap_metrics(body, height);
+    let top = (4.0 + (line as f32 / (total.saturating_sub(1)).max(1) as f32) * m.track_h - 34.0).clamp(4.0, (height - 150.0).max(4.0));
+    let p = s.palette_colors();
+    let sf = s.surface_style();
+    let card_w = (editor_w * 0.44).clamp(250.0, 360.0);
+    let start = line.saturating_sub(4);
+    let end = (line + 5).min(total);
+    let mut lines_col = col().w_full().gap(1.0);
+    for (idx, raw) in body.lines().enumerate().skip(start).take(end - start) {
+        let target = idx == line;
+        let clipped: String = raw.chars().take(72).collect();
+        let shown = if clipped.is_empty() { " ".to_string() } else { clipped };
+        let mut r = row()
+            .key(format!("minimap-preview-line-{idx}"))
+            .w_full()
+            .h((s.kit().ty.mono.line_px() * 0.85).max(14.0))
+            .items_center()
+            .gap(8.0)
+            .padding(4.0)
+            .radius(if sf.modern { 4.0 } else { 2.0 })
+            .motion(rune::Spring::NONE);
+        if target {
+            r = r.fill(p.accent.alpha(if p.dark { 0.16 } else { 0.11 }));
+        }
+        lines_col = lines_col.child(
+            r.child(text(format!("{:>4}", idx + 1)).font(type_::MONO_CAPTION).color(if target { p.accent } else { p.muted }).w(30.0))
+                .child(text(&shown).font(type_::MONO_CAPTION).color(if target { t.text } else { t.text_secondary }).grow(1.0).truncate()),
+        );
+    }
+    let card = col()
+        .key("minimap-preview")
+        .role("note")
+        .label(format!("L{}", line + 1))
+        .w(card_w)
+        .padding(8.0)
+        .gap(3.0)
+        .radius(if sf.modern { sf.radius_sm } else { 4.0 })
+        .fill(t.card)
+        .border(1.0, t.card_border)
+        .shadow(10.0, 24.0, theme::shadow(&p))
+        .child(
+            row()
+                .w_full()
+                .justify_between()
+                .items_center()
+                .child(text(format!("L{}", line + 1)).font(type_::SECTION).color(p.accent))
+                .child(text(d.lang.unwrap_or("")).font(type_::SECTION).color(t.text_secondary)),
+        )
+        .child(lines_col);
+    card.pin(None, Some(top), Some(82.0), None)
 }
 
 /// Click/drag on the minimap: jump the caret to the proportional line and centre the editor

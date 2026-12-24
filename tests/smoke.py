@@ -220,6 +220,10 @@ def double_click(name, t):
     return {"t": t, "type": "double-click", "key": name}
 
 
+def move_key(name, t):
+    return {"t": t, "type": "move", "key": name}
+
+
 CASES = [
     {
         "name": "opens the first markdown file",
@@ -2251,6 +2255,64 @@ CASES = [
         "value_lacks": ["// aa\n// bb\n// cc"],
         "has": ["NORMAL"],
     },
+    {
+        # Minimap draws syntax-coloured code outlines by default and shows a context preview when hovered.
+        "name": "minimap hover previews nearby code and defaults to the coloured code shape",
+        "extra": {"big.rs": "".join(f"pub fn item_{i:03}(v: i32) -> i32 {{ v + {i} }}\n" for i in range(200))},
+        "events": [*open_by_palette("big", 0.2), click("sidebar-toggle", 1.0), move_key("minimap", 1.45)],
+        "at": 1.9,
+        "has": ['"key": "minimap"', '"key": "minimap-code"', '"key": "minimap-preview"', '"key": "minimap-hover-line"'],
+        "lacks": ['"key": "minimap-bars"'],
+        "matches": [r'"key": "minimap-preview-line-\d+"'],
+    },
+    {
+        "name": "minimap bars mode draws coarse bars from config",
+        "extra": {"big.rs": "".join(f"pub fn item_{i:03}(v: i32) -> i32 {{ v + {i} }}\n" for i in range(200))},
+        "cfg": 'minimap_mode = "bars"\n',
+        "events": [*open_by_palette("big", 0.2), click("sidebar-toggle", 1.0)],
+        "at": 1.5,
+        "has": ['"key": "minimap"', '"key": "minimap-bars"'],
+        "lacks": ['"key": "minimap-code"'],
+    },
+    {
+        "name": "minimap style switch in settings persists to config",
+        "extra": {"big.rs": "".join(f"pub fn item_{i:03}(v: i32) -> i32 {{ v + {i} }}\n" for i in range(200))},
+        "events": [
+            *open_by_palette("big", 0.2),
+            click("sidebar-toggle", 1.0),
+            key(",", 1.4, cmd=True),
+            click("settings-search", 1.7),
+            typed("小地图", 1.95),
+            click("set-minimap-bars", 2.35),
+            click("settings-toggle", 2.75),
+        ],
+        "at": 3.2,
+        "zh": True,
+        "config_written": ['minimap_mode = "bars"'],
+        "has": ['"key": "minimap-bars"'],
+        "lacks": ['"key": "minimap-code"'],
+    },
+    {
+        # Fenced # comments and #include never split Markdown sections; math and Mermaid stay intact.
+        "name": "complex markdown keeps fences math and mermaid intact in preview",
+        "cfg": 'markdown_mode = "preview"\n',
+        "extra": {"complex.md": '# Complex\n\n```python\n# comment inside fence\ndef f():\n    pass\n```\n\n#include <x.h>\n#hashtag\n\n## Formulas\n\nInline $a^2 + b^2 = c^2$ and display:\n\n$$\n\\begin{aligned}\na &= b + c \\\\\nd &= e - f\n\\end{aligned}\n$$\n\n## Diagram\n\n```mermaid\ngraph LR\n  A[开始] --> B[结束]\n```\n'},
+        "events": [*open_by_palette("complex", 0.2)],
+        "at": 2.8,
+        "has": ["preview-scroll", '"key": "math"', '"key": "diagram"'],
+        "lacks": ['"key": "preview-sec-3"'],
+        "count": [['"key": "preview-sec-', 6]],
+    },
+    {
+        # Background math rendering wakes the UI when it finishes (no extra input needed).
+        "name": "edited markdown re-renders newly typed LaTeX without another event",
+        "cfg": 'markdown_mode = "live"\n',
+        "extra": {"eq.md": "# Math\n\n"},
+        "events": [*open_by_palette("eq", 0.2), click("editor", 0.95), key("End", 1.15, cmd=True), typed(" $$x^2 + y^2$$", 1.4)],
+        "at": 3.0,
+        "has": ["preview-scroll", '"key": "math"'],
+    },
+
 ]
 
 

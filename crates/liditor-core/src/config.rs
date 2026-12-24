@@ -151,6 +151,33 @@ impl TreeSort {
     }
 }
 
+
+/// How the minimap draws the buffer: coarse one-bar-per-line blocks, or a detailed syntax-coloured
+/// outline of each line's code shape.
+/// 小地图渲染方式：`Bars` 是每行一根粗横条的快速导航；`Code` 按语法 token 着色并复现代码行的缩进/片段轮廓。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum MinimapMode {
+    Bars,
+    #[default]
+    Code,
+}
+
+impl MinimapMode {
+    pub fn name(self) -> &'static str {
+        match self {
+            MinimapMode::Bars => "bars",
+            MinimapMode::Code => "code",
+        }
+    }
+
+    pub fn parse(s: &str) -> MinimapMode {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "bars" | "bar" | "blocks" | "simple" => MinimapMode::Bars,
+            _ => MinimapMode::Code,
+        }
+    }
+}
+
 /// Interface language. Chinese is the default.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Language {
@@ -442,6 +469,8 @@ pub struct Config {
     pub format_on_save: bool,
     /// Show the code minimap at the right of the editor pane.
     pub show_minimap: bool,
+    /// Minimap rendering style: coarse bars or syntax-coloured code shape.
+    pub minimap_mode: MinimapMode,
     /// Explorer ordering (name or newest modified first) and optional file sizes.
     pub tree_sort: TreeSort,
     pub tree_details: bool,
@@ -501,6 +530,7 @@ impl Default for Config {
             insert_final_newline: false,
             format_on_save: false,
             show_minimap: true,
+            minimap_mode: MinimapMode::Code,
             tree_sort: TreeSort::Name,
             tree_details: false,
             indent_guides: true,
@@ -734,6 +764,7 @@ impl Config {
                 ("", "insert_final_newline") => c.insert_final_newline = parse_bool(val, false),
                 ("", "format_on_save") => c.format_on_save = parse_bool(val, false),
                 ("", "show_minimap") => c.show_minimap = parse_bool(val, true),
+                ("", "minimap_mode") => c.minimap_mode = MinimapMode::parse(val),
                 ("", "tree_sort") => c.tree_sort = TreeSort::parse(val),
                 ("", "tree_details") => c.tree_details = parse_bool(val, false),
                 ("", "indent_guides") => c.indent_guides = parse_bool(val, true),
@@ -1642,6 +1673,12 @@ lua = "off"
         assert_eq!(cfg2.accent.as_deref(), Some("#BF5AF2"));
         assert!(!cfg2.file_icons);
         assert_eq!(Config::parse("accent = default\n").accent, None);
+        assert_eq!(Config::parse("minimap_mode = \"bars\"\n").minimap_mode, MinimapMode::Bars);
+        assert_eq!(Config::parse("minimap_mode = \"code\"\n").minimap_mode, MinimapMode::Code);
+        assert_eq!(Config::parse("minimap_mode = \"bogus\"\n").minimap_mode, MinimapMode::Code);
+        assert_eq!(Config::default().minimap_mode, MinimapMode::Code);
+        assert_eq!(MinimapMode::Bars.name(), "bars");
+        assert_eq!(MinimapMode::parse("shape"), MinimapMode::Code);
         assert_eq!(Config::parse("font_smoothing = \"rgb\"\n").font_smoothing.as_deref(), Some("rgb"));
         assert_eq!(Config::parse("font_smoothing = auto\n").font_smoothing, None);
         assert_eq!(Config::parse("ui_density = \"large\"\n").ui_density, UiDensity::Large);

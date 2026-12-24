@@ -551,3 +551,12 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 - **文案与讲解清理**：源码注释和 `docs/CODE_WALKTHROUGH*.md` 中内部 Wave 1–4 / 底座分支 / 完整分支叙述改为版本化表述（保持行号不变以维持导读链接）；`brand.rs` 补顶部中文模块导读；导读统计改为“53 个 `.rs` 约 1,000 行中文注释，所有生产文件第一屏有中文 `//!` 导读”；更新 Q20/质量表为当前版本描述。
 - **版本发布**：`Cargo.toml` / `Cargo.lock` 五个 crate → 0.6.1；`.release-trigger` 更新触发便携包发布；`CHANGELOG.md` 转入 v0.6.1（2026-12-23）条目；`release-notes/v0.6.1.md` 补充「代码导读与注释」亮点；双语 README 校验示例文件名更新为 0.6.1；发布由 `release-portable.yml` 自动从 `release-notes/v0.6.1.md` 生成双语正文并读取 Cargo 版本号。
 - **验证**：本地 193 个单元测试、关键冒烟（配置往返、跨文件替换、Vim 块插入）通过；推送 `main` / `v0.3-refactor` 后 CI 与 Release 待确认。
+
+
+### 第五十二批：v0.6.1 后交互打磨（粘性滚动、Markdown/LaTeX/Mermaid、小地图与悬停预览）
+
+- **粘性滚动融合**：`sticky_scroll` 宽度改为编辑区宽度（避开小地图），背景改用 `p.bg`、等宽字体、按标题缩进偏移、细线底边与左侧细强调条，去掉割裂的 `›` 图标；`views/mod.rs` 传入 `editor_w - 74`。
+- **Markdown 复杂格式修复**：`liditor_core::text::markdown_sections`/`section_at` 重写为围栏（反引号/波浪线）感知的 ATX 标题扫描，跳过代码块内 `#` 注释与 `#include`/`#hashtag` 非标题行；含引用链接/脚注定义的文档保持单段以保证定义跨全文解析。新增 core 单测。
+- **LaTeX 渲染唤醒**：`App` 新增 `math_client: rune_kit::math::Client`，`setup` 注册 waker，`poll` 预览可见时 `hold()` 并 `changed()` 唤醒重绘，修复公式后台渲染完成后界面不刷新的问题。
+- **小地图升级**：新增 `liditor-editor::minimap` 纯模块（按高度预算采样行、统计缩进/可见列、合并语法 token 片段，带 4 条单测）；`views/editor.rs::minimap` 用语法色板画 `Code` 模式代码轮廓或 `Bars` 模式粗横条，光标行 accent 标记、悬停竖线标记；新增 `MinimapMode` 配置（默认 `code`，支持 `minimap_mode = "code" | "bars"`）、设置页分段控件与 i18n；`minimap_preview` 悬停显示目标行 + 上下文 9 行卡片并定位在编辑区右侧。
+- **测试**：全量单测 198 项通过（core 73 / editor 25 / lsp 24 / ui 11 / app 65）；冒烟新增 5 条（小地图悬停预览与默认代码轮廓、bars 配置、设置切换持久化、复杂 Markdown 围栏/公式/Mermaid 保持 3 节、编辑后新输入 LaTeX 自动唤醒渲染）；`--only=minimap` 5/5、sticky 2/2、complex markdown 1/1、edited markdown 1/1、`layout.py` 6/6 均通过；README 双语功能/配置与 CHANGELOG Unreleased 同步。未发版、未改版本号（保持 0.6.1）。

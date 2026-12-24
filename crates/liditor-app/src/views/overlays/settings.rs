@@ -1027,7 +1027,7 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme, view_w: f32, view_h: f32) 
     let show_view = hit(
         SettingsCat::Editor,
         &[
-            "settings.show_minimap", "minimap", "小地图", "地图", "settings.indent_guides", "guides", "参考线",
+            "settings.show_minimap", "minimap", "小地图", "地图", "settings.minimap_mode", "minimap_mode", "小地图样式", "代码轮廓", "粗横条", "bars", "code shape", "settings.indent_guides", "guides", "参考线",
             "settings.show_whitespace", "whitespace", "空白",
         ],
     );
@@ -1208,8 +1208,33 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme, view_w: f32, view_h: f32) 
             s.config.show_minimap,
             &|s: &mut App| {
                 s.config.show_minimap = !s.config.show_minimap;
+                s.minimap_hover = None;
                 s.persist("show_minimap", if s.config.show_minimap { "true" } else { "false" });
             },
+        ));
+        view_rows.push(row_with(
+            s.t("settings.minimap_mode").to_string(),
+            s.t("settings.minimap_style_desc").to_string(),
+            segmented(vec![
+                (
+                    "set-minimap-bars".to_string(),
+                    s.t("settings.minimap_bars").to_string(),
+                    s.config.minimap_mode == liditor_core::config::MinimapMode::Bars,
+                    Box::new(|s: &mut App| {
+                        s.config.minimap_mode = liditor_core::config::MinimapMode::Bars;
+                        s.persist("minimap_mode", "bars");
+                    }),
+                ),
+                (
+                    "set-minimap-code".to_string(),
+                    s.t("settings.minimap_code").to_string(),
+                    s.config.minimap_mode == liditor_core::config::MinimapMode::Code,
+                    Box::new(|s: &mut App| {
+                        s.config.minimap_mode = liditor_core::config::MinimapMode::Code;
+                        s.persist("minimap_mode", "code");
+                    }),
+                ),
+            ]),
         ));
     }
     if let Some(sec) = section(s.t("settings.display_section").to_string(), String::new(), view_rows) {

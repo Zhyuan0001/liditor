@@ -351,6 +351,10 @@ pub(crate) struct App {
     pub editor_scroll: std::rc::Rc<std::cell::Cell<f32>>,
     /// Fold-header model lines currently pinned by sticky scroll.
     pub sticky_headers: std::cell::RefCell<Vec<u32>>,
+    /// Model line hovered on the minimap, shown as a code preview card beside it.
+    pub minimap_hover: Option<usize>,
+    /// Background LaTeX math renderer client: its waker wakes the UI when a formula finishes.
+    pub math_client: rune_kit::math::Client,
     pub preview_text: String,
     pub preview_blocks: Vec<String>,
     pub preview_doc: usize,
@@ -1307,6 +1311,8 @@ pub(crate) fn init() -> App {
         minimap_height_frac: rune::Live::new(1.0),
         editor_scroll: std::rc::Rc::new(std::cell::Cell::new(0.0)),
         sticky_headers: std::cell::RefCell::new(Vec::new()),
+        minimap_hover: None,
+        math_client: rune_kit::math::Client::default(),
         preview_text: String::new(),
         preview_blocks: Vec::new(),
         preview_doc: usize::MAX,
@@ -1512,6 +1518,7 @@ pub(crate) fn setup(s: &mut App, wake: Waker) {
     });
     s.bg_cache = Some(rune::ImageCache::new(wake.clone()));
     s.reload_background_image();
+    s.math_client.set_waker(wake.clone());
     s.wake = Some(wake);
     s.ensure_lsp();
 }
@@ -1565,6 +1572,7 @@ impl App {
     pub(crate) fn after_activate(&mut self) {
         self.selection_history.clear();
         self.pending_selection = None;
+        self.minimap_hover = None;
         self.sync_preview();
         self.refresh_outline();
         self.ensure_lsp();
@@ -2411,6 +2419,12 @@ pub(crate) fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
             }
         }
     }
+    if s.md_mode.previews() {
+        s.math_client.hold();
+    } else {
+        s.math_client.rest();
+    }
+    changed |= s.math_client.changed();
     mark!("preview");
     s.ensure_lsp();
     changed |= s.pump_lsp(t);

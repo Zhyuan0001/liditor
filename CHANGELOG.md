@@ -16,6 +16,22 @@ Every released version lists concise **English** highlights first, followed by *
 
 ---
 
+## Unreleased / 未发布
+
+**English**
+
+- Sticky Scroll rows now match the editor background, monospace typography and header indentation, and stay within the editor width so the minimap remains visible.
+- Markdown preview: section splitting only uses real ATX headings outside fenced code blocks and keeps reference-definition documents whole; background LaTeX renders wake the UI immediately so complex Markdown, Mermaid and math stay intact.
+- Minimap: syntax-coloured code-shape rendering by default with an optional coarse Bars mode (`minimap_mode = "code" | "bars"` under Settings → Display) and a hover code-preview card highlighting the target line.
+
+**简体中文**
+
+- 吸顶作用域头改为与编辑区统一的背景、等宽字体和标题缩进，并限定在编辑区宽度内，不再盖住小地图。
+- Markdown 预览分节只按围栏代码块之外的真实 ATX 标题切分，带引用定义的文档保持整段；后台 LaTeX 渲染完成后主动唤醒界面重绘，复杂 Markdown、Mermaid 与公式不再被切坏或停住。
+- 小地图默认按语法着色复现代码轮廓，可在 设置 → 显示 / `minimap_mode` 切换粗横条；鼠标悬停显示附近代码预览卡片并高亮目标行。
+
+---
+
 ## v0.6.1 — 2026-12-23
 
 [GitHub Release](https://github.com/Zhyuan0001/liditor/releases/tag/v0.6.1) · Licence: **MITNC-1.0** · Archives: `liditor-0.6.1-*`

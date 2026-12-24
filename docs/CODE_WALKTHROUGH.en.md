@@ -298,7 +298,7 @@ Commands decompose into three orthogonal parts: count × operator (`d`/`c`/`y`) 
 
 ### Q20. How do you verify changes don't break functionality? What is the testing setup?
 
-Three quality gates: (1) **193** Rust unit tests across 5 crates covering encoding/BOM/EOL, comment-preserving TOML, byte↔UTF-16 math, LSP URI/edit ordering, Vim ranges, LCS patches, plus regression tests for large-pipe deadlock prevention, process timeout kill, formatter CRLF/caret preservation and UTF-8 boundary clamping; (2) `tests/smoke.py` headless UI smoke tests driving a real window via synthetic input; (3) dual-platform CI on Linux and Windows (`build.yml`), including a live `pyright` F12 definition test on Linux. All five crates pass their unit tests, and both Linux and Windows CI are green.
+Three quality gates: (1) **198** Rust unit tests across 5 crates covering encoding/BOM/EOL, comment-preserving TOML, byte↔UTF-16 math, LSP URI/edit ordering, Vim ranges, LCS patches, plus regression tests for large-pipe deadlock prevention, process timeout kill, formatter CRLF/caret preservation and UTF-8 boundary clamping; (2) `tests/smoke.py` headless UI smoke tests driving a real window via synthetic input; (3) dual-platform CI on Linux and Windows (`build.yml`), including a live `pyright` F12 definition test on Linux. All five crates pass their unit tests, and both Linux and Windows CI are green.
 
 
 ### Q21. Why can formatting a large file with an external formatter deadlock the UI, and how is it prevented?
@@ -319,7 +319,7 @@ Closing on engineering rigor helps show this is a maintainable project, not a on
 
 | Quality dimension | How Liditor handles it | Command / location |
 | --- | --- | --- |
-| Rust unit tests | **193 `#[test]` functions** across the 5 workspace crates (all passing via `cargo test --workspace` on this branch): encoding/EOL/BOM round-trips, TOML comment preservation, UTF-8/UTF-16 offsets, LSP URIs and edit ordering, Vim block-insert undo, LCS partial-staging patches, plus child-process pipe/timeout, formatter EOL/caret and UTF-8 boundary safety | `cargo test --workspace --offline` |
+| Rust unit tests | **198 `#[test]` functions** across the 5 workspace crates (all passing via `cargo test --workspace` on this branch): encoding/EOL/BOM round-trips, TOML comment preservation, UTF-8/UTF-16 offsets, LSP URIs and edit ordering, Vim block-insert undo, LCS partial-staging patches, plus child-process pipe/timeout, formatter EOL/caret and UTF-8 boundary safety | `cargo test --workspace --offline` |
 | Testable pure-function design | Error-prone string/encoding/offset/patch logic is extracted into pure functions in `liditor-core` and free functions in `git.rs`/`lsp_ops.rs`, testable headlessly in seconds | [`decode`](../crates/liditor-core/src/encoding.rs#L117), [`partial_hunk_patch`](../crates/liditor-app/src/git.rs#L471), [`plan_completion_edit`](../crates/liditor-app/src/lsp_ops.rs#L2151) |
 | Headless UI smoke tests | `tests/smoke.py` launches the real binary window in a headless environment and simulates key/mouse/menu input (including a fake LSP harness `fake_lsp.py` and live LSP smoke cases) | `python3 tests/smoke.py target/debug/liditor --fast` (scripts in `tests/`) |
 | Cross-platform CI | GitHub Actions `build.yml` runs on Linux (including a live `pyright` F12 definition test) and Windows (`cargo test --workspace`) | `.github/workflows/build.yml` |

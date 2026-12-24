@@ -299,7 +299,7 @@ Git 本身有 `git apply --cached` 能把补丁只写进暂存区（index）而�
 
 ### Q20. 你们怎么证明改动没有破坏功能？测试体系是什么样的？
 
-三层质量门：① Rust 单元测试（5 个 crate 共 **193** 个 `#[test]`，覆盖编码/BOM/EOL、TOML 注释保留、字节↔UTF-16 换算、LSP URI/编辑顺序、Vim 区间、LCS 补丁，以及大文件双管道防死锁、子进程超时强杀、格式化 CRLF/光标保护、UTF-8 字符边界夹紧等回归用例）；② `tests/smoke.py` 无头 UI 冒烟测试（模拟按键/点击验证真实窗口状态）；③ CI 跑 Linux + Windows 双平台（`build.yml`），Linux 上还专门跑一条真实 pyright 服务器的 F12 跳定义 live 测试。Linux + Windows 双平台 CI 全绿。
+三层质量门：① Rust 单元测试（5 个 crate 共 **198** 个 `#[test]`，覆盖编码/BOM/EOL、TOML 注释保留、字节↔UTF-16 换算、LSP URI/编辑顺序、Vim 区间、LCS 补丁，以及大文件双管道防死锁、子进程超时强杀、格式化 CRLF/光标保护、UTF-8 字符边界夹紧等回归用例）；② `tests/smoke.py` 无头 UI 冒烟测试（模拟按键/点击验证真实窗口状态）；③ CI 跑 Linux + Windows 双平台（`build.yml`），Linux 上还专门跑一条真实 pyright 服务器的 F12 跳定义 live 测试。Linux + Windows 双平台 CI 全绿。
 
 
 ### Q21. 外部格式化器处理大文件时为什么会「管道死锁」冻住界面？你是怎么解决的？
@@ -320,7 +320,7 @@ Liditor 在 [`run_command_with_timeout`](../crates/liditor-core/src/process.rs#L
 
 | 质量维度 | 本仓库做法与规模 | 验证命令 / 位置 |
 | --- | --- | --- |
-| Rust 单元测试 | workspace 5 个 crate 共 **193 个 `#[test]`**（本分支实测 `cargo test --workspace` 全通过）：覆盖编码/EOL/BOM 往返、TOML 注释保留、UTF-8/UTF-16 换算、LSP URI 与编辑顺序、Vim 块插入撤销、LCS 部分暂存补丁，以及外部进程通信/超时、格式化 EOL 与光标、UTF-8 边界安全 | `cargo test --workspace --offline` |
+| Rust 单元测试 | workspace 5 个 crate 共 **198 个 `#[test]`**（本分支实测 `cargo test --workspace` 全通过）：覆盖编码/EOL/BOM 往返、TOML 注释保留、UTF-8/UTF-16 换算、LSP URI 与编辑顺序、Vim 块插入撤销、LCS 部分暂存补丁，以及外部进程通信/超时、格式化 EOL 与光标、UTF-8 边界安全 | `cargo test --workspace --offline` |
 | 纯函数单元测试可测性 | 把易错的字符串/编码/偏移/补丁计算抽成不依赖 `App` 的纯函数放在 `liditor-core` 和 `git.rs`/`lsp_ops.rs` 自由函数里，秒级无窗口跑测试 | [`decode`](../crates/liditor-core/src/encoding.rs#L117)、[`partial_hunk_patch`](../crates/liditor-app/src/git.rs#L471)、[`plan_completion_edit`](../crates/liditor-app/src/lsp_ops.rs#L2151) |
 | 无头 UI 冒烟测试 | `tests/smoke.py` 启动真实二进制窗口，在无显示环境下模拟按键/鼠标/菜单点击验证行为（含真实 LSP 集成冒烟与假 LSP 脚本 `fake_lsp.py`） | `python3 tests/smoke.py target/debug/liditor --fast`（脚本在仓库 `tests/` 目录） |
 | 跨平台 CI | GitHub Actions `build.yml` 在 Linux（含真实 `pyright` F12 跳定义 live 测试）和 Windows（`cargo test --workspace`）双平台跑测试 | `.github/workflows/build.yml`（仓库内直接查看） |
