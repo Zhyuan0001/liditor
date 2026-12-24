@@ -8,7 +8,7 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use liditor_core::config::{AutoSaveMode, ColorMode, Config, Language, ThemeChoice};
 use liditor_core::encoding::{self, TextEncoding};
@@ -2397,20 +2397,23 @@ pub(crate) fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
         s.save_session();
     }
     mark!("disk");
-    // Markdown 预览节流：每 0.18 秒最多检查一次，而且只有文本真的变了或标了 `preview_dirty` 才重新分块解析 `markdown_sections`，打字过程中不会每个按键都重排整篇预览。
-    // Preview: one comparison per 0.18 s when visible; rebuild only when the text moved.
+    // Markdown 预览节流 + 尾部防抖唤醒：0.18 秒窗口内最多重建一次；窗口内到达的最后改动通过 `wake_after` 定时唤醒补齐，打字停止后绝不丢尾帧。
+    // Preview throttle with trailing-edge wake: rebuild at most every 0.18 s, and schedule a timer wake for edits inside the window.
     if s.preview_doc != s.active {
         s.sync_preview();
         changed = true;
-    } else if s.md_mode.previews() && t - s.preview_at > 0.18 {
-        s.preview_at = t;
+    } else if s.md_mode.previews() {
         let stale = s.docs.get(s.active).map(|d| d.edit.text != s.preview_text).unwrap_or(false);
-        if stale || s.preview_dirty {
+        let (rebuild, wake_in) = preview_debounce(t, s.preview_at, stale, s.preview_dirty);
+        if rebuild {
+            s.preview_at = t;
             let text = s.docs.get(s.active).map(|d| d.edit.text.clone()).unwrap_or_default();
             s.preview_text = text.clone();
             s.preview_blocks = markdown_sections(&text).into_iter().map(|(_, c)| c).collect();
             s.preview_dirty = false;
             changed = true;
+        } else if let Some(rem) = wake_in {
+            tx.wake_after(Duration::from_secs_f64(rem));
         }
     }
     if s.md_mode.previews() {
@@ -2816,5 +2819,63 @@ mod config_override_tests {
 
         drop(_guard);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+
+/// Markdown 预览节流判定（纯函数，便于单测）：返回 `(立即重建, 需要延迟唤醒的秒数)`。
+/// 编辑落在 180ms 节流窗口内时排一个尾部定时唤醒（剩余窗口 + 1ms 余量），这样用户停止输入后
+/// 哪怕再没有键盘/鼠标事件，预览也能在节流窗口结束时自动刷新到最终文本，绝不丢掉最后一帧。
+fn preview_debounce(t: f64, preview_at: f64, stale: bool, dirty: bool) -> (bool, Option<f64>) {
+    if !stale && !dirty {
+        return (false, None);
+    }
+    let since = t - preview_at;
+    if since > 0.18 {
+        (true, None)
+    } else {
+        (false, Some((0.18 - since).max(0.0) + 0.001))
+    }
+}
+
+#[cfg(test)]
+mod preview_debounce_tests {
+    use super::preview_debounce;
+
+    #[test]
+    fn clean_preview_neither_rebuilds_nor_wakes() {
+        assert_eq!(preview_debounce(10.0, 10.0, false, false), (false, None));
+        assert_eq!(preview_debounce(10.0, 0.0, false, false), (false, None));
+    }
+
+    #[test]
+    fn edit_inside_throttle_window_schedules_trailing_wake() {
+        let (rebuild, wake) = preview_debounce(2.05, 2.0, true, false);
+        assert!(!rebuild, "inside the throttle window we must not rebuild immediately");
+        let rem = wake.expect("trailing wake must be scheduled");
+        assert!((0.131 - rem).abs() < 1e-9, "wake delay should be remaining window + margin, got {rem}");
+    }
+
+    #[test]
+    fn edit_after_throttle_window_rebuilds_without_extra_wake() {
+        assert_eq!(preview_debounce(0.1801, 0.0, true, false), (true, None));
+        assert!(!preview_debounce(0.1799, 0.0, true, false).0);
+    }
+
+    #[test]
+    fn dirty_flag_alone_also_respects_trailing_edge() {
+        let (rebuild, wake) = preview_debounce(1.05, 1.0, false, true);
+        assert!(!rebuild);
+        assert!(wake.is_some());
+        assert_eq!(preview_debounce(1.5, 1.0, false, true), (true, None));
+    }
+
+    #[test]
+    fn future_clock_skew_still_schedules_bounded_wake() {
+        // If clock skew makes t slightly earlier than preview_at, delay stays positive and bounded.
+        let (rebuild, wake) = preview_debounce(0.9, 1.0, true, true);
+        assert!(!rebuild);
+        let rem = wake.unwrap();
+        assert!(rem.is_finite() && rem > 0.0);
     }
 }
