@@ -574,3 +574,9 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 - **SVG 图标集**：`liditor-ui/icons.rs` 新增 LAYERS、PALETTE、SLIDERS、MARKDOWN、KEYBOARD、INFO、USER、REPO、LICENSE、CPU、TAG、OPEN_FILE、GOTO_FILE、GOTO_LINE、COMMAND（16px 网格、1.4 描边、圆角端点）；空白编辑区改为大号 `brand_mark(108)` + Liditor 标题 + 带 SVG 图标的三个按钮；欢迎页动作与最近文件夹全部换成 SVG 图标并加版权/仓库页脚；设置标题用 30px `brand_mark`，分类导航改用 SVG 图标。
 - **关于面板**：App 新增 `about_open`，命令/帮助菜单打开 `about_view`（浮层 + 遮罩、Esc/关闭按钮关闭）；展示 92px 品牌图标、Liditor、版本徽标 v0.6.1、简介、开发者 Zhyuan0001、项目仓库 github.com/Zhyuan0001/liditor（复制按钮写剪贴板并弹 Toast）、许可证 MITNC-1.0、技术栈 Rust · Rune · wgpu、版权；设置左侧底部新增「关于 Liditor v0.6.1」入口。
 - **测试**：冒烟更新 about 弹窗、复制仓库地址、设置入口、Toast 关闭/自动消失（改用 Vim 切换命令触发）均通过；空白编辑区、启动页、设置页回归通过；截图复核空白页/关于/设置/欢迎页。
+
+### 第五十五批：云端审查问题修复（lsp.no_result 翻译与 demo.md 刷新）
+
+- **lsp.no_result**：`crates/liditor-ui/src/i18n.rs` 补 `("lsp.no_result", "无悬停信息", "No hover info")`；`lsp_ops.rs` 悬停测试补充空结果断言（使用翻译而非原始 key）；i18n 单测同步。
+- **demo.md**：根目录演示文档从旧的 “Rune Edit / LSP 故意不做” 更新为 Liditor 专属展示（能力表、Rust 代码块、Mermaid 架构图、LaTeX 公式、任务列表、项目仓库/许可/开发者信息）。
+- **云端建议保留项**：主动 Git 操作/外部格式化同步执行、Snippet 单停点保持现状，封板前不改架构。

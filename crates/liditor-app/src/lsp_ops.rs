@@ -2840,6 +2840,11 @@ mod lsp_context_and_edit_tests {
         app.pending_hover_req = Some(("python".into(), 21));
         app.handle_lsp_response("python", r(PendingKind::Hover, 21, json!({"contents": {"kind": "plaintext", "value": "other file"}}), Some("file:///other.py".into())), 1.2);
         assert_eq!(app.hover.as_ref().map(|h| h.text.as_str()), Some("fresh hover"));
+        // Empty hover result shows the translated notice, never the raw i18n key.
+        app.pending_hover_req = Some(("python".into(), 22));
+        app.handle_lsp_response("python", r(PendingKind::Hover, 22, json!(null), Some(uri_a.clone())), 1.3);
+        assert_eq!(app.note, app.t("lsp.no_result"));
+        assert_ne!(app.note, "lsp.no_result");
 
         // Signature help same protections.
         app.pending_signature_req = Some(("python".into(), 30));

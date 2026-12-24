@@ -660,6 +660,7 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
     ("lsp.no_symbols", "没有符号", "No symbols found"),
     ("lsp.requesting", "请求中…", "requesting…"),
     ("lsp.hover_loading", "正在获取悬停信息…", "Loading hover…"),
+    ("lsp.no_result", "无悬停信息", "No hover info"),
     ("lsp.peek_title", "定义预览", "Peek Definition"),
     ("lsp.detail", "详情", "Detail"),
     ("lsp.documentation", "文档", "Documentation"),
@@ -877,5 +878,7 @@ mod tests {
         assert_eq!(tr(Language::En, "save"), "Save");
         assert_eq!(tr(Language::Zh, "definitely.missing"), "definitely.missing");
         assert_eq!(fill("已替换 {n} 处", "n", "3"), "已替换 3 处");
+        assert_eq!(tr(Language::Zh, "lsp.no_result"), "无悬停信息");
+        assert_eq!(tr(Language::En, "lsp.no_result"), "No hover info");
     }
 }
