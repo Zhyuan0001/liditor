@@ -5,7 +5,7 @@
 //! 中文模块导读（设置中心面板 `settings_panel`：分类浏览/全局搜索所有偏好项，所有修改即时生效并无损写回 `config.toml`）：
 //! - 这个文件有 2000+ 行但**结构非常规整，完全不用逐行背**：`settings_panel` 开头定义了 4 个可复用的「行构件」闭包（`switch` 开关小滑块图形、`row_label` 标题+副标题说明、`row_toggle` 布尔开关行、`row_choice` 多选项切换行），后面按 `SettingsCat` 分类依次排列：外观 Appearance（主题/配色/毛玻璃/背景壁纸/界面密度）、编辑器 Editor（字号/tab 宽度/自动换行/自动保存/format on save）、文件与树 Files、键位 Keys、LSP、Markdown、关于 About。
 //! - 交互与持久化闭环（讲解设置系统看这里）：每个开关/按钮回调里改 `self.config.xxx` 内存字段（立刻重绘生效！）后调 `self.persist("key", value)` 写盘；`persist` 内部用 `liditor_core::config::save_value` **只替换 TOML 里对应键的那一行文本，绝不动其他行和用户手写的注释**——所以在设置面板里点点鼠标，打开 `config.toml` 能看到配置干干净净地实时更新且注释完好。
-//! - 文件后半的 `apply_glass_*` 六个滑块回调函数（2124 行往后）是**实时调参预览 + 防抖动写盘**的好例子：拖动滑块时每帧改 `config` 字段立即看到毛玻璃模糊度变化，同时把数值按精度四舍五入、夹在合法范围 `RANGE` 内，只有变化量超过 `1e-3` 才调 `persist` 写配置文件，避免滑块每 0.01 像素移动就狂写几十次硬盘。
+//! - 文件末尾的 `apply_*` 系列六个滑块回调函数（`apply_glass_blur` / `tint` / `highlight` / `ambient` 以及 `apply_sidebar_opacity` / `apply_background_dim`）是**实时调参预览 + 防抖动写盘**的好例子：拖动滑块时每帧改 `config` 字段立即看到毛玻璃模糊度变化，同时把数值按精度四舍五入、夹在合法范围 `RANGE` 内，只有变化量超过 `1e-3` 才调 `persist` 写配置文件，避免滑块每 0.01 像素移动就狂写几十次硬盘。
 
 use liditor_core::config::{ColorMode, Language, ThemeChoice};
 use liditor_ui::i18n::tr;
@@ -1284,7 +1284,7 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme, view_w: f32, view_h: f32) 
 
     if hit(
         SettingsCat::Markdown,
-        &["settings.markdown", "markdown", "md", "预览", "preview", "双栏", "split", "live", "预览编辑", "mermaid", "latex", "公式", "图表"],
+        &["settings.markdown", "markdown", "md", "预览", "preview", "双栏", "上下", "split", "live", "stack", "预览编辑", "mermaid", "latex", "公式", "图表"],
     ) {
         let mut rows: Vec<El> = Vec::new();
         let modes = MarkdownMode::ALL;
