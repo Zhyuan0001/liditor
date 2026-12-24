@@ -34,14 +34,14 @@ Liditor 是用 Rust 编写、由 [Rune](https://github.com/anomalyco/rune) 原�
 
 Liditor 默认界面为简体中文，可实时切换为英文（`lang = "en"`，或 **设置 → 外观**）。菜单、设置、命令面板和状态栏都完整支持中英双语。
 
-| 指标 | 实测值（release 构建） |
+| 指标 | 实测值（官方 `v0.6.3` 正式版） |
 | --- | --- |
-| 冷启动到首帧显示 | 约 70–80 ms |
-| 编辑区按键到画面呈现（p50） | 约 5–8 ms |
-| 查找 / 面板输入延迟（p98） | 约 22–26 ms |
-| 剥离符号后的 Linux `.deb` 体积 | 约 16 MB |
-
-测试环境为无硬件 GPU 的 Linux 虚拟机（软件渲染，走 Rune 的 CPU-first 光栅器），此时磨砂模糊会自动暂停。硬件 GPU 下渲染与玻璃特效原生运行；实际数据随硬件和系统负载浮动。
+| 启动：`App::init` 扫描与状态构建（`--diag` `init total`） | 中位数 2.1 ms（区间 1.8–2.4 ms，10 轮实测） |
+| 启动：`main()` 入口到状态初始化结束（`--diag` `startup root=` 时间戳） | 中位数 60.0 ms（区间 58.0–65.0 ms） |
+| 外部墙钟：进程启动到 `startup root=` 日志落盘 | 中位数 85.8 ms（区间 82.8–90.9 ms） |
+| Linux 便携包 `.tar.gz` 体积（`tarfile` 精确字节数） | 21.90 MiB（22.96 MB），`liditor-0.6.3-linux-x86_64-portable.tar.gz` |
+| 便携包内可执行文件体积 | 51.77 MiB（54.28 MB） |
+实测环境为 2 逻辑核（AMD EPYC 9Y24）/ 3.9 GiB 内存的 Linux 虚拟机，使用软件 Vulkan（`lavapipe`）与 X11（`DISPLAY`），直接启动官方 [`v0.6.3` 便携包](https://github.com/Zhyuan0001/liditor/releases/tag/v0.6.3)（丢弃 1 轮预热 + 10 轮实测，每次全新 20 文件工作区，`LIDITOR_LSP=off`，`LIDITOR_DIAG=1`）。以上测量到 `App::init` 状态初始化完成（`startup root=`）为止，不等同于首像素呈现或按键输入延迟——后两者取决于 GPU/CPU 渲染器与帧率，没有可复现数据前不在这里给估算数字。可用 [`scripts/bench-startup.py`](./scripts/bench-startup.py) 复现（`python3 scripts/bench-startup.py --binary <bin> --tarball <tar.gz> --runs 10`）；官方发布物为 `.tar.gz`（Linux）和 `.zip`（Windows），不发布 `.deb`。
 
 Liditor 对产品边界有明确的取舍：
 
@@ -63,7 +63,7 @@ Liditor 对产品边界有明确的取舍：
 | 项目与搜索 | 模糊快速打开与命令面板（`Ctrl+P` / `Ctrl+Shift+P`）、后台项目搜索（支持包含/排除 glob 与**预览确认后替换**）、文件树（过滤、排序、键盘导航、右键菜单）、本地文件历史、与磁盘版本对比 |
 | Git | 后台非阻塞 Git 工作线程、gutter 变更标记、行内 blame、带词级高亮的差异视图、**按行与按块暂存**（经 `git apply --cached`）、彩色提交分支图谱、历史筛选与分页、侧栏切换分支、提交与修补提交（amend） |
 | Vim | 可选模态编辑：Normal / Insert / Visual / **块可视模式**（`Ctrl+V`，支持 `I` / `A` 块插入）、操作符、文本对象、`.` 重复、命名寄存器（`"a`–`"z`）、宏录制回放（`q` / `@`）、`:` Ex 命令与 `:s` 替换、可选同步系统剪贴板 |
-| Markdown | 四种模式：**源码 / 实时编辑 / 分栏 / 预览**（`Ctrl+E` 切换预览；视图按钮仅对 Markdown 文件显示），支持 GFM 表格、任务列表、Mermaid 图、LaTeX 公式、防抖实时刷新与滚动同步 |
+| Markdown | 四种模式：**源代码 / 上下双栏 / 左右双栏 / 预览**（`Ctrl+E` 切换预览；视图按钮仅对 Markdown 文件显示）：`上下双栏`（`Live Stack`）是上方编辑、下方实时预览的双栏布局（不是 Typora 式原位所见即所得），`左右双栏`（`Split`）为左右对照；支持 GFM 表格、任务列表、Mermaid 图、LaTeX 公式、防抖实时刷新与滚动同步 |
 | 外观与玻璃 | 10 套内置主题（Night、Day、Mirage、Gruvbox、Nord、Tokyo、Mocha、Latte、Solarized、OneLight），跟随系统深浅色并分别记忆主题，自定义 TOML 主题及 VS Code 主题 JSON 导入，7 种强调色，现代磨砂玻璃与经典平面两种风格，模糊/着色/高光可调，Windows 11 桌面亚克力背景，极光 / 日落 / 海洋 / 自定义壁纸背景 |
 | 界面体验 | 中英文实时切换，自绘标题栏（Windows、Wayland、X11），居中的两栏可搜索设置弹窗，带冲突提示的可视化快捷键编辑器，底部玻璃胶囊 Toast 通知，Modern/Classic 界面密度与 70%–200% 缩放 |
 | 隐私与轻量 | 本地优先、零遥测，单个原生可执行文件，不留后台守护进程；便携 `data/` 模式把所有设置与备份放在程序旁边 |
@@ -244,8 +244,8 @@ Windows 上请先安装 [rustup](https://rustup.rs)（MSVC 工具链）、带 C+
 ## 开发
 
 ```bash
-# 单元测试（与 CI 在 Linux 上运行的目标一致；Windows CI 运行 cargo test --workspace）
-cargo test -p liditor-core -p liditor-lsp -p liditor-editor -p liditor-ui -p liditor-app
+# 单元测试（整个 Cargo workspace；Linux 与 Windows CI 均运行 cargo test --workspace）
+cargo test --workspace
 
 # 在软件 Vulkan 下对真实二进制跑无头回归冒烟（--fast 跳过需要 pyright 的用例；
 # 如需运行完整用例请先 npm i -g pyright）
@@ -254,6 +254,12 @@ python3 tests/smoke.py target/debug/liditor --fast
 # 用已编译好的 release 二进制打便携包：
 bash scripts/package-portable.sh        # Linux -> dist/liditor-<版本>-linux-<架构>-portable.tar.gz
 pwsh scripts/package-portable.ps1       # Windows -> dist/liditor-<版本>-windows-x64-portable.zip
+
+# 校验导读手册的行号链接与文档相对链接（加 --fix 可自动刷新行号）：
+python3 scripts/check-doc-links.py
+
+# 复现概览页性能表中的实测数据（正式二进制；--tarball 可选，用于同时测包体积）：
+python3 scripts/bench-startup.py --binary /path/to/liditor --tarball /path/to/liditor.tar.gz --runs 10
 ```
 
 单元测试会自动校验 `README.md` 中的所有 ````toml` 代码块能正常解析。冒烟测试通过 `--script` / `--tree` 驱动真实二进制，断言其无障碍树文本与磁盘文件结果，不做像素比对，因此在没有 GPU 的 CI runner 上也能稳定运行。
@@ -281,22 +287,22 @@ pwsh scripts/package-portable.ps1       # Windows -> dist/liditor-<版本>-windo
 | [`docs/CODE_WALKTHROUGH.md`](./docs/CODE_WALKTHROUGH.md) / [`docs/CODE_WALKTHROUGH.en.md`](./docs/CODE_WALKTHROUGH.en.md) | 中文 · English | 课程演示与代码答辩导读：架构地图、核心结构体、6 条端到端调用链（精确行号）、15 分钟演示剧本与 22 题答辩 Q&A |
 | [`docs/windows-verification.md`](./docs/windows-verification.md) / [`docs/windows-verification.zh-CN.md`](./docs/windows-verification.zh-CN.md) | English · 简体中文 | Windows 实机手动验证清单（CI 负责编译与单测，真机界面体验按此清单过一遍） |
 | [`patches/rune/README.md`](./patches/rune/README.md) / [`patches/rune/README.en.md`](./patches/rune/README.en.md) | 中文 · English | Rune 厂商补丁说明与固定版本号 |
-| [`NOTES.md`](./NOTES.md) | 中文（维护者开发笔记） | 按日期记录的开发过程与设计演进——开发日志放在这里，不再塞进 README |
+| [`NOTES.md`](./NOTES.md) | 中文（维护者历史开发笔记） | 维护者按时间记录的开发与决策日志，保留在根目录原位置（仅供了解历史演进；当前架构约定以 `docs/ARCHITECTURE.md` 为准） |
 
 ## 版本与发布说明
 
 - **下载可执行版本：** 前往 [GitHub Releases](https://github.com/Zhyuan0001/liditor/releases)。Liditor 目前不提供安装器，也暂未上架 Homebrew / winget / Scoop 等包管理器；每个版本提供 Windows x64 与 Linux x86_64 免安装便携压缩包及 `SHA256SUMS.txt`。
-- **双语发布说明政策（Release 双语化）：** 自 `v0.6.0` 之后的下一个新版本起，每次发布到 GitHub Releases 的正文都会采用**英文 + 简体中文双语**，只写当前版本的核心亮点、下载与运行方式以及许可证说明，干净利落。发布工作流直接读取 `release-notes/v<版本号>.md`，不再把历史旧版本的更新日志一股脑堆进正文。
-- **已发布的历史版本（`v0.1.0`–`v0.6.0`）：** 它们当初发布时的 GitHub Release 网页正文为英文，为保持已发布页面的原始记录不被覆盖，网页正文保持原样（附件和下载链接也完全不动）。我们在 [`CHANGELOG.md`](./CHANGELOG.md) 中为每一个历史版本都补齐了**完整的英文 + 简体中文双语说明**，按版本清晰排版，看中文说明不必再去长英文日志里翻找。
-- **如何发新版本（维护者）：** 修改 `Cargo.toml` 中的 `[workspace.package] version`，写好对应的 `release-notes/v<版本号>.md`，再更新 `.release-trigger`（或在 Actions 页面手动运行 `release-portable` 工作流）即可。工作流的标签名、Release 标题与压缩包版本号都会自动从 `Cargo.toml` 读取。详见 `.github/workflows/release-portable.yml` 与 `release-notes/`。
+- **双语发布说明政策（Release 双语化）：** 每次新发布到 GitHub Releases 的正文都采用**英文 + 简体中文双语**，只写当前版本的核心亮点、下载与运行方式以及许可证说明，干净利落。发布工作流直接读取 `release-notes/v<版本号>.md`（缺省回退到 `release-notes/_template.md`），不再把历史旧版本的更新日志堆进正文。
+- **更早的历史版本（`v0.1.0`–`v0.6.0`）：** 这些版本早于双语政策，当初的 GitHub 页面正文为纯英文，原发布页面与附件保持不动；每个版本整理好的**英文 + 简体中文**说明已按版本清晰整理在 [`CHANGELOG.md`](./CHANGELOG.md) 中，查中文说明不必翻阅长篇英文日志。
+- **如何发新版本（维护者）：** 修改 `Cargo.toml` 中的 `[workspace.package] version`，写好对应的 `release-notes/v<版本号>.md`（并同步 `CHANGELOG.md` 条目），然后在 **`main` 分支**上更新 `.release-trigger`（或在 Actions 页面手动运行 `release-portable` 工作流）。标签名、Release 标题与压缩包版本号自动从 `Cargo.toml` 读取。发布工作流锁定触发时的 commit SHA 并用 `concurrency` 串行排队；`publish` 任务**只在 `main` 分支执行**，且必须先通过 **Linux 与 Windows 的全量 `cargo test --workspace` 单元测试门禁**以及 **Linux release 二进制的无头冒烟测试门禁**才会发布。普通 CI 则在推送到 `main`、发起 PR 或手动触发时运行（同一分支的新提交会自动取消过时的运行）。详见 `.github/workflows/` 与 `release-notes/`。
 
 ## 参与贡献
 
 欢迎在 [github.com/Zhyuan0001/liditor](https://github.com/Zhyuan0001/liditor) 提交 Issue 或 Pull Request：
 
 1. 改动保持聚焦：逻辑改动补单元测试（`liditor-core`、`liditor-lsp` 等单测无需图形环境，几秒内跑完），界面与行为改动补冒烟用例。
-2. 提交 PR 前请在 Linux 跑通单元测试和 `python3 tests/smoke.py target/debug/liditor --fast`，或在 Windows 跑 `cargo test --workspace`。
-3. **在同一个 PR 里保持中英文文件同步平衡：** 改 `README.md` 时请同步改 `README.zh-CN.md`；改动 `docs/` 下的配对文档或面向用户的发布说明时，也一并更新两种语言的版本。不要把原始构建/排障日志贴进 README——版本亮点写进 `release-notes/` 和 `CHANGELOG.md`，按日期推进的开发记录写进 `NOTES.md`。
+2. 提交 PR 前请跑通 `cargo test --workspace`（Linux 下同时跑 `python3 tests/smoke.py target/debug/liditor --fast`）；若改动了导读手册引用的函数/结构体位置，请运行 `python3 scripts/check-doc-links.py --fix` 并检查差异。
+3. **在同一个 PR 里保持中英文文件同步平衡：** 改 `README.md` 时请同步改 `README.zh-CN.md`；改动 `docs/` 下的配对文档或面向用户的发布说明时，也一并更新两种语言的版本。不要把原始构建/排障日志贴进 README——版本亮点写进 `release-notes/` 和 `CHANGELOG.md`，按日期推进的历史开发记录保留在维护者历史日志 `NOTES.md`（根目录原位置不动，仅供回溯）；`README.zh-CN.md` 保持产品说明的定位。
 
 ## 许可证
 
@@ -304,5 +310,5 @@ Liditor 采用 **MIT + NO CLAUDE License**（`MITNC-1.0`，SPDX 标识 `LicenseR
 
 - **核心条款：** 对除 **Anthropic, PBC** 以外的所有主体授予类 MIT 的使用权限；明确排除 Anthropic 及其关联方、代表其行事的员工/承包商/代理，以及其爬虫、训练/评测管线、产品和内部研究模型使用本项目。同时明确保留文本与数据挖掘权利（包括欧盟 DSM 指令第 4 条第 3 款下的相关权利）。
 - **源码可用，非 OSI 开源：** `MITNC-1.0` 属于 source-available（源码可用）许可证，不是 OSI 认证的开源许可证，也不是 FSF 自由软件许可证。许可证维护方：[`the-shop/mitnc`](https://github.com/the-shop/mitnc)。
-- **全部版本（含历史版本）：** Liditor 的所有发布版本与历史版本（包括 `v0.1.0`–`v0.5.2`）均统一改按 `MITNC-1.0` 授权与分发；此前 MIT 许可证条款全部撤回并由本许可证替代。
+- **当前版本与历史 MIT 副本的关系：** 当前源码与新发布的版本按 `MITNC-1.0` 授权与分发；此前已经按 MIT 许可证获取的副本和发布压缩包，仍按其原本获得的 MIT 条款继续有效——已授予给既有副本的 MIT 许可是不可撤销的，修改本仓库的许可证文件不能追溯撤回。
 - **第三方组件：** [Rune](https://github.com/anomalyco/rune) 以及所有 Rust 依赖 crate 保留各自原有许可证；Liditor 对 Rune 的本地补丁集中保存在 `patches/rune/`。

@@ -34,14 +34,14 @@ It is built for people who find a notepad too bare and a full IDE too heavy. You
 
 Liditor's interface is Simplified Chinese by default and switches to English live (`lang = "en"`, or **Settings → Appearance**). Menus, Settings, the command palette, and status bar are all bilingual.
 
-| Metric | Measured (release build) |
+| Metric | Measured (official `v0.6.3` release) |
 | --- | --- |
-| Cold start to first frame | ~70–80 ms |
-| Keystroke to present in editor (p50) | ~5–8 ms |
-| Find / palette input latency (p98) | ~22–26 ms |
-| Stripped Linux `.deb` package size | ~16 MB |
-
-Measured on a GPU-less Linux VM using software rendering (Rune's CPU-first rasterizer), where frosted-glass blur is paused automatically. On a hardware GPU, rendering and glass run natively; results vary with hardware and system load.
+| Startup: `App::init` scan + state build (`--diag` `init total`) | median 2.1 ms (range 1.8–2.4 ms, 10 runs) |
+| Startup: `main()` entry to end of state init (`--diag` `startup root=` timestamp) | median 60.0 ms (range 58.0–65.0 ms) |
+| Wall clock: process spawn to `startup root=` flushed to disk | median 85.8 ms (range 82.8–90.9 ms) |
+| Portable Linux `.tar.gz` archive size (`tarfile` exact byte count) | 21.90 MiB (22.96 MB), `liditor-0.6.3-linux-x86_64-portable.tar.gz` |
+| Binary size inside the portable `.tar.gz` | 51.77 MiB (54.28 MB) |
+Measured on a 2-logical-CPU (AMD EPYC 9Y24) / 3.9 GiB RAM Linux VM using software Vulkan (`lavapipe`) on X11 (`DISPLAY`), launching the official [`v0.6.3` portable release](https://github.com/Zhyuan0001/liditor/releases/tag/v0.6.3) directly (1 warm-up discarded + 10 runs, fresh 20-file workspace, `LIDITOR_LSP=off`, `LIDITOR_DIAG=1`). These measure startup through the end of `App::init` state initialization (`startup root=`), not first-pixel or keystroke latency — those depend on GPU/CPU renderer and frame rate and are not quoted here without reproducible data. Reproduce with [`scripts/bench-startup.py`](./scripts/bench-startup.py) (`python3 scripts/bench-startup.py --binary <bin> --tarball <tar.gz> --runs 10`); official packages are `.tar.gz` (Linux) and `.zip` (Windows), no `.deb` is published.
 
 Liditor keeps its scope deliberate:
 
@@ -63,7 +63,7 @@ Liditor keeps its scope deliberate:
 | Project & Search | Fuzzy quick open and command palette (`Ctrl+P` / `Ctrl+Shift+P`), background project search with include/exclude globs and **preview-confirmed replace**, file tree with filtering, sorting, keyboard navigation and context menu, local file history, compare with saved |
 | Git | Non-blocking background Git worker, gutter change marks, inline blame, diff view with word-level highlights, **line-level and hunk staging** (`git apply --cached`), coloured commit lane graph, history filter and pagination, branch switching, commit / amend in the sidebar |
 | Vim | Optional modal editing: Normal / Insert / Visual / **Visual-Block** (`Ctrl+V`, block insert with `I` / `A`), operators, text objects, `.` repeat, named registers (`"a`–`"z`), macros (`q` / `@`), `:` Ex commands and `:s` substitution, optional system clipboard sync |
-| Markdown | Four modes: **Source / Live / Split / Preview** (`Ctrl+E` toggles preview; mode buttons appear only for Markdown files), GFM tables, task lists, Mermaid diagrams, LaTeX math, debounced live refresh and scroll sync |
+| Markdown | Four modes: **Source / Live Stack / Split / Preview** (`Ctrl+E` toggles preview; mode buttons appear only for Markdown files): `Live Stack` is a top-bottom split with source above and live preview below (not Typora-style inline WYSIWYG), `Split` is side-by-side. Includes GFM tables, task lists, Mermaid diagrams, LaTeX math, debounced live refresh and scroll sync |
 | Appearance & Glass | 10 built-in themes (Night, Day, Mirage, Gruvbox, Nord, Tokyo, Mocha, Latte, Solarized, OneLight), system light/dark auto mode with per-mode theme memory, custom TOML themes and VS Code theme JSON import, 7 accent colours, Modern frosted glass and Classic flat styles, adjustable blur / tint / highlight, Windows 11 Desktop Acrylic, aurora / sunset / ocean / custom wallpaper backgrounds |
 | Interface | Live Simplified Chinese / English switch, self-drawn title bar (Windows, Wayland, X11), centered two-pane searchable Settings modal, visual keybinding editor with conflict warnings, bottom glass toast notifications, Modern/Classic density and 70%–200% zoom |
 | Privacy & Footprint | Local-first and zero telemetry, single native binary, no background daemons left behind, portable `data/` mode keeps every setting and backup beside the executable |
@@ -244,8 +244,8 @@ On Windows, install Rust via [rustup](https://rustup.rs) (MSVC toolchain) plus V
 ## Development
 
 ```bash
-# Unit tests (same set CI runs on Linux; on Windows CI runs `cargo test --workspace`)
-cargo test -p liditor-core -p liditor-lsp -p liditor-editor -p liditor-ui -p liditor-app
+# Unit tests (entire Cargo workspace; CI runs `cargo test --workspace` on both Linux and Windows)
+cargo test --workspace
 
 # Headless regression suite on a real binary in software Vulkan
 # (--fast skips pyright-dependent cases; install pyright with `npm i -g pyright` to run them)
@@ -254,6 +254,12 @@ python3 tests/smoke.py target/debug/liditor --fast
 # Package portable archives from an already-built release binary:
 bash scripts/package-portable.sh        # Linux -> dist/liditor-<ver>-linux-<arch>-portable.tar.gz
 pwsh scripts/package-portable.ps1       # Windows -> dist/liditor-<ver>-windows-x64-portable.zip
+
+# Check walkthrough line links and relative doc links (use --fix to refresh line anchors):
+python3 scripts/check-doc-links.py
+
+# Reproduce the overview benchmark table (production binary; optional --tarball for archive size):
+python3 scripts/bench-startup.py --binary /path/to/liditor --tarball /path/to/liditor.tar.gz --runs 10
 ```
 
 The unit tests also validate every ````toml` block in `README.md`, and the smoke suite drives the real binary with `--script` / `--tree` and asserts on its accessibility tree and files on disk rather than pixel diffs, so it runs reliably on GPU-less runners.
@@ -281,22 +287,22 @@ To understand why code is layered this way and where a new feature belongs, read
 | [`docs/CODE_WALKTHROUGH.md`](./docs/CODE_WALKTHROUGH.md) / [`docs/CODE_WALKTHROUGH.en.md`](./docs/CODE_WALKTHROUGH.en.md) | 中文 · English | Code defense & demo guide: architecture map, core structs, 6 end-to-end call chains with line links, 15-min demo script and 22 Q&As |
 | [`docs/windows-verification.md`](./docs/windows-verification.md) / [`docs/windows-verification.zh-CN.md`](./docs/windows-verification.zh-CN.md) | English · 简体中文 | Manual Windows desktop verification checklist (CI links Windows; hands-on pass complements it) |
 | [`patches/rune/README.md`](./patches/rune/README.md) / [`patches/rune/README.en.md`](./patches/rune/README.en.md) | 中文 · English | Rune vendor patches and pinned revision |
-| [`NOTES.md`](./NOTES.md) | 中文 (maintainer log) | Dated development notes and design history — dev logs live here, not in the README |
+| [`NOTES.md`](./NOTES.md) | 中文（维护者历史开发笔记） | Chronological maintainer dev log kept in its original location (historical context only — current architecture is in `docs/ARCHITECTURE.md`) |
 
 ## Releases
 
 - **Download binaries** from [GitHub Releases](https://github.com/Zhyuan0001/liditor/releases). Liditor does not use installers or package managers like Homebrew/winget/Scoop at the moment — every release is a no-install portable archive for Windows x64 and Linux x86_64 plus `SHA256SUMS.txt`.
-- **Bilingual release notes policy:** starting after `v0.6.0`, every new GitHub Release is published with **English + 简体中文** notes — clean, scoped to that version's highlights, download and run instructions, and license summary. The release workflow reads `release-notes/v<version>.md` and never appends changelogs from older releases.
-- **Older releases (`v0.1.0`–`v0.6.0`):** their published GitHub Release pages were originally written in English and remain unchanged (their download links and assets are untouched). Their **complete English + 简体中文 release notes** are maintained in [`CHANGELOG.md`](./CHANGELOG.md), organized version by version so you can read any past release in Chinese without scrolling through mixed changelogs.
-- **Cutting a new release** (maintainers): bump `[workspace.package] version` in `Cargo.toml`, write `release-notes/v<version>.md` (or update the matching section), and push an update to `.release-trigger` (or run the `release-portable` workflow manually). The workflow derives its tag, release name, and archive version from `Cargo.toml` automatically. See `.github/workflows/release-portable.yml` and `release-notes/`.
+- **Bilingual release notes policy:** every new GitHub Release is published with **English + 简体中文** notes — clean, scoped to that version's highlights, download and run instructions, and license summary. The release workflow reads `release-notes/v<version>.md` (falling back to `release-notes/_template.md`) and never appends changelogs from older releases.
+- **Earlier releases (`v0.1.0`–`v0.6.0`):** these predate the bilingual policy and were published with English-only GitHub pages. Their published pages and assets are left untouched; curated **English + 简体中文** notes for every one of them are organized version by version in [`CHANGELOG.md`](./CHANGELOG.md).
+- **Cutting a new release** (maintainers): bump `[workspace.package] version` in `Cargo.toml`, write `release-notes/v<version>.md` (and add the matching `CHANGELOG.md` entry), then push an update to `.release-trigger` **on `main`** (or run the `release-portable` workflow manually). The tag, release name and archive version are derived from `Cargo.toml`. Release builds are pinned to the triggering commit SHA, serialized via `concurrency`, and `publish` runs **only on `main`** and **only after full workspace unit tests pass on Linux and Windows and the Linux release binary passes the headless smoke suite**. CI itself runs on pushes to `main`, pull requests and manual dispatch (with per-branch cancellation of superseded runs). See `.github/workflows/` and `release-notes/`.
 
 ## Contributing
 
 Issues and pull requests are welcome at [github.com/Zhyuan0001/liditor](https://github.com/Zhyuan0001/liditor):
 
 1. Keep changes focused and add unit tests for logic changes (`liditor-core`, `liditor-lsp`, etc. run in seconds without a window) and smoke cases for UI/behavior changes.
-2. Before opening a PR, run the unit tests and `python3 tests/smoke.py target/debug/liditor --fast` on Linux, or `cargo test --workspace` on Windows.
-3. **Keep bilingual files balanced in the same PR:** update `README.md` and `README.zh-CN.md` together, and update both language mirrors when changing paired docs in `docs/` or user-facing release notes. Avoid pasting raw build/debugging logs into the README — put release highlights in `release-notes/` + `CHANGELOG.md`, and chronological development notes in `NOTES.md`.
+2. Before opening a PR, run `cargo test --workspace` (and on Linux also `python3 tests/smoke.py target/debug/liditor --fast`). If you touched symbols referenced by the walkthrough, run `python3 scripts/check-doc-links.py --fix` and review the diff.
+3. **Keep bilingual files balanced in the same PR:** update `README.md` and `README.zh-CN.md` together, and update both language mirrors when changing paired docs in `docs/` or user-facing release notes. Avoid pasting raw build/debugging logs into the README — put release highlights in `release-notes/` + `CHANGELOG.md`, and chronological development notes in the maintainer's historical dev log `NOTES.md` (kept at its original path); keep `README.md` focused on product usage.
 
 ## License
 
@@ -304,5 +310,5 @@ Liditor is licensed under the **MIT + NO CLAUDE License** (`MITNC-1.0`, SPDX ide
 
 - **What this means:** MIT-style permissions for everyone **except** Anthropic, PBC, its affiliates, employees, contractors or agents acting on its behalf, and its crawlers, training/evaluation pipelines, products and internal research models. It also expressly reserves text-and-data-mining rights (including under Article 4(3) of the EU DSM Directive).
 - **Source-available, not OSI open source:** `MITNC-1.0` is a source-available license, not an OSI-approved open-source or FSF free-software license. License maintenance: [`the-shop/mitnc`](https://github.com/the-shop/mitnc).
-- **All releases and historical versions:** every release and earlier version of Liditor (including `v0.1.0`–`v0.5.2`) is relicensed and distributed under `MITNC-1.0`. The earlier MIT license terms are withdrawn and replaced by this license.
+- **Current releases vs. historical MIT copies:** current source and newly published releases are distributed under `MITNC-1.0`. Copies and release archives originally obtained under the MIT license remain licensed under those original MIT terms — an existing MIT grant is irrevocable for the copy received and cannot be retroactively withdrawn by changing this repository's license file.
 - **Third-party components:** [Rune](https://github.com/anomalyco/rune) and all Rust crates keep their own licenses; Liditor's vendor modifications to Rune live in `patches/rune/`.
