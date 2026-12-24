@@ -15,6 +15,7 @@ Liditor 以路径依赖使用同级 `../rune` 检出。对 Rune 的最小改动�
 | `0005-code-editor-seamless-gutter.patch` | `rune-kit::CodeEditor` 的 gutter 去掉独立底色 `layer_01` 与右侧竖分隔线，行号区与编辑区同底色、无接缝（VS Code/Winc 风格）；活动行高亮仍覆盖两侧。 |
 | `0006-code-editor-scroll-offset-callback.patch` | `rune-kit::CodeEditor` 新增 `on_vertical_scroll(|offset, max, viewport|)`：把内部滚动视口的位置通过 `on_scroll_offset` 报告给应用（用于编辑器右侧小地图的视口指示器，不触发 view 重建）。 |
 | `0007-syntax-token-kind-mapping.patch` | 修正 `rune-kit::syntax` 的 token→`Syntax` 映射：`boolean`/`label`/`variable.special` 归入 `Keyword`，`namespace`/`variant` 归入 `Type`，`string.escape`/`string.special` 留在 `String`，`constant` 归入 `Attribute`（主题的 `constant` 角色），不再一律当作 `Number`；Liditor 的 `SyntaxTheme` 映射随之使用这些角色。 |
+| `0008-math-warmup-and-transient-retry.patch` | 修复数学沙箱冷启动偶发失败被永久缓存 `Failed` 的问题：`rune-math` worker 在收第一个任务前先预热 guest 实例与字体光栅缓存（避免首条公式承担 160–970ms 冷启动成本）；每条公式在预热实例上使用 500ms 墙钟预算，确定性失败（语法错误、fuel trap、非法 wire）立即缓存 `Failed` 不重试，宿主机瞬时超时/实例分配失败则用新 `Store` 退避重试至多 3 次；所有窗口休息后 `clear_bitmaps` 一并清理 `Failed`（保留在途 `Pending`），重开预览可恢复；新增公开 `rune_kit::math::pending_count()` 供无头 `--settle` 就绪判断使用。 |
 
 同步应用：
 

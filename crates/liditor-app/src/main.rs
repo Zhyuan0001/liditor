@@ -64,6 +64,15 @@ fn main() {
         .vsync(cfg.vsync)
         .titlebar(rune::Titlebar::new(views::TOP_H))
         .chrome(rune::Chrome { full_size_content: true, traffic_lights: Some((15.0, 9.0)), drag_regions: true })
+        // 无头 `--settle` 就绪谓词（供 tests/smoke.py 使用）：按真实墙钟等待 Markdown 预览文本同步
+        // 且后台数学渲染队列清空（最多 20 秒兜底，超时照常输出结果绝不挂死 CI）；正常窗口运行忽略此项。
+        .settle_ready(std::time::Duration::from_secs(20), |s: &App| {
+            if !s.md_mode.previews() {
+                return true;
+            }
+            let text_synced = s.docs.get(s.active).is_none_or(|d| d.edit.text == s.preview_text) && !s.preview_dirty;
+            text_synced && rune_kit::math::pending_count() == 0
+        })
         .on_field_menu(|s: &mut App, req, _tx| {
             s.field_menu = Some(req);
         });

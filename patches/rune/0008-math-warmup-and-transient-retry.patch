@@ -1,0 +1,94 @@
+diff --git a/crates/rune-kit/src/math/cache.rs b/crates/rune-kit/src/math/cache.rs
+index c6fb76d..686c510 100644
+--- a/crates/rune-kit/src/math/cache.rs
++++ b/crates/rune-kit/src/math/cache.rs
+@@ -157,14 +157,17 @@ impl MathCache {
+         }
+     }
+ 
++    /// Drops rendered bitmaps and cached `Failed` outcomes once every window rests, keeping
++    /// in-flight `Pending` jobs so their finish wakers still resolve: closing and reopening a
++    /// preview gives previously failed or contended formulas a fresh attempt.
+     pub(super) fn clear_bitmaps(&mut self) {
+-        let ready_keys: Vec<MathKey> = self
++        let clearable_keys: Vec<MathKey> = self
+             .entries
+             .iter()
+-            .filter(|(_, v)| matches!(v.entry, CacheEntry::Ready(_)))
++            .filter(|(_, v)| !matches!(v.entry, CacheEntry::Pending))
+             .map(|(k, _)| k.clone())
+             .collect();
+-        for k in &ready_keys {
++        for k in &clearable_keys {
+             self.remove_entry(k);
+         }
+     }
+diff --git a/crates/rune-kit/src/math/cache_tests.rs b/crates/rune-kit/src/math/cache_tests.rs
+index de668e6..4f326bc 100644
+--- a/crates/rune-kit/src/math/cache_tests.rs
++++ b/crates/rune-kit/src/math/cache_tests.rs
+@@ -123,3 +123,14 @@ fn collect_keeps_the_newest_rows_instead_of_starting_over() {
+         assert!(rows.contains("row4999") && rows.contains("row904") && !rows.contains("row903"));
+     });
+ }
++
++#[test]
++fn clear_bitmaps_drops_failed_entries_but_keeps_pending_jobs() {
++    let mut c = MathCache::default();
++    c.insert(key("pending-formula"), CacheEntry::Pending);
++    c.insert(key("failed-formula"), CacheEntry::Failed);
++    c.clear_bitmaps();
++    assert!(c.entries.contains_key(&key("pending-formula")), "in-flight job must stay tracked");
++    assert!(!c.entries.contains_key(&key("failed-formula")), "failed cache must clear when all windows rest");
++    assert_eq!(c.entries.len(), 1);
++}
+diff --git a/crates/rune-kit/src/math/mod.rs b/crates/rune-kit/src/math/mod.rs
+index f904bb0..bef296f 100644
+--- a/crates/rune-kit/src/math/mod.rs
++++ b/crates/rune-kit/src/math/mod.rs
+@@ -7,9 +7,13 @@
+ //!   (`wasm32`), the deflated `ratex-math.wasm` module, and the deflated KaTeX font pack are never
+ //!   touched until the first math in a document is drawn.
+ //! - **Host-enforced isolation:** every limit (16 KiB input, 40M fuel, 16 MiB linear memory,
+-//!   250 ms wall-clock deadline, 4096×4096 max texture dim, 4 MiB max single bitmap, 2048 dash cap,
+-//!   and full `RM01` wire validation) is enforced outside the guest. Any failure falls back to
+-//!   syntax-highlighted code and is negatively cached so it is never retried on scroll or hover.
++//!   500 ms per-attempt wall-clock budget on a worker-pre-warmed instance, 4096×4096 max texture
++//!   dim, 4 MiB max single bitmap, 2048 dash cap, and full `RM01` wire validation) is enforced
++//!   outside the guest. Deterministic failures (syntax error, fuel trap, bad wire) fall back to
++//!   syntax-highlighted code and are cached `Failed` for the current preview session so scroll or
++//!   hover never retries them, while transient wall-budget breaches retry up to 3 times on a fresh
++//!   `Store` with backoff. Once every window rests (`Client::rest`), `Failed` entries clear too so
++//!   reopening the preview retries cleanly.
+ 
+ use std::sync::atomic::{AtomicU64, Ordering};
+ use std::sync::{Arc, Mutex, OnceLock};
+@@ -144,8 +148,8 @@ impl Client {
+         self.0.resting.store(false, Ordering::Relaxed);
+     }
+ 
+-    /// This window shows no math now. Cached bitmaps go only once every window rests: another
+-    /// window's rows still draw them.
++    /// This window shows no math now. Cached bitmaps and `Failed` marks go only once every window
++    /// rests: another window's rows still draw them, and reopening retries failures cleanly.
+     pub fn rest(&self) {
+         self.0.resting.store(true, Ordering::Relaxed);
+         let all_rest = CLIENTS.lock().is_ok_and(|list| list.iter().filter_map(std::sync::Weak::upgrade).all(|c| c.resting.load(Ordering::Relaxed)));
+@@ -312,6 +316,16 @@ pub(crate) fn is_rendered(source: &str) -> bool {
+         .is_some_and(|guard| guard.rendered_srcs.contains_key(trimmed))
+ }
+ 
++/// Number of background math renders currently queued or in flight. Hosts use this in headless
++/// `--settle` readiness predicates (`App::settle_ready`) so captures never sample half-rendered math.
++pub fn pending_count() -> usize {
++    CACHE
++        .get()
++        .and_then(|c| c.lock().ok())
++        .map(|guard| guard.entries.values().filter(|c| matches!(c.entry, CacheEntry::Pending)).count())
++        .unwrap_or(0)
++}
++
+ /// Looks up `(source, body_pt, ink, scale)` without blocking the UI thread, enqueueing a
+ /// background render on the first miss. A source still rendering is noted for the row being
+ /// built ([`collect`]).
+@@ -152,14 +157,17 @@ impl MathCache {
