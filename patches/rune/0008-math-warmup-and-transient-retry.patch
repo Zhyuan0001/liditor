@@ -91,4 +91,279 @@ index f904bb0..bef296f 100644
  /// Looks up `(source, body_pt, ink, scale)` without blocking the UI thread, enqueueing a
  /// background render on the first miss. A source still rendering is noted for the row being
  /// built ([`collect`]).
-@@ -152,14 +157,17 @@ impl MathCache {
+diff --git a/crates/rune-kit/src/math/sandbox.rs b/crates/rune-kit/src/math/sandbox.rs
+index 0875c53..97ee47b 100644
+--- a/crates/rune-kit/src/math/sandbox.rs
++++ b/crates/rune-kit/src/math/sandbox.rs
+@@ -3,10 +3,15 @@
+ //! - Zero startup cost: the worker thread, deflated `.wasm` inflation, `wasmi::Engine`,
+ //!   `wasmi::Module`, and KaTeX font pack are initialized lazily on the first closed math fence.
+ //! - Hard host-enforced limits: 16 KiB input cap, 40M instruction fuel cap, 16 MiB linear-memory
+-//!   cap (`StoreLimitsBuilder`), bounded recursion/value stack, 250 ms wall-clock deadline, and
+-//!   full `RM01` wire validation before host rasterisation.
+-//! - Any trap, OOM, fuel exhaustion, deadline breach, or wire error drops the guest `Store` and
+-//!   recovers cleanly on the next formula while caching the failed formula as `Failed`.
++//!   cap (`StoreLimitsBuilder`), bounded recursion/value stack, 500 ms per-attempt wall-clock
++//!   budget on a pre-warmed instance, and full `RM01` wire validation before host rasterisation.
++//! - The worker warms its guest instance, interpreter tables and KaTeX font caches *before*
++//!   receiving the first job (jobs arriving meanwhile queue safely in the channel): cold module
++//!   instantiation + font loading measured 160-970 ms under load vs ~4 ms warm.
++//! - Deterministic failures (syntax error `0`, trap/fuel exhaustion, invalid wire) fail fast as
++//!   `Invalid` without retries and cache as `Failed`. Only host-induced transients (wall-clock
++//!   budget breach under CPU contention, or fresh-instance allocation failure) drop the `Store`
++//!   and retry up to `MAX_ATTEMPTS` times with backoff before giving up for this preview session.
+ 
+ use std::sync::mpsc;
+ use std::sync::OnceLock;
+@@ -27,8 +32,14 @@ const FUEL_BUDGET: u64 = 40_000_000;
+ const MAX_LINEAR_MEMORY: usize = 16 * 1024 * 1024;
+ /// Reset the healthy guest instance if its linear memory grew past 8 MiB to keep worker RSS tight.
+ const RECYCLE_MEMORY_BYTES: usize = 8 * 1024 * 1024;
+-/// Maximum wall-clock duration allowed for one formula (parse + layout + decode + raster).
+-const WALL_DEADLINE: Duration = Duration::from_millis(250);
++/// Maximum wall-clock duration allowed for one warm formula attempt (parse + layout + decode + raster).
++const WALL_DEADLINE: Duration = Duration::from_millis(500);
++/// Maximum attempts per formula for transient host-side delays before giving up (`Failed`).
++const MAX_ATTEMPTS: u32 = 3;
++/// Backoff between transient retries so brief CPU spikes / scheduling storms can pass.
++const RETRY_BACKOFF: Duration = Duration::from_millis(120);
++/// Warmup TeX covering Latin superscripts, Greek letters and sum layout so font tables load up front.
++const WARMUP_TEX: &str = r"x^2 + \alpha + \sum_{i=1}^{n} x_i";
+ /// Hard ceiling when inflating `ratex-math.wasm.deflate` (actual `.wasm` is ~810 KiB).
+ const MAX_WASM_INFLATE_BYTES: usize = 4 * 1024 * 1024;
+ /// Maximum queued background jobs so rapid scrolling over adversarial messages never backs up RAM.
+@@ -143,24 +154,140 @@ impl Sandbox {
+         Some(out)
+     }
+ 
+-    pub(super) fn render_one(&mut self, tex: &str, em_pt: f32, ink: Color, scale: f32) -> Option<Rasterized> {
++    /// Renders one formula with an optional per-attempt wall-clock budget. Warmup passes
++    /// `budget = None` so warming never discards the freshly instantiated `Store`.
++    fn try_render(
++        &mut self,
++        tex: &str,
++        em_pt: f32,
++        ink: Color,
++        scale: f32,
++        budget: Option<Duration>,
++    ) -> Result<Rasterized, RenderFailure> {
++        if tex.is_empty() || tex.len() > MAX_INPUT_BYTES {
++            return Err(RenderFailure::Invalid);
++        }
++        let over_budget = |elapsed: Duration| budget.is_some_and(|b| elapsed > b);
++
+         let started = rune::time::now();
+-        let bytes = self.eval_wire(tex)?;
+-        if started.elapsed() > WALL_DEADLINE {
+-            return None;
++        if self.slot.is_none() {
++            self.slot = self.fresh_instance();
+         }
+-        let dl = wire::decode(&bytes)?;
+-        if started.elapsed() > WALL_DEADLINE {
+-            return None;
++        let Some((store, inst)) = self.slot.as_mut() else {
++            return Err(RenderFailure::Transient);
++        };
++        if store.set_fuel(FUEL_BUDGET).is_err() {
++            self.slot = None;
++            return Err(RenderFailure::Invalid);
+         }
+-        let rast = raster::rasterize(&dl, em_pt, ink, scale)?;
+-        if started.elapsed() > WALL_DEADLINE {
+-            return None;
++        let alloc = inst.get_typed_func::<u32, u32>(&*store, "alloc_input").ok();
++        let render = inst.get_typed_func::<u32, u32>(&*store, "render_tex").ok();
++        let out_ptr_fn = inst.get_typed_func::<(), u32>(&*store, "out_ptr").ok();
++        let mem = inst.get_memory(&*store, "memory");
++        let (Some(alloc), Some(render), Some(out_ptr_fn), Some(mem)) = (alloc, render, out_ptr_fn, mem) else {
++            return Err(RenderFailure::Invalid);
++        };
++
++        let ptr = match alloc.call(&mut *store, tex.len() as u32) {
++            Ok(0) => return Err(RenderFailure::Invalid),
++            Ok(p) => p,
++            Err(_) => {
++                self.slot = None;
++                return Err(RenderFailure::Invalid);
++            }
++        };
++        if mem.write(&mut *store, ptr as usize, tex.as_bytes()).is_err() {
++            self.slot = None;
++            return Err(RenderFailure::Invalid);
++        }
++        let out_len = match render.call(&mut *store, tex.len() as u32) {
++            Ok(0) => {
++                if mem.data_size(&*store) > RECYCLE_MEMORY_BYTES {
++                    self.slot = None;
++                }
++                return Err(RenderFailure::Invalid);
++            }
++            Ok(n) if (n as usize) <= MAX_WIRE_BYTES => n as usize,
++            Ok(_) => {
++                if mem.data_size(&*store) > RECYCLE_MEMORY_BYTES {
++                    self.slot = None;
++                }
++                return Err(RenderFailure::Invalid);
++            }
++            Err(_) => {
++                self.slot = None;
++                return Err(RenderFailure::Invalid);
++            }
++        };
++        let Ok(op) = out_ptr_fn.call(&mut *store, ()) else {
++            self.slot = None;
++            return Err(RenderFailure::Invalid);
++        };
++        let mut out = vec![0u8; out_len];
++        if mem.read(&*store, op as usize, &mut out).is_err() {
++            self.slot = None;
++            return Err(RenderFailure::Invalid);
++        }
++        if mem.data_size(&*store) > RECYCLE_MEMORY_BYTES {
++            self.slot = None;
++        }
++        if over_budget(started.elapsed()) {
++            self.slot = None;
++            return Err(RenderFailure::Transient);
++        }
++        let Some(dl) = wire::decode(&out) else {
++            return Err(RenderFailure::Invalid);
++        };
++        if over_budget(started.elapsed()) {
++            self.slot = None;
++            return Err(RenderFailure::Transient);
++        }
++        let Some(rast) = raster::rasterize(&dl, em_pt, ink, scale) else {
++            return Err(RenderFailure::Invalid);
++        };
++        if over_budget(started.elapsed()) {
++            self.slot = None;
++            return Err(RenderFailure::Transient);
++        }
++        Ok(rast)
++    }
++
++    /// Pre-instantiates the guest and warms interpreter dispatch + font raster caches once on the
++    /// worker thread before the first job is received from the channel.
++    pub(super) fn warmup(&mut self) {
++        for tex in [WARMUP_TEX, "a + b = c"] {
++            let _ = self.try_render(tex, 14.0, Color::WHITE, 2.0, None);
+         }
+-        Some(rast)
+     }
+ }
+ 
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++enum RenderFailure {
++    /// Deterministic input/guest failure (syntax error, trap/fuel, bad wire): never retry the same TeX.
++    Invalid,
++    /// Host-side transient delay (CPU contention over budget, instance alloc failure): retry bounded.
++    Transient,
++}
++
++fn run_attempts<T>(
++    max_attempts: u32,
++    backoff: Duration,
++    mut f: impl FnMut() -> Result<T, RenderFailure>,
++) -> Option<T> {
++    for attempt in 0..max_attempts {
++        match f() {
++            Ok(v) => return Some(v),
++            Err(RenderFailure::Invalid) => return None,
++            Err(RenderFailure::Transient) => {
++                if attempt + 1 < max_attempts && !backoff.is_zero() {
++                    std::thread::sleep(backoff);
++                }
++            }
++        }
++    }
++    None
++}
++
+ static WORKER: OnceLock<Option<mpsc::SyncSender<Job>>> = OnceLock::new();
+ 
+ fn worker_tx() -> Option<&'static mpsc::SyncSender<Job>> {
+@@ -171,10 +298,15 @@ fn worker_tx() -> Option<&'static mpsc::SyncSender<Job>> {
+                 .name("rune-math".into())
+                 .spawn(move || {
+                     let mut sandbox = Sandbox::new();
++                    if let Some(sb) = sandbox.as_mut() {
++                        sb.warmup();
++                    }
+                     while let Ok(job) = rx.recv() {
+-                        let res = sandbox
+-                            .as_mut()
+-                            .and_then(|sb| sb.render_one(&job.key.src, job.em_pt, job.ink, job.scale));
++                        let res = sandbox.as_mut().and_then(|sb| {
++                            run_attempts(MAX_ATTEMPTS, RETRY_BACKOFF, || {
++                                sb.try_render(&job.key.src, job.em_pt, job.ink, job.scale, Some(WALL_DEADLINE))
++                            })
++                        });
+                         finish_job(job.key, res);
+                     }
+                 })
+@@ -190,3 +322,63 @@ pub(super) fn enqueue(key: MathKey, em_pt: f32, ink: Color, scale: f32) -> bool
+     };
+     tx.try_send(Job { key, em_pt, ink, scale }).is_ok()
+ }
++
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn transient_errors_retry_until_success() {
++        let mut calls = 0;
++        let got = run_attempts(3, Duration::ZERO, || {
++            calls += 1;
++            if calls < 3 { Err(RenderFailure::Transient) } else { Ok(42) }
++        });
++        assert_eq!(got, Some(42));
++        assert_eq!(calls, 3);
++    }
++
++    #[test]
++    fn invalid_errors_never_retry() {
++        let mut calls = 0;
++        let got: Option<i32> = run_attempts(3, Duration::ZERO, || {
++            calls += 1;
++            Err(RenderFailure::Invalid)
++        });
++        assert_eq!(got, None);
++        assert_eq!(calls, 1, "deterministic failures must not burn retry budgets");
++    }
++
++    #[test]
++    fn persistent_transient_errors_stop_at_max_attempts() {
++        let mut calls = 0;
++        let got: Option<i32> = run_attempts(3, Duration::ZERO, || {
++            calls += 1;
++            Err(RenderFailure::Transient)
++        });
++        assert_eq!(got, None);
++        assert_eq!(calls, 3, "retries must be strictly bounded");
++    }
++
++    #[test]
++    fn invalid_inputs_fail_fast_without_touching_guest() {
++        let mut sb = Sandbox::new().expect("sandbox");
++        assert!(matches!(sb.try_render("", 14.0, Color::WHITE, 2.0, None), Err(RenderFailure::Invalid)));
++        let big = "x".repeat(MAX_INPUT_BYTES + 1);
++        assert!(matches!(sb.try_render(&big, 14.0, Color::WHITE, 2.0, None), Err(RenderFailure::Invalid)));
++        assert!(sb.slot.is_none(), "oversized or empty input must not instantiate guest memory");
++    }
++
++    #[test]
++    fn valid_formula_renders_after_warmup() {
++        let mut sb = Sandbox::new().expect("sandbox");
++        sb.warmup();
++        let r = run_attempts(MAX_ATTEMPTS, Duration::ZERO, || {
++            sb.try_render("x^2 + y^2", 14.0, Color::WHITE, 2.0, Some(WALL_DEADLINE))
++        });
++        assert!(r.is_some(), "warmed formula must render within budget");
++        // Guest instance stays warm and reusable after a valid render.
++        assert!(sb.slot.is_some());
++    }
++}
