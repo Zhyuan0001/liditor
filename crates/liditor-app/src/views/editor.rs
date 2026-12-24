@@ -277,51 +277,46 @@ pub(crate) fn sticky_scroll(s: &App, t: &tok::Theme, width: f32) -> El {
 pub(crate) fn empty_editor(s: &App, t: &tok::Theme, pane_h: f32) -> El {
     let p = s.palette_colors();
     let sf = s.surface_style();
-    let btn = |key: &'static str, label: String, primary: bool| -> El {
+    let btn = |key: &'static str, label: String, primary: bool, icon: &'static rune::Icon| -> El {
         let mut b = row()
             .key(key)
             .role("button")
             .label(&label)
-            .h(30.0)
-            .px(12.0)
+            .h(32.0)
+            .px(13.0)
             .items_center()
-            .gap(6.0)
+            .gap(7.0)
             .radius(if sf.modern { sf.radius_sm } else { 4.0 })
             .fill(if primary { p.accent } else if sf.modern { p.text.alpha(0.06) } else { t.control_off })
-            .border(1.0, if primary { p.accent } else { p.text.alpha(0.08) })
+            .border(1.0, if primary { p.accent } else { p.text.alpha(0.10) })
             .hover_fill(if primary { p.accent } else { p.text.alpha(0.12) })
             .motion(rune::Spring::NONE)
+            .child(rune::icon(icon, 13.5).color(if primary { p.bg } else { t.text }))
             .child(text(&label).font(type_::SECTION).color(if primary { p.bg } else { t.text }));
         if sf.modern {
             b = b.continuous_corners();
         }
         b
     };
-    let new_btn = btn("empty-new", s.t("empty.new").to_string(), true).on_press(|s: &mut App| s.new_doc());
-    let open_btn = btn("empty-open-file", s.t("empty.open").to_string(), false)
+    let new_btn = btn("empty-new", s.t("empty.new").to_string(), true, &liditor_ui::icons::NEW_FILE).on_press(|s: &mut App| s.new_doc());
+    let open_btn = btn("empty-open-file", s.t("empty.open").to_string(), false, &liditor_ui::icons::OPEN_FILE)
         .on_press_tx(|s: &mut App, tx: &mut Tx| crate::files::pick_file(s, tx));
-    let goto_btn = btn("empty-goto-file", s.t("empty.goto").to_string(), false).on_press_tx(|s: &mut App, tx: &mut Tx| {
+    let goto_btn = btn("empty-goto-file", s.t("empty.goto").to_string(), false, &liditor_ui::icons::GOTO_FILE).on_press_tx(|s: &mut App, tx: &mut Tx| {
         s.palette = Some(crate::search_ops::Palette::new(false));
         tx.focus("palette-input", false);
     });
-    let badge = el()
-        .size(46.0, 46.0)
-        .radius(if sf.modern { 23.0 } else { 8.0 })
-        .center()
-        .fill(p.accent.alpha(if p.dark { 0.14 } else { 0.10 }))
-        .border(1.0, p.accent.alpha(0.25))
-        .child(rune::icon(&rune_kit::glyphs::FILE, 22.0).color(p.accent));
     col()
         .key("editor-empty")
         .w_full()
         .h(pane_h)
         .items_center()
         .justify_center()
-        .gap(9.0)
-        .child(badge)
-        .child(text(s.t("empty.no_file")).font(type_::BODY).color(t.text))
-        .child(text(s.t("empty.hint")).font(type_::SECTION).color(t.text_secondary))
-        .child(el().h(4.0))
+        .gap(8.0)
+        .child(crate::views::brand_mark(108.0, s))
+        .child(text("Liditor").font(type_::TITLE).color(t.text))
+        .child(text(s.t("empty.no_file")).font(type_::BODY).color(t.text_secondary))
+        .child(text(s.t("empty.hint")).font(type_::SECTION).color(t.text_secondary.alpha(0.82)))
+        .child(el().h(6.0))
         .child(row().items_center().gap(8.0).child(new_btn).child(open_btn).child(goto_btn))
 }
 
@@ -332,13 +327,19 @@ pub(crate) fn welcome(s: &App, t: &tok::Theme, pane_h: f32) -> El {
     let p = s.palette_colors();
     let sf = s.surface_style();
     let radius = if sf.modern { sf.radius_xs } else { 4.0 };
-    let badge = |glyph: &str| {
-        el()
-            .size(22.0, 22.0)
-            .radius(if sf.modern { 6.0 } else { 3.0 })
+    let badge = |icon: &'static rune::Icon| {
+        let mut b = el()
+            .size(24.0, 24.0)
+            .radius(if sf.modern { 7.0 } else { 4.0 })
             .center()
-            .fill(p.accent.alpha(if p.dark { 0.16 } else { 0.12 }))
-            .child(text(glyph).font(type_::SECTION).color(p.accent))
+            .fill(p.accent.alpha(if p.dark { 0.15 } else { 0.10 }))
+            .border(1.0, p.accent.alpha(0.20))
+            .motion(rune::Spring::NONE)
+            .child(rune::icon(icon, 14.0).color(p.accent));
+        if sf.modern {
+            b = b.continuous_corners();
+        }
+        b
     };
     let kbd = |keys: &str| {
         el()
@@ -349,7 +350,7 @@ pub(crate) fn welcome(s: &App, t: &tok::Theme, pane_h: f32) -> El {
             .fill(p.text.alpha(0.06))
             .child(text(keys).font(type_::MONO_CAPTION).color(t.text_secondary))
     };
-    let action = |key: &'static str, glyph: &'static str, label: String, keys: &'static str| -> El {
+    let action = |key: &'static str, icon: &'static rune::Icon, label: String, keys: &'static str| -> El {
         let mut row_el = row()
             .key(key)
             .role("button")
@@ -362,7 +363,7 @@ pub(crate) fn welcome(s: &App, t: &tok::Theme, pane_h: f32) -> El {
             .radius(radius)
             .fill(p.bg.alpha(0.0))
             .hover_fill(if sf.modern { p.text.alpha(0.06) } else { t.hover })
-            .child(badge(glyph))
+            .child(badge(icon))
             .child(text(&label).font(type_::BODY).color(t.text).grow(1.0));
         if !keys.is_empty() {
             row_el = row_el.child(kbd(keys));
@@ -373,25 +374,24 @@ pub(crate) fn welcome(s: &App, t: &tok::Theme, pane_h: f32) -> El {
         row_el
     };
 
-    let zh = s.lang.is_zh();
-    let settings = action("welcome-settings", if zh { "设" } else { "S" }, s.t("welcome.settings").to_string(), "Ctrl+,")
+    let settings = action("welcome-settings", &liditor_ui::icons::SETTINGS, s.t("welcome.settings").to_string(), "Ctrl+,")
         .on_press(|s: &mut App| s.settings_open = !s.settings_open);
-    let new_file = action("welcome-new", if zh { "新" } else { "+" }, s.t("welcome.new_file").to_string(), "Ctrl+N")
+    let new_file = action("welcome-new", &liditor_ui::icons::NEW_FILE, s.t("welcome.new_file").to_string(), "Ctrl+N")
         .on_press(|s: &mut App| s.new_doc());
-    let open_file = action("welcome-open-file", if zh { "开" } else { "O" }, s.t("welcome.open_file").to_string(), "Ctrl+O")
+    let open_file = action("welcome-open-file", &liditor_ui::icons::OPEN_FILE, s.t("welcome.open_file").to_string(), "Ctrl+O")
         .on_press_tx(|s: &mut App, tx: &mut rune::Tx| crate::files::pick_file(s, tx));
-    let open_folder = action("welcome-open-folder", if zh { "夹" } else { "D" }, s.t("welcome.open_folder").to_string(), "Ctrl+Shift+O")
+    let open_folder = action("welcome-open-folder", &rune_kit::glyphs::FOLDER_OPEN, s.t("welcome.open_folder").to_string(), "Ctrl+Shift+O")
         .on_press_tx(|s: &mut App, tx: &mut rune::Tx| crate::files::pick_folder(s, tx));
-    let goto_file = action("welcome-goto-file", if zh { "转" } else { "G" }, s.t("welcome.goto_file").to_string(), "Ctrl+P")
+    let goto_file = action("welcome-goto-file", &liditor_ui::icons::GOTO_FILE, s.t("welcome.goto_file").to_string(), "Ctrl+P")
         .on_press_tx(|s: &mut App, tx: &mut rune::Tx| {
             s.palette = Some(crate::search_ops::Palette::new(false));
             tx.focus("palette-input", false);
         });
-    let goto_line = action("welcome-goto-line", if zh { "行" } else { "L" }, s.t("welcome.goto_line").to_string(), "Ctrl+G")
+    let goto_line = action("welcome-goto-line", &liditor_ui::icons::GOTO_LINE, s.t("welcome.goto_line").to_string(), "Ctrl+G")
         .on_press_tx(|s: &mut App, tx: &mut rune::Tx| s.run_command("go to line", tx));
-    let find_files = action("welcome-search", if zh { "搜" } else { "F" }, s.t("welcome.search").to_string(), "Ctrl+Shift+F")
+    let find_files = action("welcome-search", &rune_kit::glyphs::SEARCH, s.t("welcome.search").to_string(), "Ctrl+Shift+F")
         .on_press_tx(|s: &mut App, tx: &mut rune::Tx| s.run_command("search project", tx));
-    let palette = action("welcome-palette", if zh { "令" } else { ">" }, s.t("welcome.palette").to_string(), "Ctrl+Shift+P")
+    let palette = action("welcome-palette", &liditor_ui::icons::COMMAND, s.t("welcome.palette").to_string(), "Ctrl+Shift+P")
         .on_press_tx(|s: &mut App, tx: &mut rune::Tx| s.run_command("command palette", tx));
 
     let mut recent = col().w_full().gap(2.0);
@@ -447,11 +447,11 @@ pub(crate) fn welcome(s: &App, t: &tok::Theme, pane_h: f32) -> El {
             .hover_fill(if sf.modern { p.text.alpha(0.06) } else { t.hover })
             .child(
                 el()
-                    .size(22.0, 22.0)
-                    .radius(if sf.modern { 6.0 } else { 3.0 })
+                    .size(24.0, 24.0)
+                    .radius(if sf.modern { 7.0 } else { 4.0 })
                     .center()
                     .fill(p.text.alpha(0.06))
-                    .child(text(if zh { "夹" } else { "D" }).font(type_::SECTION).color(t.text_secondary)),
+                    .child(rune::icon(&rune_kit::glyphs::FOLDER_OPEN, 14.0).color(t.text_secondary)),
             )
             .child(text(&label).font(type_::BODY).color(t.text))
             .child(text(&full).font(type_::SECTION).color(t.text_secondary).grow(1.0))
@@ -474,7 +474,7 @@ pub(crate) fn welcome(s: &App, t: &tok::Theme, pane_h: f32) -> El {
             col()
                 .w(440.0)
                 .gap(0.0)
-                .child(el().size(46.0, 46.0).mb(8.0).pixels(&crate::brand::logo()))
+                .child(crate::views::brand_mark(72.0, s))
                 .child(text("Liditor").font(type_::TITLE).color(t.text))
                 .child(
                     text(format!("{} {}", s.t("welcome.version"), env!("CARGO_PKG_VERSION")))
@@ -498,7 +498,13 @@ pub(crate) fn welcome(s: &App, t: &tok::Theme, pane_h: f32) -> El {
                 .child(find_files)
                 .child(palette)
                 .child(spacer(16.0))
-                .child(recent),
+                .child(recent)
+                .child(spacer(18.0))
+                .child(
+                    text("© 2026 Zhyuan0001 · github.com/Zhyuan0001/liditor")
+                        .font(type_::SECTION)
+                        .color(t.text_secondary.alpha(0.55)),
+                ),
         )
 }
 

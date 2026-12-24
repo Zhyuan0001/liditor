@@ -440,6 +440,8 @@ fn floating_layer(s: &App, t: &rune::tok::Theme, view_w: f32, view_h: f32) -> Op
         git_commit_view(s, t)
     } else if s.key_map_open {
         keymap_view(s, t)
+    } else if s.about_open {
+        about_view(s, t)
     // 从这一支起是「选择型列表弹窗」（代码操作、跳转位置列表、内联预览等），用户可以用方向键选择、Enter 确认、Esc 关闭，也可点击外部遮罩直接关闭。
     } else if s.code_actions.is_some() {
         code_actions_view(s, t)
@@ -718,6 +720,30 @@ pub(crate) fn glass_card(
     // a fading ancestor as one layer, so `backdrop_blur` only sees what that layer drew) and
     // re-blur the whole card every frame of the fade. Mount/remove overlays whole instead.
     el.transition(rune::Transition::none()).instant_entrances()
+}
+
+/// High-resolution Liditor brand mark in a soft rounded tile: 512px embedded art downscaled
+/// crisply, with a translucent accent ring and gentle shadow for empty states and About.
+/// 高分辨率 Liditor 品牌图标（512px 内嵌图 + 半透明强调环 + 柔和阴影），用于空白编辑区、设置与关于面板。
+pub(crate) fn brand_mark(size: f32, s: &App) -> El {
+    let p = s.palette_colors();
+    let sf = s.surface_style();
+    let radius = if sf.modern { size * 0.27 } else { size * 0.16 };
+    let inner = (size * 0.78).max(12.0);
+    let mut tile = el()
+        .a11y_hidden()
+        .size(size, size)
+        .radius(radius)
+        .center()
+        .fill(p.accent.alpha(if p.dark { 0.10 } else { 0.07 }))
+        .border(1.0, p.accent.alpha(0.18))
+        .shadow(8.0, 22.0, liditor_ui::theme::shadow(&p))
+        .motion(rune::Spring::NONE)
+        .child(el().size(inner, inner).radius(inner * 0.22).pixels(&crate::brand::logo()));
+    if sf.modern {
+        tile = tile.continuous_corners();
+    }
+    tile
 }
 
 /// A reusable centered modal card used by the overlay views.

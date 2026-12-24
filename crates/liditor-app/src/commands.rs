@@ -371,7 +371,12 @@ impl App {
                 self.help_open = true;
                 self.settings_open = false;
             }
-            "about" => self.note = format!("Liditor {} — {}", env!("CARGO_PKG_VERSION"), self.t("msg.about")),
+            "about" => {
+                self.about_open = true;
+                self.settings_open = false;
+                self.help_open = false;
+                self.menu = None;
+            }
             other => self.note = format!("{}: {other}", self.t("msg.unknown_command")),
         }
     }

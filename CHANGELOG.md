@@ -23,12 +23,14 @@ Liditor 的所有发布版本与历史版本（包括 `v0.1.0`–`v0.5.2`）均�
 - Sticky Scroll rows now match the editor background, monospace typography and header indentation, and stay within the editor width so the minimap remains visible.
 - Markdown preview: section splitting only uses real ATX headings outside fenced code blocks and keeps reference-definition documents whole; background LaTeX renders wake the UI immediately so complex Markdown, Mermaid and math stay intact.
 - Minimap: syntax-coloured code-shape rendering by default with an optional coarse Bars mode (`minimap_mode = "code" | "bars"` under Settings → Display) and a hover code-preview card highlighting the target line.
+- Branding and icons: 512px transparent HiDPI logo, a complete SVG icon set for the empty editor, welcome page and Settings navigation, plus a dedicated About dialog with version, developer, repository, licence and tech-stack information (also reachable from Settings).
 
 **简体中文**
 
 - 吸顶作用域头改为与编辑区统一的背景、等宽字体和标题缩进，并限定在编辑区宽度内，不再盖住小地图。
 - Markdown 预览分节只按围栏代码块之外的真实 ATX 标题切分，带引用定义的文档保持整段；后台 LaTeX 渲染完成后主动唤醒界面重绘，复杂 Markdown、Mermaid 与公式不再被切坏或停住。
 - 小地图默认按语法着色复现代码轮廓，可在 设置 → 显示 / `minimap_mode` 切换粗横条；鼠标悬停显示附近代码预览卡片并高亮目标行。
+- 品牌与图标：升级 512px 透明高分辨率 Logo，为空白编辑区、欢迎页与设置导航补齐精细 SVG 图标，并新增完整「关于 Liditor」面板（版本、开发者、项目仓库、许可证、技术栈，设置页与帮助菜单均可打开）。
 
 ---
 

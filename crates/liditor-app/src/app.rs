@@ -320,6 +320,8 @@ pub(crate) struct App {
     pub local_fonts_rx: Option<std::sync::mpsc::Receiver<Vec<String>>>,
     pub help_open: bool,
     pub key_map_open: bool,
+    /// About Liditor dialog (app, developer, project and licence info).
+    pub about_open: bool,
     pub key_record: Option<usize>,
     pub md_mode: liditor_core::config::MarkdownMode,
     pub md_last_preview: liditor_core::config::MarkdownMode,
@@ -1137,6 +1139,7 @@ impl App {
         self.palette = None;
         self.path_menu = false;
         self.settings_open = false;
+        self.about_open = false;
         self.menu = None;
         self.request_focus("editor");
     }
@@ -1296,6 +1299,7 @@ pub(crate) fn init() -> App {
         local_fonts_rx: None,
         help_open: false,
         key_map_open: false,
+        about_open: false,
         key_record: None,
         md_mode: config.markdown_mode,
         md_last_preview: if config.markdown_mode.previews() { config.markdown_mode } else { liditor_core::config::MarkdownMode::Split },

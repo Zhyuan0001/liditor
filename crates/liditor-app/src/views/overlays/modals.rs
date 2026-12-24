@@ -1109,3 +1109,149 @@ pub(crate) fn git_commit_view(s: &App, t: &tok::Theme) -> El {
             ),
     )
 }
+
+/// About Liditor dialog: high-resolution brand mark, version, description, developer, project
+/// repository (with copy button), licence and technology stack.
+/// 关于 Liditor 面板：高分辨率 Logo、版本与简介、开发者、项目仓库（可复制地址）、许可证与技术栈信息。
+pub(crate) fn about_view(s: &App, t: &tok::Theme) -> El {
+    use liditor_ui::icons;
+    let p = s.palette_colors();
+    let sf = s.surface_style();
+    let version = env!("CARGO_PKG_VERSION");
+    let hero = col()
+        .w_full()
+        .items_center()
+        .gap(5.0)
+        .child(crate::views::brand_mark(92.0, s))
+        .child(text("Liditor").font(type_::TITLE).color(t.text))
+        .child(
+            el()
+                .h(20.0)
+                .px(9.0)
+                .radius(10.0)
+                .center()
+                .fill(p.accent.alpha(if p.dark { 0.16 } else { 0.10 }))
+                .border(1.0, p.accent.alpha(0.25))
+                .child(text(format!("v{version}")).font(type_::MONO_CAPTION).color(p.accent)),
+        )
+        .child(
+            row()
+                .w_full()
+                .justify_center()
+                .child(text(s.t("about.description")).font(type_::SECTION).color(t.text_secondary)),
+        );
+
+    let row_radius = if sf.modern { sf.radius_xs } else { 4.0 };
+    let info_row = |key: &'static str,
+                    icon: &'static rune::Icon,
+                    label: String,
+                    value: String,
+                    copy: bool|
+     -> El {
+        let mut r = row()
+            .key(key)
+            .w_full()
+            .min_h(42.0)
+            .items_center()
+            .gap(10.0)
+            .padding(7.0)
+            .radius(row_radius)
+            .fill(if sf.modern { p.text.alpha(0.035) } else { t.control_off })
+            .border(1.0, p.text.alpha(0.06))
+            .motion(rune::Spring::NONE)
+            .child(
+                el()
+                    .size(28.0, 28.0)
+                    .radius(if sf.modern { 8.0 } else { 4.0 })
+                    .center()
+                    .fill(p.accent.alpha(if p.dark { 0.14 } else { 0.10 }))
+                    .child(rune::icon(icon, 15.0).color(p.accent)),
+            )
+            .child(
+                col()
+                    .grow(1.0)
+                    .shrink()
+                    .min_w(0.0)
+                    .gap(1.0)
+                    .child(text(label).font(type_::SECTION).color(t.text_secondary))
+                    .child(text(value).font(type_::BODY).color(t.text)),
+            );
+        if copy {
+            r = r.child(
+                el()
+                    .key("about-copy-repo")
+                    .role("button")
+                    .label(s.t("about.copy_repo").to_string())
+                    .h(26.0)
+                    .px(9.0)
+                    .items_center()
+                    .gap(5.0)
+                    .radius(if sf.modern { sf.radius_xs } else { 4.0 })
+                    .fill(p.accent.alpha(0.14))
+                    .hover_fill(p.accent.alpha(0.24))
+                    .motion(rune::Spring::NONE)
+                    .child(rune::icon(&rune_kit::glyphs::COPY, 12.5).color(p.accent))
+                    .child(text(s.t("about.copy_repo")).font(type_::SECTION).color(p.accent))
+                    .on_press_tx(|s: &mut App, tx: &mut Tx| {
+                        tx.copy("https://github.com/Zhyuan0001/liditor".to_string());
+                        s.note = s.t("about.copied").to_string();
+                    }),
+            );
+        }
+        if sf.modern {
+            r = r.continuous_corners();
+        }
+        r
+    };
+
+    let rows = col()
+        .w_full()
+        .gap(6.0)
+        .child(info_row("about-developer", &icons::USER, s.t("about.developer").to_string(), "Zhyuan0001".to_string(), false))
+        .child(info_row(
+            "about-project",
+            &icons::REPO,
+            s.t("about.project").to_string(),
+            "github.com/Zhyuan0001/liditor".to_string(),
+            true,
+        ))
+        .child(info_row("about-license", &icons::LICENSE, s.t("about.license").to_string(), s.t("about.license_value").to_string(), false))
+        .child(info_row("about-tech", &icons::CPU, s.t("about.tech").to_string(), s.t("about.tech_value").to_string(), false));
+
+    let footer = row()
+        .w_full()
+        .items_center()
+        .justify_between()
+        .gap(10.0)
+        .child(text(s.t("about.copyright")).font(type_::SECTION).color(t.text_secondary.alpha(0.65)))
+        .child(
+            el()
+                .key("about-close")
+                .role("button")
+                .label(s.t("about.close").to_string())
+                .h(30.0)
+                .px(16.0)
+                .center()
+                .radius(if sf.modern { sf.radius_sm } else { 4.0 })
+                .fill(p.accent)
+                .hover_fill(p.accent)
+                .motion(rune::Spring::NONE)
+                .child(text(s.t("about.close")).font(type_::SECTION).color(p.bg))
+                .on_press_tx(|s: &mut App, tx: &mut Tx| {
+                    s.about_open = false;
+                    tx.focus("editor", false);
+                }),
+        );
+
+    let card = modal_card(500.0, t, s)
+        .key("about-panel")
+        .role("dialog")
+        .label(s.t("about.title").to_string())
+        .padding(18.0)
+        .gap(10.0)
+        .child(hero)
+        .child(el().w_full().h(1.0).fill(p.text.alpha(0.08)))
+        .child(rows)
+        .child(footer);
+    floating_layer(s, card)
+}

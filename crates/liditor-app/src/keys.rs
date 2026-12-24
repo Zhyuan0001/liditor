@@ -148,6 +148,10 @@ pub(crate) fn on_key(s: &mut App, e: &KeyEvent, tx: &mut Tx) -> bool {
             s.path_menu = false;
             return true;
         }
+        if s.about_open {
+            s.about_open = false;
+            return true;
+        }
         if s.settings_open {
             s.settings_open = false;
             return true;

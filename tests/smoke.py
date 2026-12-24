@@ -346,27 +346,52 @@ CASES = [
         "lacks": ['"moving": true'],
     },
     {
-        # Transient notices (about/save/LSP/settings) float as a glass pill toast above the status
-        # bar instead of being crammed inline into the status row.
-        "name": "about notice floats as a toast instead of sitting in the status bar",
+        # About opens a real dialog with the high-resolution brand mark, app/developer/project
+        # and licence information instead of only a transient status toast.
+        "name": "about dialog shows app developer project and licence information",
         "events": [key("p", 0.2, cmd=True, shift=True), typed("关于", 0.45), key("Enter", 0.8)],
         "at": 1.2,
         "zh": True,
-        "has": ['"key": "note-toast"', '"role": "status"', "MITNC-1.0 许可，本地优先，无遥测"],
+        "has": [
+            '"key": "about-panel"', '"key": "about-developer"', '"key": "about-project"',
+            '"key": "about-license"', '"key": "about-tech"', '"key": "about-close"',
+            "Zhyuan0001", "github.com/Zhyuan0001/liditor", "MITNC-1.0", "原生轻量代码编辑器",
+        ],
+        "lacks": ['"key": "note-toast"'],
     },
     {
-        "name": "clicking the floating toast dismisses it",
-        "events": [key("p", 0.2, cmd=True, shift=True), typed("关于", 0.45), key("Enter", 0.8), click("note-toast", 1.15)],
+        "name": "about copy repository button copies the project URL",
+        "events": [
+            key("p", 0.2, cmd=True, shift=True), typed("关于", 0.45), key("Enter", 0.8),
+            click("about-copy-repo", 1.2),
+        ],
         "at": 1.6,
         "zh": True,
-        "lacks": ['"key": "note-toast"', "本地优先，无遥测"],
+        "has": ['"key": "about-panel"', '"key": "note-toast"', "已复制项目仓库地址"],
+    },
+    {
+        # Transient notices (save/LSP/settings/toggles) float as a glass pill toast above the
+        # status bar instead of being crammed inline into the status row.
+        "name": "clicking the floating toast dismisses it",
+        "events": [key("p", 0.2, cmd=True, shift=True), typed("vim", 0.45), key("Enter", 0.8), click("note-toast", 1.15)],
+        "at": 1.6,
+        "zh": True,
+        "lacks": ['"key": "note-toast"', "Vim 模式：开"],
     },
     {
         "name": "floating toast notices auto-dismiss after a few seconds",
-        "events": [key("p", 0.2, cmd=True, shift=True), typed("关于", 0.45), key("Enter", 0.8)],
+        "events": [key("p", 0.2, cmd=True, shift=True), typed("vim", 0.45), key("Enter", 0.8)],
         "at": 4.7,
         "zh": True,
-        "lacks": ['"key": "note-toast"', "本地优先，无遥测"],
+        "lacks": ['"key": "note-toast"', "Vim 模式：开"],
+    },
+    {
+        "name": "settings about entry opens the about dialog",
+        "events": [key(",", 0.2, cmd=True), click("settings-about", 0.75)],
+        "at": 1.25,
+        "zh": True,
+        "has": ['"key": "about-panel"', "Zhyuan0001", "github.com/Zhyuan0001/liditor", "MITNC-1.0"],
+        "lacks": ['"key": "settings"'],
     },
     {
         "name": "regex find matches what a literal search misses",

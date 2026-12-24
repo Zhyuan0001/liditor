@@ -566,3 +566,11 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 - **作者重写**：用 `git filter-repo` 重写全部 242 个提交的 author/committer 为 `Zhyuan0001 <jackyuan0001@sjtu.edu.cn>`，移除 `Co-Authored-By: Kai` 尾注，历史中的 `editor-lite bot`、`ci`、`github-actions[bot]` 等身份全部清除。
 - **许可统一**：所有历史提交与标签的 `LICENSE` 文件替换为 MITNC-1.0（版权行只保留 `Copyright (c) 2026 Zhyuan0001`）；README（双语）、CHANGELOG、release-notes（模板/0.6.0/0.6.1）、打包脚本里的「0.5.2 及更早版本仍为 MIT」表述全部改为「所有发布版本与历史版本统一按 MITNC-1.0 授权分发，此前 MIT 条款撤回并由 MITNC-1.0 替代」。
 - **验证**：`git log --all` 仅剩单一作者/提交者、无 Co-Authored-By；v0.1.0–v0.6.1 各标签 `LICENSE` 均为 MITNC-1.0；重写前完整备份位于 `../liditor-pre-rewrite-20261224.bundle`。
+
+
+### 第五十四批：高分辨率 Logo、SVG 图标与「关于 Liditor」信息面板
+
+- **Logo**：由 `assets/icon.svg` 重新栅格化透明的 `assets/icons/liditor-512.png`（修复旧 512 PNG 白底不透明问题），生成 `liditor-512.rgba` 并接入 `icon_rgba.rs` / `brand.rs`（256→512）；新增 `views::brand_mark` 统一圆角底托 + 强调环 + 柔和阴影。
+- **SVG 图标集**：`liditor-ui/icons.rs` 新增 LAYERS、PALETTE、SLIDERS、MARKDOWN、KEYBOARD、INFO、USER、REPO、LICENSE、CPU、TAG、OPEN_FILE、GOTO_FILE、GOTO_LINE、COMMAND（16px 网格、1.4 描边、圆角端点）；空白编辑区改为大号 `brand_mark(108)` + Liditor 标题 + 带 SVG 图标的三个按钮；欢迎页动作与最近文件夹全部换成 SVG 图标并加版权/仓库页脚；设置标题用 30px `brand_mark`，分类导航改用 SVG 图标。
+- **关于面板**：App 新增 `about_open`，命令/帮助菜单打开 `about_view`（浮层 + 遮罩、Esc/关闭按钮关闭）；展示 92px 品牌图标、Liditor、版本徽标 v0.6.1、简介、开发者 Zhyuan0001、项目仓库 github.com/Zhyuan0001/liditor（复制按钮写剪贴板并弹 Toast）、许可证 MITNC-1.0、技术栈 Rust · Rune · wgpu、版权；设置左侧底部新增「关于 Liditor v0.6.1」入口。
+- **测试**：冒烟更新 about 弹窗、复制仓库地址、设置入口、Toast 关闭/自动消失（改用 Vim 切换命令触发）均通过；空白编辑区、启动页、设置页回归通过；截图复核空白页/关于/设置/欢迎页。

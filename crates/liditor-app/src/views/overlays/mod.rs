@@ -13,7 +13,7 @@ mod settings;
 
 pub(crate) use find::find_bar;
 pub(crate) use modals::{
-    branches_view, code_actions_view, diff_view, encoding_view, ex_view, floating_layer, fs_prompt_view,
+    about_view, branches_view, code_actions_view, diff_view, encoding_view, ex_view, floating_layer, fs_prompt_view,
     git_commit_view, git_discard_view, goto_view, help_panel, history_view, keymap_view, locations_view,
     peek_view, problems_panel, rename_prompt_view, save_as_view,
 };

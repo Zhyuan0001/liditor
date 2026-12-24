@@ -109,3 +109,108 @@ pub static REVEAL: Icon = Icon {
     view: 16.0,
     body: r#"<path d="M1.5 4H6L7.5 5.5H13.5V8M1.5 4V12.5H7M9.5 10.2L11.5 12.2L9.5 14.2M11.5 12.2H14.5" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
+
+/// All-settings overview (stacked layers).
+pub static LAYERS: Icon = Icon {
+    name: "liditor-layers",
+    view: 16.0,
+    body: r#"<path d="M8 2.2 2.3 5.2 8 8.2l5.7-3L8 2.2Z" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M2.3 8.1 8 11.1l5.7-3M2.3 10.9 8 13.9l5.7-3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+
+/// Appearance category (palette with colour wells).
+pub static PALETTE: Icon = Icon {
+    name: "liditor-palette",
+    view: 16.0,
+    body: r#"<path d="M8 2.1a5.9 5.9 0 1 0 0 11.8c.9 0 1.5-.6 1.5-1.4 0-.4-.2-.8-.4-1.1-.2-.3-.3-.6-.3-.9 0-.8.6-1.4 1.4-1.4h1.3c1.5 0 2.5-1 2.5-2.5C14 4 11.3 2.1 8 2.1Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><circle cx="5.1" cy="7.4" r=".75" fill="currentColor"/><circle cx="7.1" cy="4.9" r=".75" fill="currentColor"/><circle cx="10.2" cy="5.2" r=".75" fill="currentColor"/>"#,
+};
+
+/// Editor category (three sliders).
+pub static SLIDERS: Icon = Icon {
+    name: "liditor-sliders",
+    view: 16.0,
+    body: r#"<path d="M2.4 4.4h3.2M8.4 4.4h5.2M2.4 8h6.2M11.8 8h1.8M2.4 11.6h1.8M7 11.6h6.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><circle cx="7" cy="4.4" r="1.55" stroke="currentColor" stroke-width="1.4"/><circle cx="10.4" cy="8" r="1.55" stroke="currentColor" stroke-width="1.4"/><circle cx="5.6" cy="11.6" r="1.55" stroke="currentColor" stroke-width="1.4"/>"#,
+};
+
+/// Markdown category (page with M down-arrow).
+pub static MARKDOWN: Icon = Icon {
+    name: "liditor-markdown",
+    view: 16.0,
+    body: r#"<rect x="1.9" y="2.5" width="12.2" height="11" rx="2.2" stroke="currentColor" stroke-width="1.4"/><path d="M4.2 10.3V5.8l1.7 2 1.7-2v4.5M10 5.8v4.5M8.8 9l1.2 1.2L11.2 9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+
+/// Keys category (keyboard).
+pub static KEYBOARD: Icon = Icon {
+    name: "liditor-keyboard",
+    view: 16.0,
+    body: r#"<rect x="1.7" y="4" width="12.6" height="8" rx="2" stroke="currentColor" stroke-width="1.4"/><circle cx="4.4" cy="6.6" r=".65" fill="currentColor"/><circle cx="6.8" cy="6.6" r=".65" fill="currentColor"/><circle cx="9.2" cy="6.6" r=".65" fill="currentColor"/><circle cx="11.6" cy="6.6" r=".65" fill="currentColor"/><path d="M4.4 9.4h7.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>"#,
+};
+
+/// Info badge (About).
+pub static INFO: Icon = Icon {
+    name: "liditor-info",
+    view: 16.0,
+    body: r#"<circle cx="8" cy="8" r="6.2" stroke="currentColor" stroke-width="1.4"/><path d="M8 7.2v4.1" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="8" cy="4.8" r=".95" fill="currentColor"/>"#,
+};
+
+/// Developer / person.
+pub static USER: Icon = Icon {
+    name: "liditor-user",
+    view: 16.0,
+    body: r#"<circle cx="8" cy="5.2" r="2.6" stroke="currentColor" stroke-width="1.4"/><path d="M2.8 13.7c.5-2.7 2.6-4.2 5.2-4.2s4.7 1.5 5.2 4.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>"#,
+};
+
+/// Project repository (code brackets).
+pub static REPO: Icon = Icon {
+    name: "liditor-repo",
+    view: 16.0,
+    body: r#"<path d="M5.6 5.2 2.8 8l2.8 2.8M10.4 5.2 13.2 8l-2.8 2.8M9.1 3.5 6.9 12.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+
+/// Licence (shield with check).
+pub static LICENSE: Icon = Icon {
+    name: "liditor-license",
+    view: 16.0,
+    body: r#"<path d="M8 1.9 13 3.6v4.2c0 3.1-2.1 5.3-5 6.4-2.9-1.1-5-3.3-5-6.4V3.6L8 1.9Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="m5.6 8 1.7 1.7 3.1-3.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+
+/// Built with (processor).
+pub static CPU: Icon = Icon {
+    name: "liditor-cpu",
+    view: 16.0,
+    body: r#"<rect x="4.5" y="4.5" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.4"/><path d="M6.5 2.2v2.3M9.5 2.2v2.3M6.5 11.5v2.3M9.5 11.5v2.3M2.2 6.5h2.3M2.2 9.5h2.3M11.5 6.5h2.3M11.5 9.5h2.3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>"#,
+};
+
+/// Version tag.
+pub static TAG: Icon = Icon {
+    name: "liditor-tag",
+    view: 16.0,
+    body: r#"<path d="M2.4 8.7V3.3c0-.5.4-.9.9-.9h5.4l5 5-5.9 5.9-5.4-4.6Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><circle cx="5.5" cy="5.5" r="1" fill="currentColor"/>"#,
+};
+
+/// Open file (page with arrow).
+pub static OPEN_FILE: Icon = Icon {
+    name: "liditor-open-file",
+    view: 16.0,
+    body: r#"<path d="M3.1 2.4h5.9l3.5 3.5v7.7H3.1V2.4Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M9 2.4V5.9h3.5M5.2 9.5h4.2M8 7.6l1.9 1.9L8 11.4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+
+/// Quick-open / go to file (page with magnifier).
+pub static GOTO_FILE: Icon = Icon {
+    name: "liditor-goto-file",
+    view: 16.0,
+    body: r#"<path d="M3.1 2.4h5.9l3.5 3.5v2.3M9 2.4V5.9h3.5M3.1 2.4v11.2h4.1" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="11" cy="10.4" r="2.3" stroke="currentColor" stroke-width="1.4"/><path d="m12.8 12.2 1.5 1.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>"#,
+};
+
+/// Go to line (arrow into numbered lines).
+pub static GOTO_LINE: Icon = Icon {
+    name: "liditor-goto-line",
+    view: 16.0,
+    body: r#"<path d="M2.6 3.6h10.8M2.6 8h4.2M2.6 12.4h10.8M8 8h5.4M11.1 5.9 13.4 8l-2.3 2.1" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+
+/// Command palette (prompt in a rounded panel).
+pub static COMMAND: Icon = Icon {
+    name: "liditor-command",
+    view: 16.0,
+    body: r#"<rect x="2" y="2.8" width="12" height="10.4" rx="2.2" stroke="currentColor" stroke-width="1.4"/><path d="m5 6.4 2 1.8-2 1.8M8.6 10.1h2.8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};

@@ -9,6 +9,7 @@
 
 use liditor_core::config::{ColorMode, Language, ThemeChoice};
 use liditor_ui::i18n::tr;
+use liditor_ui::icons;
 use liditor_ui::theme;
 use rune::tok::{self, type_};
 use rune::{El, ScrollSpec, Tx, col, el, row, text, text_input};
@@ -1958,21 +1959,21 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme, view_w: f32, view_h: f32) 
         nav.fill(t.bg)
     };
     nav = nav.child(
-        row().w_full().items_center().gap(8.0).padding(4.0).pb(8.0)
-            .child(el().size(20.0, 20.0).pixels(&crate::brand::logo()))
+        row().w_full().items_center().gap(9.0).padding(4.0).pb(8.0)
+            .child(crate::views::brand_mark(30.0, s))
             .child(text(s.t("settings.title")).font(type_::TITLE).color(t.text)),
     );
     nav = nav.child(search).child(el().w_full().h(6.0));
     for cat in SettingsCat::ALL {
         let active = s.settings_cat == cat && !searching;
         let label = s.t(cat.label_key());
-        let glyph = match cat {
-            SettingsCat::All => "◇",
-            SettingsCat::Appearance => "◐",
-            SettingsCat::Editor => "✎",
-            SettingsCat::Markdown => "M↓",
-            SettingsCat::Git => "⎇",
-            SettingsCat::Keys => "⌘",
+        let icon = match cat {
+            SettingsCat::All => &icons::LAYERS,
+            SettingsCat::Appearance => &icons::PALETTE,
+            SettingsCat::Editor => &icons::SLIDERS,
+            SettingsCat::Markdown => &icons::MARKDOWN,
+            SettingsCat::Git => &icons::BRANCH,
+            SettingsCat::Keys => &icons::KEYBOARD,
         };
         let mut item = row()
             .key(format!("set-cat-{}", cat.id()))
@@ -1989,7 +1990,7 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme, view_w: f32, view_h: f32) 
             .hover_fill(if active { p.accent.alpha(if p.dark { 0.26 } else { 0.17 }) } else { p.text.alpha(0.07) })
             .motion(rune::Spring::NONE)
             .child(el().w(2.5).h(14.0).radius(1.0).fill(if active { p.accent } else { p.accent.alpha(0.0) }))
-            .child(text(glyph).font(type_::SECTION).color(if active { p.accent } else { t.text_secondary }).w(16.0))
+            .child(el().w(17.0).h(17.0).center().child(rune::icon(icon, 15.0).color(if active { p.accent } else { t.text_secondary })))
             .child(text(label).font(type_::SECTION).color(if active { p.accent } else { t.text }).grow(1.0))
             .on_press(move |s: &mut App| {
                 s.settings_cat = cat;
@@ -2005,6 +2006,29 @@ pub(crate) fn settings_panel(s: &App, t: &tok::Theme, view_w: f32, view_h: f32) 
     }
     nav = nav
         .child(el().w_full().grow(1.0))
+        .child(
+            row()
+                .key("settings-about")
+                .role("button")
+                .label(s.t("about.title").to_string())
+                .w_full()
+                .h(30.0)
+                .items_center()
+                .gap(8.0)
+                .pl(6.0)
+                .pr(8.0)
+                .radius(if sf.modern { sf.radius_xs } else { 4.0 })
+                .fill(p.text.alpha(0.0))
+                .hover_fill(p.text.alpha(0.07))
+                .motion(rune::Spring::NONE)
+                .child(el().w(17.0).h(17.0).center().child(rune::icon(&icons::INFO, 15.0).color(t.text_secondary)))
+                .child(text(s.t("about.title").to_string()).font(type_::SECTION).color(t.text).grow(1.0))
+                .child(text(format!("v{}", env!("CARGO_PKG_VERSION"))).font(type_::MONO_CAPTION).color(t.text_secondary.alpha(0.65)))
+                .on_press(|s: &mut App| {
+                    s.settings_open = false;
+                    s.about_open = true;
+                }),
+        )
         .child(
             col().w_full().gap(2.0).padding(6.0)
                 .child(text("config.toml").font(type_::MONO_CAPTION).color(t.text_secondary.alpha(0.7)))
