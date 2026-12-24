@@ -2,8 +2,16 @@ name: ci
 
 on:
   push:
+    branches:
+      - main
   pull_request:
   workflow_dispatch:
+
+# Per-ref concurrency: new commits on the same branch/PR cancel superseded runs, while different
+# branches never cancel each other. To run CI manually on any branch, use Actions -> ci -> Run workflow.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 # Rune is consumed as a path dependency at this exact revision, cloned next to this repo
 # (`../rune`). Bump RUNE_REV and Cargo.lock together, or the vendor patches stop matching.
@@ -14,11 +22,11 @@ env:
 
 jobs:
   linux:
-    # Linux only for the first green run. Windows/macOS are added once this job is stable.
+    # Linux x64 build, full workspace unit tests and headless software-Vulkan smoke regression.
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Rune checkout at the pinned revision
         run: |
           git clone --filter=blob:none --no-checkout "$RUNE_REPO" ../rune
@@ -37,17 +45,17 @@ jobs:
           sudo apt-get install -y --no-install-recommends -o Acquire::Retries=3 \
             libxkbcommon-dev libx11-dev libxcb1-dev libwayland-dev \
             libvulkan1 mesa-vulkan-drivers vulkan-tools
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
-      - name: pyright for the two LSP cases
+      - name: pyright for the live LSP smoke case
         run: npm i -g pyright
       - name: Build
         run: cargo build
-      - name: Unit tests (core, lsp, editor, ui)
+      - name: Unit tests (full Cargo workspace)
         run: |
           set -o pipefail
-          if ! cargo test -p liditor-core -p liditor-lsp -p liditor-editor -p liditor-ui -p liditor-app 2>&1 | tee unit-tests.log; then
+          if ! cargo test --workspace 2>&1 | tee unit-tests.log; then
             bash scripts/ci-failure-annotations.sh unit-tests.log
             exit 1
           fi
@@ -87,7 +95,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Rune checkout at the pinned revision
         run: |
           git clone --filter=blob:none --no-checkout "$RUNE_REPO" ../rune

@@ -1,15 +1,26 @@
 name: release-portable
 
 # One intentional trigger file keeps this out of the normal CI loop:
-# bump .release-trigger when you want new portable archives.
+# bump `.release-trigger` on `main` when you want new portable archives.
+# `publish` is additionally gated to `refs/heads/main` (so manual runs on non-main branches can
+# build and test packages as a dry run, but never touch GitHub Releases) and runs only after
+# both platform jobs pass unit tests — plus a headless smoke pass on an optimized release build.
 on:
   push:
+    branches:
+      - main
     paths:
       - ".release-trigger"
   workflow_dispatch:
 
 permissions:
   contents: write
+
+# Serialize releases so two runs never race to publish to the same tag; never cancel a release
+# half-way through uploading its artifacts (`cancel-in-progress: false`).
+concurrency:
+  group: release-portable
+  cancel-in-progress: false
 
 env:
   RUNE_REV: f118ed6f0aa1920ee2f3f773f9ad4f600658bff9
@@ -22,7 +33,9 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
       - name: Rune checkout at the pinned revision
         run: |
           git clone --filter=blob:none --no-checkout "$RUNE_REPO" ../rune
@@ -35,18 +48,50 @@ jobs:
           toolchain: "1.99.1"
       - name: Build deps
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          sudo apt-get update -o Acquire::Retries=3
+          sudo apt-get install -y --no-install-recommends -o Acquire::Retries=3 \
             libxkbcommon-dev libx11-dev libxcb1-dev libwayland-dev \
-            libvulkan1 mesa-vulkan-drivers
+            libvulkan1 mesa-vulkan-drivers vulkan-tools
+      # Unit tests run with the exact same command as `ci` before any archive is built.
+      - name: Unit tests (full Cargo workspace)
+        run: |
+          set -o pipefail
+          if ! cargo test --workspace 2>&1 | tee unit-tests.log; then
+            bash scripts/ci-failure-annotations.sh unit-tests.log
+            exit 1
+          fi
       - name: Release build
         env:
           CARGO_PROFILE_RELEASE_DEBUG: "false"
           CARGO_PROFILE_RELEASE_STRIP: symbols
         run: cargo build --release
+      # Package the production release binary BEFORE building the smoke variant. Rune's
+      # `tooling` feature is intentionally OFF in production release builds (it would parse
+      # `--script`/`--tree` flags and add ~3.5 MB), so a plain release binary ignores smoke flags
+      # and opens an interactive window instead. We therefore pack and checksum the untouched
+      # production archive first, then smoke-test a release-optimized build with `rune/tooling`.
       - name: Package tarball
-        run: bash scripts/package-portable.sh
-      - uses: actions/upload-artifact@v4
+        run: |
+          bash scripts/package-portable.sh
+          sha256sum dist/*.tar.gz > "$RUNNER_TEMP/package.sha256"
+          cat "$RUNNER_TEMP/package.sha256"
+      - name: Build release-profile smoke binary (with rune/tooling)
+        env:
+          CARGO_PROFILE_RELEASE_DEBUG: "false"
+          CARGO_PROFILE_RELEASE_STRIP: symbols
+        run: cargo build --release -p liditor-app --features rune/tooling
+      - name: Headless smoke on release-profile build (no pyright)
+        run: |
+          set -o pipefail
+          ICD=$(ls /usr/share/vulkan/icd.d/*lvp*.json 2>/dev/null | head -1)
+          echo "using ICD: $ICD"
+          if ! VK_ICD_FILENAMES="$ICD" VK_DRIVER_FILES="$ICD" \
+            python3 tests/smoke.py target/release/liditor --fast 2>&1 | tee smoke-release.log; then
+            bash scripts/ci-failure-annotations.sh smoke-release.log
+            exit 1
+          fi
+          sha256sum -c "$RUNNER_TEMP/package.sha256"
+      - uses: actions/upload-artifact@v7
         with:
           name: linux-portable
           path: dist/*.tar.gz
@@ -60,7 +105,9 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
       - name: Rune checkout at the pinned revision
         run: |
           git clone --filter=blob:none --no-checkout "$RUNE_REPO" ../rune
@@ -71,6 +118,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.99.1"
+      # Same proven command as `ci` on Windows; run before packaging so failing tests block Release.
+      - name: Unit tests (full Cargo workspace)
+        run: |
+          set -o pipefail
+          if ! cargo test --workspace 2>&1 | tee unit-tests.log; then
+            bash scripts/ci-failure-annotations.sh unit-tests.log
+            exit 1
+          fi
       - name: Release build (static MSVC runtime)
         env:
           RUSTFLAGS: "-C target-feature=+crt-static"
@@ -80,7 +135,7 @@ jobs:
       - name: Package zip
         shell: pwsh
         run: ./scripts/package-portable.ps1
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows-portable
           path: dist/*.zip
@@ -89,10 +144,16 @@ jobs:
   publish:
     name: Publish GitHub Release
     needs: [linux, windows]
+    # Hard gate: manual `workflow_dispatch` from any non-main branch can build/test above,
+    # but only `main` may ever publish or modify a GitHub Release.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/download-artifact@v7
         with:
           path: artifacts
           merge-multiple: true
@@ -140,9 +201,10 @@ jobs:
             echo "prerelease=$PRERELEASE"
             echo "body_path=$RUNNER_TEMP/release-notes.md"
           } >> "$GITHUB_OUTPUT"
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.notes.outputs.tag }}
+          target_commitish: ${{ github.sha }}
           name: Liditor ${{ steps.notes.outputs.version }}
           prerelease: ${{ steps.notes.outputs.prerelease }}
           body_path: ${{ steps.notes.outputs.body_path }}
