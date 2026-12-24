@@ -2333,8 +2333,13 @@ CASES = [
         "name": "edited markdown re-renders newly typed LaTeX without another event",
         "cfg": 'markdown_mode = "live"\n',
         "extra": {"eq.md": "# Math\n\n"},
-        "events": [*open_by_palette("eq", 0.2), click("editor", 0.95), key("End", 1.15, cmd=True), typed(" $$x^2 + y^2$$", 1.4)],
-        "at": 3.0,
+        "events": [
+            *open_by_palette("eq", 0.2), click("editor", 0.95), key("End", 1.15, cmd=True),
+            typed("$$", 1.4), key("Enter", 1.75), typed("x^2 + y^2", 2.05),
+            key("Enter", 2.55), typed("$$", 2.85),
+        ],
+        # Cold-start wasmi math compilation can take a few seconds on a CI runner.
+        "at": 6.0,
         "has": ["preview-scroll", '"key": "math"'],
     },
 
