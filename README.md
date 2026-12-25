@@ -101,12 +101,16 @@ Get-FileHash .\liditor-0.6.3-windows-x64-portable.zip -Algorithm SHA256
 
 ## Command Line
 
-At startup Liditor uses the workspace directory from **`LIDITOR_ROOT`** (or legacy `EDITOR_ROOT`), falling back to the **current working directory**, then restores your previous session's tabs and backs up unsaved work. To open a specific folder from a terminal, run Liditor *inside* that folder (or set `LIDITOR_ROOT`). Inside the app, use **`Ctrl+O`** to open a file, **`Ctrl+Shift+O`** to open a folder, and **`Ctrl+P`** to jump to any file in the workspace.
+At startup Liditor picks the workspace directory first: **`LIDITOR_ROOT`** (or legacy `EDITOR_ROOT`) wins; otherwise it is inferred from the command-line target (a folder argument becomes the workspace, a file outside the current directory uses its parent folder, everything else uses the current directory). It then opens any command-line file or reads standard input and restores your previous session's tabs and unsaved work. Inside the app, use **`Ctrl+O`** to open a file, **`Ctrl+Shift+O`** to open a folder, and **`Ctrl+P`** to jump to any file in the workspace.
 
 ```powershell
 # Windows PowerShell
 cd C:\path\to\project
 .\liditor.exe
+
+# Open a file at line 42, column 8, or read standard input into an untitled buffer:
+.\liditor.exe src\main.rs:42:8
+Get-Content notes.md | .\liditor.exe -
 
 # Or open another folder without changing directory:
 $env:LIDITOR_ROOT = "D:\code\other-project"
@@ -116,17 +120,21 @@ $env:LIDITOR_ROOT = "D:\code\other-project"
 ```bash
 # Linux / shell
 cd /path/to/project
-./liditor
+./liditor                              # open the current folder (restores the last session)
+./liditor src/main.rs:42:8             # open a file and jump to line 42, column 8
+./liditor /path/to/project             # open that folder as the workspace
+cat notes.md | ./liditor -             # read stdin into an untitled buffer (Ctrl+S to save)
+./liditor --version                    # print the version and exit
 
 # Open a folder by environment variable, with diagnostic logging enabled:
 LIDITOR_ROOT=/path/to/project ./liditor --diag
 ```
 
-Pass `--diag` (or set `LIDITOR_DIAG=1`) to record startup timings, active renderer, slow event-loop phases, and glass fallback decisions to `state/diag.log` (`data/state/diag.log` in portable mode), which makes bug reports much easier to diagnose.
+`--version` / `-V` prints the version and exits; in production builds without Rune's tooling flags, `--help` / `-h` prints a short usage summary. Pass `--diag` (or set `LIDITOR_DIAG=1`) to record startup timings, active renderer, slow event-loop phases, and glass fallback decisions to `state/diag.log` (`data/state/diag.log` in portable mode), which makes bug reports much easier to diagnose.
 
 | Variable | Purpose |
 | --- | --- |
-| `LIDITOR_ROOT` | Initial workspace directory (default: current working directory) |
+| `LIDITOR_ROOT` | Initial workspace directory (default: inferred from the command-line target, otherwise the current working directory) |
 | `LIDITOR_CONFIG` | Explicit path to `config.toml` (overrides portable and profile paths) |
 | `LIDITOR_DATA` | Explicit portable data directory (overrides `data/` beside the executable) |
 | `LIDITOR_STATE` | Explicit path to `session.json` (default: `state/session.json` under data or state dir) |

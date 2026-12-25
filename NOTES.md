@@ -593,3 +593,19 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 - 发现 0.6.2 的 512px Logo 由 ImageMagick MSVG 渲染渐变时每行交替输出渐变色端点，产生横向条纹；改用 Python/Pillow 超采样矢量路径（圆角/折角/渐变/内描边）重新生成无条纹透明 `assets/icons/liditor-512.png` 与 `liditor-512.rgba`，浅色主题截图确认干净。
 - 同步修复 CI 失败的编辑 Markdown 自动渲染 LaTeX 冒烟：`typed()` 每字符 35ms，按键 Enter 需排在字符串输入完成后，公式改为多行 `$$` 块并延长等待；本地通过。
 - 版本升至 0.6.3：Cargo.toml/Cargo.lock、README 校验示例、`.release-trigger`、`CHANGELOG.md`、`release-notes/v0.6.3.md`。
+
+
+### 第五十八批：云端三包（P1/P2/P3）审查落地与合并（2026-12-25，不发版）
+
+- **PR #1 P1（稳定性与测试根因）** `fix/p1-preview-math-smoke` 快进合并为 `388af70`：Markdown 预览节流补尾部唤醒（`preview_debounce` + 5 条单测，180ms 窗口内的最后一次编辑不再丢帧）；LaTeX 数学冷启动修复（补丁 0008：worker 预热、`Invalid`/`Transient` 分流、500ms 单次预算 + 3 次退避重试、`clear_bitmaps` 清理 `Failed`、`pending_count`）；`tests/smoke.py` 支持 `--settle` 并改用确定性等待替代固定 sleep。Rune 补丁链本地升级到 8 个（`apply-rune-patches.sh ../rune` 校验通过）。
+- **PR #2 P2（CI / 发布门禁）** `chore/p2-ci-release-gates` 变基后 CI Linux/Windows 全绿，快进合并为 `3182bb1`：push 仅 `main` + `pull_request` + `workflow_dispatch`，按 ref 并发取消旧跑；所有 checkout 锁定 `github.sha`；发布先跑全工作区单测 → 打生产包并记录 SHA256 → 另建带 `rune/tooling` 的 release 冒烟二进制跑 `--fast` → 校验 `sha256sum -c` 防污染 → `publish` 仅 `main` 且 `target_commitish` 固定；Release 正文自动读取 `release-notes/v<版本>.md`（缺省回退模板）；actions 升级到 node24 版本（checkout/setup-node/upload-artifact/download-artifact v5/v5/v7/v7、action-gh-release v3）。
+- **PR #3 P3（文档漂移与文案校准）** `docs/p3-readme-doc-drift` 变基后 CI 全绿，快进合并为 `463c80f`：双语 README 指标改为 v0.6.3 可复现实测（`App::init` 2.1ms、`startup root=` 60.0ms、外部墙钟 85.8ms、Linux 包 21.90MiB、二进制 51.77MiB），发布/许可证政策与 `release-notes/`、打包脚本说明对齐（MITNC-1.0；此前 MIT 副本保持原授权）；新增 `scripts/bench-startup.py`（启动与包体积复现）与 `scripts/check-doc-links.py`（导读行号与文档相对链接校验，`--fix` 刷新）；Markdown 模式「预览编辑 / Live Edit」更名「上下双栏 / Live Stack」并同步设置搜索与说明。
+- 本地验证：`cargo test --workspace` **203 项通过**（app 70 / core 73 / editor 25 / lsp 24 / ui 11）；三包均先等 CI 绿再合并；本轮**不升级版本号、不触发 Release**（仍为 0.6.3）。
+
+
+### 第五十九批：命令行打开 `path[:line[:col]]`、`-` 标准输入与 `--version`
+
+- 新增 `crates/liditor-app/src/cli.rs`：`parse_open_args` 跳过 `--` 选项、保留单独的 `-`；`split_line_col` 从右侧最多剥两段 `:<数字>`（保留 Windows 盘符 `C:\...`）；`resolve_root` 在无 `LIDITOR_ROOT/EDITOR_ROOT` 时按目标推断工作区（目录→该目录、cwd 外文件→父目录、cwd 内文件或无目标→cwd）；`App::open_cli_targets` 依次打开目标、`-` 读标准输入进未命名缓冲区、最后一个带行号的文件跳转到 1 起行列。
+- `app::init` 读取 `rune::extra_args()`（Rune 工具参数先被剥离；`#[cfg(test)]` 下恒为空，避免 `cargo test` 过滤词被当成文件）；命令行给了目标时不再自动打开工作区首个文件；`main.rs` 增加 `--version`/`-V` 与正式构建的 `--help`/`-h` 用法输出。
+- 测试：`cli` 单元测试 6 项通过；新增冒烟 3 条（`cli opens file at line and column`、`cli stdin opens an untitled buffer`、`cli version prints the crate version`）全部 PASS；`scripts/check-doc-links.py` 0 stale（外移后 28 处导读行号已 `--fix` 刷新）。
+- 文档：双语 README「命令行 / Command Line」章节与 `LIDITOR_ROOT` 说明同步。

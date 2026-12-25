@@ -101,12 +101,16 @@ Get-FileHash .\liditor-0.6.3-windows-x64-portable.zip -Algorithm SHA256
 
 ## 命令行
 
-启动时 Liditor 从 **`LIDITOR_ROOT`**（兼容旧变量 `EDITOR_ROOT`）读取初始工作区目录；未设置时取**当前工作目录**，然后恢复上次会话打开的标签页并加载未保存备份。因此在终端里打开指定文件夹时，请进入该目录再启动（或设置 `LIDITOR_ROOT`）。在软件内部可以用 **`Ctrl+O`** 打开文件、**`Ctrl+Shift+O`** 打开文件夹，或用 **`Ctrl+P`** 快速跳转到工作区里的任意文件。
+启动时 Liditor 先确定工作区目录：**`LIDITOR_ROOT`**（兼容旧变量 `EDITOR_ROOT`）优先；否则按命令行目标推断（文件夹参数直接作为工作区；当前目录之外的文件取所在文件夹；其余用当前目录），然后打开命令行给出的文件或读取标准输入，并恢复上次会话打开的标签页与未保存备份。在软件内部可以用 **`Ctrl+O`** 打开文件、**`Ctrl+Shift+O`** 打开文件夹，或用 **`Ctrl+P`** 快速跳转到工作区里的任意文件。
 
 ```powershell
 # Windows PowerShell
 cd C:\path\to\project
 .\liditor.exe
+
+# 打开指定文件并跳到第 42 行第 8 列，或从标准输入新建缓冲区：
+.\liditor.exe src\main.rs:42:8
+Get-Content notes.md | .\liditor.exe -
 
 # 或者不改当前目录，直接指定要打开的文件夹：
 $env:LIDITOR_ROOT = "D:\code\other-project"
@@ -116,17 +120,21 @@ $env:LIDITOR_ROOT = "D:\code\other-project"
 ```bash
 # Linux / shell
 cd /path/to/project
-./liditor
+./liditor                              # 打开当前目录（并恢复上次会话）
+./liditor src/main.rs:42:8             # 打开文件并跳到第 42 行第 8 列
+./liditor /path/to/project             # 把该文件夹作为工作区打开
+cat notes.md | ./liditor -             # 从标准输入新建未命名缓冲区（Ctrl+S 另存）
+./liditor --version                    # 打印版本后退出
 
 # 用环境变量指定打开的文件夹，同时开启诊断日志：
 LIDITOR_ROOT=/path/to/project ./liditor --diag
 ```
 
-加上 `--diag`（或设置 `LIDITOR_DIAG=1`）会把启动各阶段耗时、当前渲染后端、慢事件循环阶段以及玻璃降级原因记录到 `state/diag.log`（便携模式下为 `data/state/diag.log`），反馈问题时附上这份日志能大幅减少排查来回。
+`--version` / `-V` 打印版本并退出；未启用 Rune 工具参数的正式构建中，`--help` / `-h` 打印简短用法。加上 `--diag`（或设置 `LIDITOR_DIAG=1`）会把启动各阶段耗时、当前渲染后端、慢事件循环阶段以及玻璃降级原因记录到 `state/diag.log`（便携模式下为 `data/state/diag.log`），反馈问题时附上这份日志能大幅减少排查来回。
 
 | 环境变量 | 作用 |
 | --- | --- |
-| `LIDITOR_ROOT` | 初始工作区目录（默认：当前工作目录） |
+| `LIDITOR_ROOT` | 初始工作区目录（默认：按命令行目标推断，否则当前工作目录） |
 | `LIDITOR_CONFIG` | 显式指定 `config.toml` 路径（优先级高于便携和用户目录路径） |
 | `LIDITOR_DATA` | 显式指定便携数据目录（优先级高于可执行文件旁的 `data/`） |
 | `LIDITOR_STATE` | 显式指定 `session.json` 路径（默认：数据/状态目录下的 `state/session.json`） |
