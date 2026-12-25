@@ -1217,13 +1217,13 @@ pub(crate) fn system_smoothing() -> (FontSmoothing, &'static str) {
 
 /// Startup: root from `LIDITOR_ROOT` / `EDITOR_ROOT` / cwd, config, first file and session restore.
 /// 初始状态构造函数（传给 Rune 的 `AppSpec`）：
-/// 顺序：① 确定工作区根目录 `root`（环境变量 `LIDITOR_ROOT`/`EDITOR_ROOT` 优先，否则当前工作目录）并扫描文件树 `scan_files`；② 加载 `Config` 配置与自定义主题 JSON/TOML 文件；③ 填充庞大的 `App` 初始字段；④ **恢复上次会话** `restore_session()`（上次没关的标签、光标位置、工作区根、外观偏好等覆盖默认值，见 `session_ops.rs`）；⑤ 若会话里一个标签都没恢复出来，自动打开工作区里第一个 Markdown 文件或首个文本文件，空工作区则新建一个欢迎文档 `welcome = true`；⑥ 初始化 Markdown 预览与大纲缓存。
+/// 顺序：① 确定工作区根目录 `root`（环境变量 `LIDITOR_ROOT`/`EDITOR_ROOT` 优先，否则按命令行目标推断，再退到当前工作目录）并扫描文件树 `scan_files`；② 加载 `Config` 配置与自定义主题 JSON/TOML 文件；③ 填充庞大的 `App` 初始字段；④ **恢复上次会话** `restore_session()`（上次没关的标签、光标位置、工作区根、外观偏好等覆盖默认值，见 `session_ops.rs`）；⑤ 命令行给了 `path[:line[:col]]` / `-` 时打开这些目标并跳到指定行列（见 `cli.rs`）；否则若会话里一个标签都没恢复出来，自动打开工作区里第一个 Markdown 文件或首个文本文件，空工作区则新建一个欢迎文档 `welcome = true`；⑥ 初始化 Markdown 预览与大纲缓存。
 pub(crate) fn init() -> App {
     let t0 = std::time::Instant::now();
-    let root = liditor_core::config::env_any(&["LIDITOR_ROOT", "EDITOR_ROOT"])
-        .map(PathBuf::from)
-        .or_else(|| std::env::current_dir().ok())
-        .unwrap_or_else(|| PathBuf::from("."));
+    let cli = crate::cli::parse_open_args(crate::cli::app_args());
+    let env_root = liditor_core::config::env_any(&["LIDITOR_ROOT", "EDITOR_ROOT"]).map(PathBuf::from);
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let root = crate::cli::resolve_root(env_root, cwd.clone(), &cli);
     let files = scan_files(&root);
     let scan_ms = t0.elapsed().as_secs_f64() * 1000.0;
     let config = Config::load();
@@ -1470,7 +1470,9 @@ pub(crate) fn init() -> App {
     app.sync_system_dark(true);
     app.refresh_theme_cache();
     app.remember_workspace(root.clone());
-    if app.docs.is_empty() {
+    if !cli.is_empty() {
+        app.open_cli_targets(&cli, &cwd);
+    } else if app.docs.is_empty() {
         let first = app
             .files
             .iter()

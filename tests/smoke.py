@@ -106,7 +106,7 @@ def run_session(binary, root):
     return _tree(binary, ["--size", "600x420", "--at", "1.2",
                           "--tree", os.path.join(root, "t2.json")], env)
 
-def run(binary, root, events, at, lsp=False, zh=False, config=False, config_text=None, reset_config=True, theme=None, workspace=None, extra_env=None, settle=False):
+def run(binary, root, events, at, lsp=False, zh=False, config=False, config_text=None, reset_config=True, theme=None, workspace=None, extra_env=None, settle=False, open_args=None, stdin=None):
     script = os.path.join(root, "script.json")
     tree = os.path.join(root, "tree.json")
     with open(script, "w", encoding="utf-8") as f:
@@ -141,7 +141,10 @@ def run(binary, root, events, at, lsp=False, zh=False, config=False, config_text
         # Bounded wall-clock wait (App::settle_ready, <= 20 s inside the app) at the capture frame so
         # headless software rendering never samples a frame before background math workers finish.
         cmd.append("--settle")
-    proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=180 if settle else 600)
+    if open_args:
+        cmd += [a.replace("{root}", root) for a in open_args]
+    proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=180 if settle else 600,
+                          input=stdin)
     if proc.returncode != 0:
         raise AssertionError(f"exit {proc.returncode}\nstderr: {proc.stderr[-400:]}")
     with open(tree, encoding="utf-8") as f:
@@ -2348,6 +2351,31 @@ CASES = [
         "settle": True,
         "has": ["preview-scroll", '"key": "math"', '"timedOut": false'],
     },
+    {
+        # CLI: `liditor path:line:col` opens the file and jumps straight to that position.
+        "name": "cli opens file at line and column",
+        "events": [],
+        "open_args": ["{root}/alpha.md:3:2"],
+        "at": 1.2,
+        "has": ["alpha.md"],
+        "matches": [r"(Ln 3, Col 2|行 3，列 2)"],
+    },
+    {
+        # CLI: `liditor -` reads standard input into an untitled buffer.
+        "name": "cli stdin opens an untitled buffer",
+        "events": [],
+        "open_args": ["-"],
+        "stdin": "fn main() {}\n// from stdin\n",
+        "at": 1.2,
+        "value_has": ["// from stdin"],
+        "has": ["untitled-1.md"],
+    },
+    {
+        # CLI: `--version` prints the crate version and exits without a window.
+        "name": "cli version prints the crate version",
+        "cli_version": True,
+        "matches": [r"liditor \d+\.\d+\.\d+"],
+    },
 
 ]
 
@@ -2442,7 +2470,11 @@ def main():
                 print(f"SKIP  {case['name']}  ({why})")
                 continue
             try:
-                if case.get("watch"):
+                if case.get("cli_version"):
+                    proc = subprocess.run([binary, "--version"], capture_output=True, text=True, timeout=30)
+                    assert proc.returncode == 0, f"--version exited {proc.returncode}"
+                    tree = proc.stdout
+                elif case.get("watch"):
                     tree = run_watch(binary, root, case["at"])
                 elif case.get("session"):
                     tree = run_session(binary, root)
@@ -2457,7 +2489,8 @@ def main():
                                zh=case.get("zh", False), config=case.get("config", False),
                                config_text=case.get("cfg"), theme=case.get("theme", "dark"),
                                extra_env=case.get("env"),
-                               workspace=empty_ws, settle=case.get("settle", False))
+                               workspace=empty_ws, settle=case.get("settle", False),
+                               open_args=case.get("open_args"), stdin=case.get("stdin"))
                     if case.get("config_written") or case.get("config_lacks"):
                         cfg_text = open(os.path.join(root, "config.toml"), encoding="utf-8").read()
                         for needle in case.get("config_written", []):
