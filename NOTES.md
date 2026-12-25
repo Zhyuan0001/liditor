@@ -609,3 +609,11 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 - `app::init` 读取 `rune::extra_args()`（Rune 工具参数先被剥离；`#[cfg(test)]` 下恒为空，避免 `cargo test` 过滤词被当成文件）；命令行给了目标时不再自动打开工作区首个文件；`main.rs` 增加 `--version`/`-V` 与正式构建的 `--help`/`-h` 用法输出（用 `writeln!` 忽略无控制台的 Windows GUI 输出错误）。
 - 测试：`cli` 单元测试通过；新增冒烟 3 条（`cli opens file at line and column`、`cli stdin opens an untitled buffer`、`cli version prints the crate version`）全部 PASS；`cargo test --workspace` 207 项通过；无头 `--snap` 对比第 1 行与第 150 行截图确认编辑区确实滚动到目标行（状态栏「行 150，列 1」）；`scripts/check-doc-links.py` 0 stale（外移后导读行号已 `--fix` 刷新）。
 - 文档：双语 README「命令行 / Command Line」章节与 `LIDITOR_ROOT` 说明同步。
+
+
+### 第六十批：分支统一为单一 `main`（2026-12-26）
+
+- 确认 12 条旧分支均已并入 `main`（`git merge-base --is-ancestor` 全部通过）：`v0.3-refactor`、`chore/p2-ci-release-gates`、`docs/bilingual-readme-release`、`docs/code-comments-walkthrough`、`docs/p3-readme-doc-drift`、`feat/cli-open-path`、`fix/0.6.1-stability`、`fix/config-keys-roundtrip`、`fix/demo-safety-polish`、`fix/lsp-context-and-edits`、`fix/p1-preview-math-smoke`、`fix/replace-vim-git-polish`。
+- 远端与本地均删除上述 12 条分支并 `git fetch --prune`；仓库只保留 `main`（默认分支，`894da2c`），23 个 tag 与已发布 Release 不动。
+- 贡献者核对：全部 261 个提交的 author/committer 统一为 `Zhyuan0001 <jackyuan0001@sjtu.edu.cn>`，无其他身份/`Co-Authored-By`。
+- 说明：上文历史批次提到的 `v0.3-refactor` 等旧分支名只作开发记录保留；此后只在 `main` 上直接提交或用短命分支、合并后即删。CI（push 仅 `main` + PR）与 Release（仅 `main`）此前已由 P2 收窄，无需改动。
