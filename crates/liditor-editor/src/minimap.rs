@@ -103,6 +103,50 @@ pub fn rows(text: &str, lang: Option<&str>, max_rows: usize) -> Vec<MinimapRow> 
     out
 }
 
+/// One line of the minimap hover preview: 0-based buffer line, the text shown in the card
+/// (clipped to `max_chars` characters, trailing whitespace and CR removed) and syntax highlights
+/// with byte ranges relative to `text`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PreviewLine {
+    pub line: usize,
+    pub text: String,
+    pub highlights: Vec<(std::ops::Range<usize>, Paint)>,
+}
+
+/// Build the context window for the minimap hover preview around `focus` (0-based): up to
+/// `context` lines before and after. Highlights are taken from the whole buffer so multi-line
+/// comments and strings keep their paint on every previewed line.
+pub fn preview_lines(text: &str, focus: usize, lang: Option<&str>, context: usize, max_chars: usize) -> Vec<PreviewLine> {
+    let total = text.lines().count().max(1);
+    let focus = focus.min(total - 1);
+    let start = focus.saturating_sub(context);
+    let end = (focus + context + 1).min(total);
+    let starts = liditor_core::text::line_starts(text);
+    let highlights = syntax::highlight(lang, text);
+    let mut out = Vec::with_capacity(end - start);
+    for li in start..end {
+        let line_start = starts.get(li).copied().unwrap_or(text.len()).min(text.len());
+        let raw_end = starts.get(li + 1).map_or(text.len(), |&s| s.saturating_sub(1)).max(line_start).min(text.len());
+        let raw = text[line_start..raw_end].trim_end_matches('\r').trim_end();
+        let cut = if max_chars == usize::MAX { raw.len() } else { raw.char_indices().nth(max_chars).map_or(raw.len(), |(i, _)| i) };
+        let shown = &raw[..cut];
+        let shown_end = line_start + shown.len();
+        let mut local = Vec::new();
+        let mut hi = highlights.partition_point(|(r, _)| r.end <= line_start);
+        while hi < highlights.len() && highlights[hi].0.start < shown_end {
+            let (r, p) = &highlights[hi];
+            let a = r.start.max(line_start);
+            let b = r.end.min(shown_end);
+            if a < b {
+                local.push((a - line_start..b - line_start, *p));
+            }
+            hi += 1;
+        }
+        out.push(PreviewLine { line: li, text: shown.to_string(), highlights: local });
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -151,5 +195,43 @@ mod tests {
         let out = rows(&long, None, 5);
         assert_eq!(out[0].len, MAX_COLS);
         assert_eq!(out[0].segments.last().unwrap().end, MAX_COLS);
+    }
+
+    #[test]
+    fn preview_lines_windows_and_syntax_paints_the_focus_line() {
+        let text = "fn main() {\n    let value = 42;\n    // note\n}\n";
+        let lines = preview_lines(text, 1, Some("rust"), 1, 80);
+        assert_eq!(lines.iter().map(|l| l.line).collect::<Vec<_>>(), vec![0, 1, 2]);
+        assert_eq!(lines[1].text, "    let value = 42;");
+        assert!(lines[1].highlights.iter().any(|(_, p)| matches!(p, Paint::Kind(Syntax::Keyword))), "keyword painted");
+        assert!(lines[1].highlights.iter().any(|(_, p)| matches!(p, Paint::Kind(Syntax::Number))), "number painted");
+        assert!(lines[2].highlights.iter().any(|(_, p)| matches!(p, Paint::Kind(Syntax::Comment))), "comment painted");
+        for (range, _) in &lines[1].highlights {
+            assert!(range.start < range.end && range.end <= lines[1].text.len());
+            assert!(lines[1].text.is_char_boundary(range.start) && lines[1].text.is_char_boundary(range.end));
+        }
+    }
+
+    #[test]
+    fn preview_lines_keep_multiline_comment_paint() {
+        let text = "/* start\n   still comment\n*/\nfn f() {}\n";
+        let lines = preview_lines(text, 1, Some("rust"), 0, 80);
+        assert_eq!(lines.len(), 1);
+        let line = &lines[0];
+        assert_eq!(line.text, "   still comment");
+        assert!(line.highlights.iter().any(|(_, p)| matches!(p, Paint::Kind(Syntax::Comment))), "multiline comment keeps paint: {:?}", line.highlights);
+    }
+
+    #[test]
+    fn preview_lines_clip_by_chars_and_strip_crlf() {
+        let text = "one\r\n你好世界abc\n";
+        let first = preview_lines(text, 0, None, 0, 2);
+        assert_eq!(first[0].text, "on");
+        let second = preview_lines(text, 1, None, 0, 2);
+        assert_eq!(second[0].text, "你好");
+        let empty = preview_lines("", 7, Some("rust"), 4, 80);
+        assert_eq!(empty.len(), 1);
+        assert_eq!(empty[0].line, 0);
+        assert!(empty[0].text.is_empty());
     }
 }

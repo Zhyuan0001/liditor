@@ -617,3 +617,11 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 - 远端与本地均删除上述 12 条分支并 `git fetch --prune`；仓库只保留 `main`（默认分支，`894da2c`），23 个 tag 与已发布 Release 不动。
 - 贡献者核对：全部 261 个提交的 author/committer 统一为 `Zhyuan0001 <jackyuan0001@sjtu.edu.cn>`，无其他身份/`Co-Authored-By`。
 - 说明：上文历史批次提到的 `v0.3-refactor` 等旧分支名只作开发记录保留；此后只在 `main` 上直接提交或用短命分支、合并后即删。CI（push 仅 `main` + PR）与 Release（仅 `main`）此前已由 P2 收窄，无需改动。
+
+
+### 第六十一批：粘性滚动修正与对齐 + 小地图悬停预览语法高亮
+
+- **粘性滚动 bug 修复**：`sticky_scope_lines` 原来用 `(off - 2.0) / line_h` 估算顶部行，漏掉 CodeEditor 顶部 8pt 内边距（`PAD_Y`），每行边界提前约 1/3 行吸顶、把还露在顶端的真实标题重复盖住；改为 `top_display_line(off, line_h)` 先扣 `CODE_EDITOR_PAD_Y = 8.0` 再取整，并加单测覆盖 0/7.9/8/25.99/26/80pt 边界。`on_vertical_scroll` 回调现在会唤醒一帧（`s.wake`），滚动动画最后一帧结束后 `poll` 再按最终偏移重算 `sticky_headers`，不再停在旧标题上。
+- **粘性滚动视觉对齐**：旧实现用 `MONO_CAPTION` + `pl(12 + indent*4)`，既没对齐代码列又把行首空格重复缩进一次；改为按 CodeEditor 同一公式测出 gutter 宽（数字位数测量 + 两侧 10pt + 折叠列 14pt）加 code-pane 左内边距 10pt 作为 `code_x`，使用与编辑区相同的 `kit.ty.mono` 字体与原始行缩进直接落在代码列上；标签复用 `minimap::preview_lines` 做语法着色，行左侧细强调条 + 底部细分隔线 + 轻阴影，选中悬停/点击跳转保持。
+- **小地图悬停预览升级**：新增 `liditor-editor::minimap::preview_lines(text, focus, lang, context, max_chars)` 纯函数（整篇高亮取上下文窗、保留跨行注释/字符串着色、按字符裁剪、去 CRLF 与行尾空白）及 3 条单测；`minimap_preview` 改用 `kit.ty.mono` 字号、语法高亮 spans、目标行强调条 + 强调底色 + 强调色行号、`L<N>` 徽标 + 语言标签 + 分隔线、按目标行居中定位、加宽卡片（0.52×编辑区宽，320–440pt，常用代码行不再过早省略）。
+- **验证**：`cargo test --workspace` 211 项通过（app 75 / core 73 / editor 28 / lsp 24 / ui 11）；冒烟 `--only=sticky` 2/2、`--only="minimap hover"` 1/1 PASS；无头 `--snap` 截图复核粘性标题与代码列对齐、语法着色，小地图预览显示逐 token 语法色与目标行高亮；`scripts/check-doc-links.py` 0 stale（外移后 2 处导读行号已刷新）。不发版、不改版本号。

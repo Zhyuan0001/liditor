@@ -480,7 +480,7 @@ impl App {
         }
         let line_h = self.kit().ty.mono.line_px().max(1.0);
         let off = self.editor_scroll.get().max(0.0);
-        let display = ((off - 2.0).max(0.0) / line_h).floor() as usize;
+        let display = top_display_line(off, line_h);
         let model = folding::model_line_at_display(&d.folds, &d.fold_state, display);
         folding::scope_chain(&d.folds, model, 3)
     }
@@ -513,6 +513,15 @@ impl App {
     }
 }
 
+/// 编辑区顶部内边距（与 `rune-kit::code_editor::PAD_Y = 8.0` 保持一致，见 `../rune/crates/rune-kit/src/code_editor/mod.rs`）。
+const CODE_EDITOR_PAD_Y: f32 = 8.0;
+
+/// 视口最上方可见的显示行（0 起）：滚动偏移先扣掉编辑区顶部内边距再按行高取整，
+/// 这样某行头部还露在视口顶端时不会被提前吸顶成重复标题。
+fn top_display_line(off: f32, line_h: f32) -> usize {
+    ((off - CODE_EDITOR_PAD_Y).max(0.0) / line_h.max(1.0)).floor() as usize
+}
+
 fn flatten_symbols(nodes: &[liditor_lsp::SymbolNode], depth: usize, out: &mut Vec<OutlineItem>) {
     for n in nodes {
         out.push(OutlineItem {
@@ -522,6 +531,23 @@ fn flatten_symbols(nodes: &[liditor_lsp::SymbolNode], depth: usize, out: &mut Ve
             kind: n.kind,
         });
         flatten_symbols(&n.children, depth + 1, out);
+    }
+}
+
+#[cfg(test)]
+mod sticky_scroll_tests {
+    use super::top_display_line;
+
+    #[test]
+    fn top_display_line_waits_for_the_header_to_clear_the_viewport() {
+        // 第一行顶部有 8pt 内边距：滚到 25.9pt 时首行仍露在视口顶部，不能算成第 2 行。
+        assert_eq!(top_display_line(0.0, 18.0), 0);
+        assert_eq!(top_display_line(7.9, 18.0), 0);
+        assert_eq!(top_display_line(8.0, 18.0), 0);
+        assert_eq!(top_display_line(25.99, 18.0), 0);
+        assert_eq!(top_display_line(26.0, 18.0), 1);
+        assert_eq!(top_display_line(8.0 + 18.0 * 4.0, 18.0), 4);
+        assert_eq!(top_display_line(80.0, 18.0), 4);
     }
 }
 

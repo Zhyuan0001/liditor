@@ -130,6 +130,7 @@ pub(crate) fn editor_doc(s: &App, idx: usize, k: &Kit, t: &tok::Theme, height: f
     let mm_off = s.minimap_offset.clone();
     let mm_frac = s.minimap_height_frac.clone();
     let scroll_share = if idx == s.active { Some(s.editor_scroll.clone()) } else { None };
+    let scroll_wake = if idx == s.active { s.wake.clone() } else { None };
     let mut e = CodeEditor::new(&d.edit)
         .label(&d.name)
         .language_opt(d.lang.map(str::to_string))
@@ -158,6 +159,10 @@ pub(crate) fn editor_doc(s: &App, idx: usize, k: &Kit, t: &tok::Theme, height: f
         .on_vertical_scroll(move |off, max, viewport| {
             if let Some(sc) = &scroll_share {
                 sc.set(off);
+            }
+            // 滚动动画的最后一帧不会再触发下一次 poll：主动唤醒一帧，让吸顶作用域头按最终偏移刷新。
+            if let Some(w) = &scroll_wake {
+                w();
             }
             let total = max + viewport;
             if total > 0.5 {
@@ -239,36 +244,61 @@ pub(crate) fn sticky_scroll(s: &App, t: &tok::Theme, width: f32) -> El {
     if lines.is_empty() || d.edit.text.len() > 512 * 1024 || width <= 0.0 {
         return col().w(0.0).h(0.0);
     }
-    let line_h = s.kit().ty.mono.line_px().max(1.0);
+    let style = s.kit().ty.mono;
+    let line_h = style.line_px().max(1.0);
     let p = s.palette_colors();
     let bg = p.bg;
-    let mut stack = col().key("sticky-scroll").w(width).shrink().fill(bg);
+    let st = s.syntax_theme();
+    let text_lines = liditor_core::text::line_count(&d.edit.text).max(1);
+    let digits = text_lines.to_string().len().max(2);
+    let digits_w = rune::text::measure(&"8".repeat(digits), &[], style, None).0;
+    let fold_w = if d.folds.is_empty() { 0.0 } else { 14.0 };
+    // 与 CodeEditor 的 gutter（数字宽 + 两侧 10pt 内边距 + 折叠列 14pt）及 code-pane 左内边距 10pt 对齐，文字带原始缩进直接落在代码列上。
+    let code_x = (digits_w + 20.0).ceil() + fold_w + 10.0;
+    let mut stack = col().key("sticky-scroll").w(width).shrink().fill(bg).shadow(5.0, 14.0, theme::shadow(&p));
     for (i, line) in lines.iter().enumerate() {
-        let raw = d.edit.text.split('\n').nth(*line as usize).unwrap_or("");
-        let label = raw.trim_end().to_string();
-        let indent_chars = raw.chars().take_while(|c| *c == ' ' || *c == '\t').count();
-        let indent_px = (indent_chars as f32 * 4.0).min(36.0);
-        let target = *line as usize + 1;
+        let row_line = *line as usize;
+        let pl = minimap::preview_lines(&d.edit.text, row_line, d.lang, 0, usize::MAX).pop();
+        let raw = pl.as_ref().map(|x| x.text.clone()).unwrap_or_default();
+        let label = if raw.is_empty() { " ".to_string() } else { raw };
+        let spans: Vec<rune::Span> = pl
+            .as_ref()
+            .map(|x| {
+                st.spans(&x.highlights, 0)
+                    .into_iter()
+                    .filter_map(|mut sp| {
+                        let s0 = (sp.start as usize).min(label.len());
+                        let e0 = (sp.end as usize).min(label.len());
+                        if s0 >= e0 {
+                            return None;
+                        }
+                        sp.start = s0 as u32;
+                        sp.end = e0 as u32;
+                        Some(sp)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let target = row_line + 1;
         stack = stack.child(
             row()
                 .key(format!("sticky-line-{i}"))
                 .role("button")
-                .label(&label)
+                .label(label.trim())
                 .w_full()
                 .h(line_h)
                 .items_center()
-                .gap(6.0)
-                .pl(12.0 + indent_px)
-                .pr(12.0)
+                .pl(code_x)
+                .pr(10.0)
                 .fill(bg)
+                .border_sides([2.0, 0.0, 0.0, 0.0], p.accent.alpha(0.38))
                 .hover_fill(p.accent.alpha(if p.dark { 0.12 } else { 0.09 }))
                 .motion(rune::Spring::NONE)
-                .child(el().w(2.0).h((line_h * 0.55).max(4.0)).radius(1.0).fill(p.accent.alpha(0.55)))
-                .child(text(&label).font(type_::MONO_CAPTION).color(t.text).grow(1.0).truncate())
+                .child(text(&label).font(style).color(t.text).spans(spans).grow(1.0).truncate())
                 .on_press(move |s: &mut App| s.goto_line_col(target, 1)),
         );
     }
-    stack = stack.child(el().w(width).h(1.0).fill(p.text.alpha(0.08)));
+    stack = stack.child(el().w(width).h(1.0).fill(p.text.alpha(0.10)));
     stack.pin(Some(0.0), Some(0.0), None, None)
 }
 
@@ -746,53 +776,90 @@ pub(crate) fn minimap_preview(s: &App, t: &tok::Theme, height: f32, editor_w: f3
     let total = liditor_core::text::line_count(body).max(1);
     let line = line.min(total - 1);
     let m = minimap_metrics(body, height);
-    let top = (4.0 + (line as f32 / (total.saturating_sub(1)).max(1) as f32) * m.track_h - 34.0).clamp(4.0, (height - 150.0).max(4.0));
     let p = s.palette_colors();
     let sf = s.surface_style();
-    let card_w = (editor_w * 0.44).clamp(250.0, 360.0);
-    let start = line.saturating_sub(4);
-    let end = (line + 5).min(total);
+    let st = s.syntax_theme();
+    let style = s.kit().ty.mono;
+    let line_h = style.line_px().max(12.0);
+    let row_h = line_h + 2.0;
+    let lines = minimap::preview_lines(body, line, d.lang, 4, 80);
+    let card_h = 22.0 + lines.len() as f32 * row_h + 26.0;
+    let ideal = 4.0 + (line as f32 / (total.saturating_sub(1)).max(1) as f32) * m.track_h - card_h * 0.5;
+    let top = ideal.clamp(4.0, (height - card_h).max(4.0));
+    let card_w = (editor_w * 0.52).clamp(320.0, 440.0);
     let mut lines_col = col().w_full().gap(1.0);
-    for (idx, raw) in body.lines().enumerate().skip(start).take(end - start) {
-        let target = idx == line;
-        let clipped: String = raw.chars().take(72).collect();
-        let shown = if clipped.is_empty() { " ".to_string() } else { clipped };
+    for pl in &lines {
+        let target = pl.line == line;
+        let shown = if pl.text.is_empty() { " ".to_string() } else { pl.text.clone() };
+        let spans: Vec<rune::Span> = st
+            .spans(&pl.highlights, 0)
+            .into_iter()
+            .filter_map(|mut sp| {
+                let s0 = (sp.start as usize).min(shown.len());
+                let e0 = (sp.end as usize).min(shown.len());
+                if s0 >= e0 {
+                    return None;
+                }
+                sp.start = s0 as u32;
+                sp.end = e0 as u32;
+                Some(sp)
+            })
+            .collect();
         let mut r = row()
-            .key(format!("minimap-preview-line-{idx}"))
+            .key(format!("minimap-preview-line-{}", pl.line))
             .w_full()
-            .h((s.kit().ty.mono.line_px() * 0.85).max(14.0))
+            .h(row_h)
             .items_center()
             .gap(8.0)
-            .padding(4.0)
+            .pl(5.0)
+            .pr(7.0)
             .radius(if sf.modern { 4.0 } else { 2.0 })
             .motion(rune::Spring::NONE);
         if target {
-            r = r.fill(p.accent.alpha(if p.dark { 0.16 } else { 0.11 }));
+            r = r
+                .fill(p.accent.alpha(if p.dark { 0.17 } else { 0.12 }))
+                .child(el().w(2.0).h((line_h * 0.72).max(8.0)).radius(1.0).fill(p.accent));
+        } else {
+            r = r.child(el().w(2.0).h(line_h));
         }
         lines_col = lines_col.child(
-            r.child(text(format!("{:>4}", idx + 1)).font(type_::MONO_CAPTION).color(if target { p.accent } else { p.muted }).w(30.0))
-                .child(text(&shown).font(type_::MONO_CAPTION).color(if target { t.text } else { t.text_secondary }).grow(1.0).truncate()),
+            r.child(text(format!("{:>4}", pl.line + 1)).font(style).color(if target { p.accent } else { p.muted }).w(30.0))
+                .child(
+                    text(&shown)
+                        .font(style)
+                        .color(if target { t.text } else { t.text_secondary })
+                        .spans(spans)
+                        .grow(1.0)
+                        .truncate(),
+                ),
         );
     }
+    let badge = row()
+        .h(18.0)
+        .px(6.0)
+        .items_center()
+        .radius(if sf.modern { 4.0 } else { 2.0 })
+        .fill(p.accent.alpha(if p.dark { 0.18 } else { 0.12 }))
+        .child(text(format!("L{}", line + 1)).font(type_::SECTION).color(p.accent));
+    let header = row()
+        .w_full()
+        .justify_between()
+        .items_center()
+        .child(badge)
+        .child(text(d.lang.unwrap_or("")).font(type_::SECTION).color(t.text_secondary));
     let card = col()
         .key("minimap-preview")
         .role("note")
         .label(format!("L{}", line + 1))
         .w(card_w)
         .padding(8.0)
-        .gap(3.0)
+        .gap(4.0)
         .radius(if sf.modern { sf.radius_sm } else { 4.0 })
         .fill(t.card)
         .border(1.0, t.card_border)
-        .shadow(10.0, 24.0, theme::shadow(&p))
-        .child(
-            row()
-                .w_full()
-                .justify_between()
-                .items_center()
-                .child(text(format!("L{}", line + 1)).font(type_::SECTION).color(p.accent))
-                .child(text(d.lang.unwrap_or("")).font(type_::SECTION).color(t.text_secondary)),
-        )
+        .shadow(12.0, 28.0, theme::shadow(&p))
+        .child(header)
+        .child(el().w_full().h(1.0).fill(t.card_border))
         .child(lines_col);
     card.pin(None, Some(top), Some(82.0), None)
 }
