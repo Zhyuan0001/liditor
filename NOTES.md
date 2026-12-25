@@ -605,7 +605,7 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 
 ### 第五十九批：命令行打开 `path[:line[:col]]`、`-` 标准输入与 `--version`
 
-- 新增 `crates/liditor-app/src/cli.rs`：`parse_open_args` 跳过 `--` 选项、保留单独的 `-`；`split_line_col` 从右侧最多剥两段 `:<数字>`（保留 Windows 盘符 `C:\...`）；`resolve_root` 在无 `LIDITOR_ROOT/EDITOR_ROOT` 时按目标推断工作区（目录→该目录、cwd 外文件→父目录、cwd 内文件或无目标→cwd）；`App::open_cli_targets` 依次打开目标、`-` 读标准输入进未命名缓冲区、最后一个带行号的文件跳转到 1 起行列。
-- `app::init` 读取 `rune::extra_args()`（Rune 工具参数先被剥离；`#[cfg(test)]` 下恒为空，避免 `cargo test` 过滤词被当成文件）；命令行给了目标时不再自动打开工作区首个文件；`main.rs` 增加 `--version`/`-V` 与正式构建的 `--help`/`-h` 用法输出。
-- 测试：`cli` 单元测试 6 项通过；新增冒烟 3 条（`cli opens file at line and column`、`cli stdin opens an untitled buffer`、`cli version prints the crate version`）全部 PASS；`scripts/check-doc-links.py` 0 stale（外移后 28 处导读行号已 `--fix` 刷新）。
+- 新增 `crates/liditor-app/src/cli.rs`：`parse_open_args` 跳过 `--` 选项、保留单独的 `-`；`split_line_col` 从右侧最多剥两段 `:<数字>`（保留 Windows 盘符 `C:\...`）；`resolve_root` 在无 `LIDITOR_ROOT/EDITOR_ROOT` 时按目标推断工作区（目录→该目录、cwd 外文件→父目录、cwd 内文件或无目标→cwd）；`App::open_cli_targets` 依次打开目标、`-` 读标准输入进未命名缓冲区、最后一个带行号的文件跳转到 1 起行列（仅文件确实打开成功时跳转），并设置 `cli_scroll` 让 `poll` 用 `scroll_to_y` 把目标行滚到视口顶部（按折叠隐藏行换算显示行，重试一帧防首帧视图未挂载）。
+- `app::init` 读取 `rune::extra_args()`（Rune 工具参数先被剥离；`#[cfg(test)]` 下恒为空，避免 `cargo test` 过滤词被当成文件）；命令行给了目标时不再自动打开工作区首个文件；`main.rs` 增加 `--version`/`-V` 与正式构建的 `--help`/`-h` 用法输出（用 `writeln!` 忽略无控制台的 Windows GUI 输出错误）。
+- 测试：`cli` 单元测试通过；新增冒烟 3 条（`cli opens file at line and column`、`cli stdin opens an untitled buffer`、`cli version prints the crate version`）全部 PASS；`cargo test --workspace` 207 项通过；无头 `--snap` 对比第 1 行与第 150 行截图确认编辑区确实滚动到目标行（状态栏「行 150，列 1」）；`scripts/check-doc-links.py` 0 stale（外移后导读行号已 `--fix` 刷新）。
 - 文档：双语 README「命令行 / Command Line」章节与 `LIDITOR_ROOT` 说明同步。
