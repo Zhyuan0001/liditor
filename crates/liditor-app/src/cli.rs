@@ -104,12 +104,14 @@ impl App {
                 OpenArg::File { path, line, col } => {
                     let p = if Path::new(path).is_absolute() { PathBuf::from(path) } else { cwd.join(path) };
                     self.open(&p);
-                    jump = line.map(|l| (l, col.unwrap_or(1)));
+                    let opened = self.docs.get(self.active).and_then(|d| d.path.as_deref()) == Some(p.as_path());
+                    jump = if opened { line.map(|l| (l, col.unwrap_or(1))) } else { None };
                 }
             }
         }
         if let Some((line, col)) = jump {
             self.goto_line_col(line, col);
+            self.cli_scroll = Some((line.saturating_sub(1), 2));
         }
     }
 }

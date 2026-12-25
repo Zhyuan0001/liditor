@@ -351,6 +351,8 @@ pub(crate) struct App {
     pub minimap_height_frac: rune::Live<f32>,
     /// Vertical scroll offset (points) of the active code editor, shared with its scroll callback.
     pub editor_scroll: std::rc::Rc<std::cell::Cell<f32>>,
+    /// 命令行打开文件跳行后待执行的首次滚动：`(0 起的模型行号, 剩余尝试帧数)`，在 `poll` 里换算显示行并 `scroll_to_y`。
+    pub cli_scroll: Option<(usize, u8)>,
     /// Fold-header model lines currently pinned by sticky scroll.
     pub sticky_headers: std::cell::RefCell<Vec<u32>>,
     /// Model line hovered on the minimap, shown as a code preview card beside it.
@@ -1314,6 +1316,7 @@ pub(crate) fn init() -> App {
         minimap_offset: rune::Live::new([0.0, 0.0]),
         minimap_height_frac: rune::Live::new(1.0),
         editor_scroll: std::rc::Rc::new(std::cell::Cell::new(0.0)),
+        cli_scroll: None,
         sticky_headers: std::cell::RefCell::new(Vec::new()),
         minimap_hover: None,
         math_client: rune_kit::math::Client::default(),
@@ -2365,6 +2368,27 @@ pub(crate) fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     if let Some(key) = s.pending_focus.take() {
         tx.focus(&key, false);
         changed = true;
+    }
+    // 命令行打开 `path:line[:col]` 后把目标行滚到视口顶部（前几帧视图可能尚未挂载，重试一帧；
+    // 折叠隐藏的行不计入显示行，换算方式与 minimap/sticky scroll 一致）。
+    if let Some((line, tries)) = s.cli_scroll {
+        let line_h = s.kit().ty.mono.line_px().max(1.0);
+        let (line, hidden) = match s.docs.get(s.active) {
+            Some(d) => {
+                let total = liditor_core::text::line_count(&d.edit.text).max(1);
+                let line = line.min(total.saturating_sub(1));
+                let hidden: usize = d
+                    .folds
+                    .iter()
+                    .filter(|r| d.fold_state.is_collapsed(r.start_line) && r.end_line < line as u32)
+                    .map(|r| (r.end_line - r.start_line) as usize)
+                    .sum();
+                (line, hidden)
+            }
+            None => (0, 0),
+        };
+        tx.scroll_to_y("editor/scroll-scroll-area/scroll", line.saturating_sub(hidden) as f32 * line_h);
+        s.cli_scroll = (tries > 1).then_some((line, tries - 1));
     }
     if let Some(i) = s.pending_font.take() {
         s.mono = i.min(liditor_core::config::MONO_NAMES.len() - 1);

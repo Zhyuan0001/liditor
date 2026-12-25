@@ -43,17 +43,21 @@ mod vim_ops;
 mod views;
 
 use app::App;
+use std::io::Write as _;
 
 fn main() {
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
     if raw_args.iter().any(|a| a == "--version" || a == "-V") {
-        println!("liditor {}", env!("CARGO_PKG_VERSION"));
+        let mut out = std::io::stdout();
+        let _ = writeln!(out, "liditor {}", env!("CARGO_PKG_VERSION"));
         return;
     }
     // Rune 的 tooling 构建（debug / `--features rune/tooling`）自己接管 `--help` 展示工具参数；
     // 只在没有 tooling 的正式构建里由应用打印自己的帮助。
     if !cfg!(debug_assertions) && raw_args.iter().any(|a| a == "--help" || a == "-h") {
-        println!(
+        let mut out = std::io::stdout();
+        let _ = writeln!(
+            out,
             "liditor {}\n\nA native, lightweight code editor between a notepad and an IDE.\n\n\
              USAGE:\n    liditor [path[:line[:col]]] [--diag]\n    liditor - [--diag]\n    liditor --version | --help\n\n\
              ARGS:\n    path[:line[:col]]    Open a file (or folder as workspace), optionally jumping to a 1-based line/column\n    \
