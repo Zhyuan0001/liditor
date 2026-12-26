@@ -573,6 +573,35 @@ pub(crate) fn md_view_icons(s: &App, t: &tok::Theme) -> El {
     group
 }
 
+/// The two CSV/TSV view buttons (source / table) shown in the tab bar for table buffers.
+pub(crate) fn table_view_icons(s: &App, t: &tok::Theme) -> El {
+    let p = s.palette_colors();
+    let sf = s.surface_style();
+    let button = |key: &'static str, glyph: &'static str, active: bool, label: &str, on: bool| -> El {
+        el()
+            .key(key)
+            .role("button")
+            .label(label)
+            .w(24.0)
+            .h(20.0)
+            .center()
+            .radius(if sf.modern { sf.radius_xs } else { 4.0 })
+            .fill(if active { p.accent.alpha(if p.dark { 0.24 } else { 0.15 }) } else { p.accent.alpha(0.0) })
+            .border(1.0, if active { p.accent } else { p.accent.alpha(0.0) })
+            .hover_fill(if active { p.accent.alpha(0.30) } else { p.text.alpha(0.08) })
+            .child(text(glyph).font(type_::SECTION).color(if active { p.accent } else { t.text_secondary }))
+            .help(label.to_string())
+            .on_press(move |s: &mut App| s.set_csv_table(on))
+    };
+    row()
+        .key("table-view-group")
+        .items_center()
+        .gap(2.0)
+        .shrink()
+        .child(button("table-view-source", "≡", !s.csv_table, s.t("table.source"), false))
+        .child(button("table-view-table", "▦", s.csv_table, s.t("table.preview"), true))
+}
+
 /// The 5 pt gutter between the editor and its preview; dragging moves the split.
 pub(crate) fn preview_divider(t: &tok::Theme, view_w: f32) -> El {
     el()

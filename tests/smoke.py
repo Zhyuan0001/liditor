@@ -2376,6 +2376,32 @@ CASES = [
         "cli_version": True,
         "matches": [r"liditor \d+\.\d+\.\d+"],
     },
+    {
+        # CSV buffers get a read-only table preview toggled from the tab-bar buttons.
+        "name": "csv table preview renders parsed cells",
+        "extra": {"data.csv": "name,score,note\nAlice,95,\"hello, world\"\nBob,88,plain\n"},
+        "events": [
+            *open_by_palette("data", 0.2),
+            click("table-view-table", 0.95),
+        ],
+        "at": 1.6,
+        "has": ['"key": "csv-preview"', '"key": "csv-table"', '"key": "csv-cell-0-0"', '"key": "table-view-table"', "hello, world", "Alice"],
+        "lacks": ['"key": "md-view-group"'],
+    },
+    {
+        # Ctrl+E toggles the table preview for TSV files on and back to the source editor.
+        "name": "tsv table preview toggles with Ctrl+E",
+        "extra": {"data.tsv": "a\tb\n1\t2\n"},
+        "events": [
+            *open_by_palette("data", 0.2),
+            key("e", 0.9, cmd=True),
+            key("e", 1.35, cmd=True),
+        ],
+        "at": 1.9,
+        "has": ['"key": "table-view-source"'],
+        "lacks": ['"key": "csv-preview"'],
+        "value_has": ["a\tb"],
+    },
 
 ]
 

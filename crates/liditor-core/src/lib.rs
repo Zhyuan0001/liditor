@@ -18,6 +18,7 @@
 
 pub mod comment;
 pub mod config;
+pub mod delimited;
 pub mod encoding;
 pub mod fold;
 pub mod glob;

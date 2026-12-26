@@ -321,6 +321,10 @@ pub(crate) fn tab_bar(s: &App, t: &tok::Theme) -> El {
         actions = actions
             .child(crate::views::editor::md_view_icons(s, t))
             .child(el().w(1.0).h(18.0).fill(p.text.alpha(0.08)));
+    } else if s.docs.get(s.active).is_some_and(|d| d.is_table()) {
+        actions = actions
+            .child(crate::views::editor::table_view_icons(s, t))
+            .child(el().w(1.0).h(18.0).fill(p.text.alpha(0.08)));
     }
     actions = actions.child(new_tab).child(split_right).child(split_down);
     // Sidebar expand/collapse lives in the tab row (Winc layout): when the sidebar is closed no

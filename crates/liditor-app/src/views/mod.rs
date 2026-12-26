@@ -9,6 +9,7 @@ pub(crate) mod editor;
 pub(crate) mod overlays;
 pub(crate) mod shell;
 pub(crate) mod sidebar;
+pub(crate) mod table;
 
 use rune::{Cx, El, col, el, row};
 
@@ -90,14 +91,19 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
         // always renders in the plain code editor.
         let active_md = s.docs.get(s.active).is_some_and(|d| d.is_markdown());
         let md_mode = if active_md { s.md_mode } else { MarkdownMode::Source };
+        let table_mode = s.docs.get(s.active).is_some_and(|d| d.is_table()) && s.csv_table;
         let minimap_shown = matches!(md_mode, MarkdownMode::Source)
+            && !table_mode
             && !start_page
             && s.split.is_none()
             && s.split_extra.is_none()
             && s.config.show_minimap
             && editor_w > 520.0
             && s.docs.get(s.active).is_some_and(|d| d.edit.text.len() <= 512 * 1024);
-        let main = match md_mode {
+        let main = if table_mode {
+            row().w_full().grow(1.0).child(table::table_preview(s, &k, &t, pane_h, editor_w))
+        } else {
+        match md_mode {
             MarkdownMode::Preview => row()
                 .w_full()
                 .grow(1.0)
@@ -234,6 +240,7 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
                     }
                 }
             }
+        }
         };
 
         let editor_col = col()
@@ -257,7 +264,7 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
                 true
             })
             .child(main)
-            .child(if !start_page && s.split.is_none() && s.split_extra.is_none() && matches!(md_mode, MarkdownMode::Source) {
+            .child(if !start_page && !table_mode && s.split.is_none() && s.split_extra.is_none() && matches!(md_mode, MarkdownMode::Source) {
                 let width = (editor_w - if minimap_shown { 74.0 } else { 0.0 }).max(120.0);
                 editor::sticky_scroll(s, &t, width)
             } else {

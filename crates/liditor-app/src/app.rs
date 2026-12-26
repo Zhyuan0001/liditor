@@ -168,6 +168,17 @@ impl Doc {
         self.lang == Some("markdown") || self.name.to_lowercase().ends_with(".md")
     }
 
+    /// Whether this buffer is a CSV/TSV file eligible for the read-only table preview.
+    pub(crate) fn is_table(&self) -> bool {
+        let n = self.name.to_ascii_lowercase();
+        n.ends_with(".csv") || n.ends_with(".tsv")
+    }
+
+    /// Field delimiter for the table preview (tabs for `.tsv`, commas otherwise).
+    pub(crate) fn table_delimiter(&self) -> char {
+        if self.name.to_ascii_lowercase().ends_with(".tsv") { '\t' } else { ',' }
+    }
+
     /// Current 1-based (line, character column) of the primary caret for the status bar.
     /// 把字节光标 `edit.focus` 换算成给用户看的 `(1起行号, 1起字符列号)`（注意这里列号按 `.chars().count()` 数 Unicode 字符，与 LSP 的 UTF-16 列不同，仅用于状态栏显示）。
     pub(crate) fn caret_line_col(&self) -> (usize, usize) {
@@ -325,6 +336,8 @@ pub(crate) struct App {
     pub key_record: Option<usize>,
     pub md_mode: liditor_core::config::MarkdownMode,
     pub md_last_preview: liditor_core::config::MarkdownMode,
+    /// Whether the active CSV/TSV buffer is shown in the read-only table preview (Ctrl+E toggles).
+    pub csv_table: bool,
     /// True when glass was turned off from the startup software-render hint (`LIDITOR_GLASS=off`
     /// or a lavapipe/llvmpipe ICD in the environment). Runtime CPU rendering is tracked by
     /// `renderer_cpu` instead, so hardware GPU handover can re-enable glass automatically.
@@ -855,6 +868,19 @@ impl App {
         }
     }
 
+    /// Ctrl+E / tab-bar buttons: table preview for CSV/TSV buffers, Markdown preview otherwise.
+    pub(crate) fn toggle_preview(&mut self) {
+        if self.docs.get(self.active).is_some_and(|d| d.is_table()) {
+            self.csv_table = !self.csv_table;
+        } else {
+            self.toggle_md_preview();
+        }
+    }
+
+    pub(crate) fn set_csv_table(&mut self, on: bool) {
+        self.csv_table = on;
+    }
+
     /// Switch between the modern rounded/frosted chrome and the classic square chrome.
     pub(crate) fn set_surface_style(&mut self, style: liditor_core::config::StyleChoice) {
         self.style = style;
@@ -1305,6 +1331,7 @@ pub(crate) fn init() -> App {
         key_record: None,
         md_mode: config.markdown_mode,
         md_last_preview: if config.markdown_mode.previews() { config.markdown_mode } else { liditor_core::config::MarkdownMode::Split },
+        csv_table: false,
         glass_degraded: software_render_hint() && !glass_forced_hint(),
         glass_forced: glass_forced_hint(),
         renderer_cpu: std::cell::Cell::new(false),

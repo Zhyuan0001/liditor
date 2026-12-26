@@ -625,3 +625,11 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 - **粘性滚动视觉对齐**：旧实现用 `MONO_CAPTION` + `pl(12 + indent*4)`，既没对齐代码列又把行首空格重复缩进一次；改为按 CodeEditor 同一公式测出 gutter 宽（数字位数测量 + 两侧 10pt + 折叠列 14pt）加 code-pane 左内边距 10pt 作为 `code_x`，使用与编辑区相同的 `kit.ty.mono` 字体与原始行缩进直接落在代码列上；标签复用 `minimap::preview_lines` 做语法着色，行左侧细强调条 + 底部细分隔线 + 轻阴影，选中悬停/点击跳转保持。
 - **小地图悬停预览升级**：新增 `liditor-editor::minimap::preview_lines(text, focus, lang, context, max_chars)` 纯函数（整篇高亮取上下文窗、保留跨行注释/字符串着色、按字符裁剪、去 CRLF 与行尾空白）及 3 条单测；`minimap_preview` 改用 `kit.ty.mono` 字号、语法高亮 spans、目标行强调条 + 强调底色 + 强调色行号、`L<N>` 徽标 + 语言标签 + 分隔线、按目标行居中定位、加宽卡片（0.52×编辑区宽，320–440pt，常用代码行不再过早省略）。
 - **验证**：`cargo test --workspace` 211 项通过（app 75 / core 73 / editor 28 / lsp 24 / ui 11）；冒烟 `--only=sticky` 2/2、`--only="minimap hover"` 1/1 PASS；无头 `--snap` 截图复核粘性标题与代码列对齐、语法着色，小地图预览显示逐 token 语法色与目标行高亮；`scripts/check-doc-links.py` 0 stale（外移后 2 处导读行号已刷新）。不发版、不改版本号。
+
+
+### 第六十二批：CSV / TSV 只读表格预览
+
+- **解析器**：新增 `liditor-core::delimited`（`Table` / `parse_table` + 5 条单测）：支持双引号字段内的分隔符、换行与 `""` 转义，`\n` / `\r\n` / `\r` 行终止，TSV 制表符分隔，去尾换行不多出行；达到行/列预算立即停止并置 `truncated_rows` / `truncated_cols`，大文件不卡顿。
+- **表格视图**：新增 `views/table.rs`：最多 200 行 × 24 列只读网格（首行表头高亮、行号列、隔行浅底色、1px 网格线、单元格单行截断、双向滚动），截断时顶部显示「仅预览前 N 行、前 M 列」提示，空数据有占位文案；复用 Modern/玻璃/Classic 面板样式。
+- **切换与接线**：`App.csv_table` + `Doc::is_table/table_delimiter`；`toggle preview` 命令（`Ctrl+E`）对 CSV/TSV 切表格、对 Markdown 保持原逻辑；标签栏为 CSV/TSV 显示「源代码 / 表格」按钮（`table-view-source` / `table-view-table`）；表格模式下隐藏小地图与粘性滚动；`files::is_text_file` 白名单补上 `tsv`（顺手大小写无关匹配扩展名，此前 `.tsv` 不会出现在资源管理器/快速打开里）。
+- **测试**：`cargo test --workspace` 全过（core 78，含 delimited 5 条；app 75 / editor 28 / lsp 24 / ui 11）；冒烟新增 `csv table preview renders parsed cells`（点击标签栏按钮，断言 `csv-preview`/`csv-table`/引号内逗号单元格）与 `tsv table preview toggles with Ctrl+E`（两次 Ctrl+E 回到源代码）；无头 `--snap` 截图复核表格外观；双语 README 功能表新增「表格预览 / Table Preview」行。不发版、不改版本号。

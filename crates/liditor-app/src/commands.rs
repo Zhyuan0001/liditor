@@ -292,7 +292,7 @@ impl App {
             "split editor right" => self.open_split(crate::app::SplitAxis::Right),
             "split editor down" => self.open_split(crate::app::SplitAxis::Down),
             "close split" => self.close_split(),
-            "toggle preview" => self.toggle_md_preview(),
+            "toggle preview" => self.toggle_preview(),
             "markdown source" => self.set_md_mode(liditor_core::config::MarkdownMode::Source),
             "markdown preview" => self.set_md_mode(liditor_core::config::MarkdownMode::Preview),
             "markdown live edit" => self.set_md_mode(liditor_core::config::MarkdownMode::Live),

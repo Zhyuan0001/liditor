@@ -251,7 +251,7 @@ pub(crate) fn is_text_file(p: &Path) -> bool {
     if ext.eq_ignore_ascii_case("mat") {
         return false;
     }
-    if matches!(ext, "txt" | "lock" | "mermaid" | "csv" | "log" | "env" | "md" | "json" | "toml" | "yml" | "yaml") {
+    if matches!(ext.to_ascii_lowercase().as_str(), "txt" | "lock" | "mermaid" | "csv" | "tsv" | "log" | "env" | "md" | "json" | "toml" | "yml" | "yaml") {
         return true;
     }
     rune_kit::syntax::lang_for_path(&p.to_string_lossy()).is_some()
