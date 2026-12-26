@@ -633,3 +633,11 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 - **表格视图**：新增 `views/table.rs`：最多 200 行 × 24 列只读网格（首行表头高亮、行号列、隔行浅底色、1px 网格线、单元格单行截断、双向滚动），截断时顶部显示「仅预览前 N 行、前 M 列」提示，空数据有占位文案；复用 Modern/玻璃/Classic 面板样式。
 - **切换与接线**：`App.csv_table` + `Doc::is_table/table_delimiter`；`toggle preview` 命令（`Ctrl+E`）对 CSV/TSV 切表格、对 Markdown 保持原逻辑；标签栏为 CSV/TSV 显示「源代码 / 表格」按钮（`table-view-source` / `table-view-table`）；表格模式下隐藏小地图与粘性滚动；`files::is_text_file` 白名单补上 `tsv`（顺手大小写无关匹配扩展名，此前 `.tsv` 不会出现在资源管理器/快速打开里）。
 - **测试**：`cargo test --workspace` 全过（core 78，含 delimited 5 条；app 75 / editor 28 / lsp 24 / ui 11）；冒烟新增 `csv table preview renders parsed cells`（点击标签栏按钮，断言 `csv-preview`/`csv-table`/引号内逗号单元格）与 `tsv table preview toggles with Ctrl+E`（两次 Ctrl+E 回到源代码）；无头 `--snap` 截图复核表格外观；双语 README 功能表新增「表格预览 / Table Preview」行。不发版、不改版本号。
+
+
+### 第六十三批：图片 / SVG 只读预览
+
+- **文件识别**：`files::is_image_file`（png/jpg/jpeg/gif/webp/bmp/ico/svg/svgz/avif/jxl）与 `is_listed_file = is_text_file || is_image_file` 接入资源管理器与快速打开；`App::open` 对图片走专用分支（空文本缓冲区 + `read_only`，不读二进制当文本），`reload_from_disk` 对外部修改的图片只刷新时间戳并丢弃旧解码句柄；`Doc::is_image` 按文件名扩展名判断；`toggle_preview` 对图片忽略 `Ctrl+E`。
+- **解码与查看器**：新增 `views/image.rs`：`ImageCache::file_scaled(path, 2048, 1.0)` 后台解码（PNG/JPEG/GIF/WebP/BMP/ICO/AVIF/JXL/SVG，SVG 由 resvg 光栅化并保留原始逻辑尺寸），解码句柄保存在 `App.image_handles`（按路径强引用，避免视图重建时句柄被丢弃导致解码任务取消）；工具条显示文件名 / 原始尺寸 / 格式，按钮支持缩小 / 放大 / 适应窗口 / 1:1，`Ctrl+滚轮` 缩放，`scroll_xy` 双向滚动平移；解码中/失败有中英文占位文案；画布尺寸超出视口时可滚动，小于视口时居中。
+- **周边适配**：状态栏语言槽对图片显示「图片 / Image」；文件徽标修正为按扩展名判断图片图标（原先拿完整文件名比扩展名导致图片永远显示 `Fl`）；`is_listed_file` 补齐 `.tsv` 等列表过滤。
+- **测试**：`cargo test --workspace` 全过；冒烟新增 `image preview renders SVG and supports 1:1 zoom`（打开 SVG、点 1:1 断言 `100%` 与 `160 × 90`）与 `image preview decodes PNG dimensions`（1 个 8×5 PNG 十六进制夹具断言 `8 × 5` / `PNG`）；无头 `--snap` 截图复核 SVG 渲染、工具条与状态栏；双语 README 功能表新增「图片预览 / Image Preview」行。不发版、不改版本号。

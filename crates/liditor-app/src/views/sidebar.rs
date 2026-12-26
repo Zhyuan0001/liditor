@@ -13,17 +13,17 @@ use rune_kit::glyphs;
 use liditor_ui::theme;
 
 use crate::app::App;
-use crate::files::{FsKind, is_text_file, name_of, size_label, sort_tree_entries};
+use crate::files::{FsKind, is_listed_file, name_of, size_label, sort_tree_entries};
 
 /// Colored 16 px file-type badge: a two-letter language mark on a tinted chip, so C, H, C++,
 /// Python, Rust, JS/TS, Markdown, JSON or TOML files are told apart at a glance.
 /// 按文件扩展名生成彩色字母小徽标（如 `.rs` 橙色 RS、`.py` 黄色 Py、`.md` 蓝色 M↓、`.toml` 灰 T 等，配圆角底衬），同时用于文件树和顶部标签栏（受配置项 `file_icons` 开关控制）。
 pub(crate) fn file_badge(name: &str, p: &theme::Palette, sf: &theme::Surface) -> El {
     let lower = name.to_ascii_lowercase();
-    if matches!(lower.as_str(), "png" | "jpg" | "jpeg" | "gif" | "svg" | "webp" | "bmp" | "ico" | "tif" | "tiff") {
+    let ext = lower.rsplit('.').next().unwrap_or("");
+    if matches!(ext, "png" | "jpg" | "jpeg" | "gif" | "svg" | "svgz" | "webp" | "bmp" | "ico" | "avif" | "jxl" | "tif" | "tiff") {
         return el().size(16.0, 16.0).center().child(rune::icon(&glyphs::FILE_IMAGE, 15.0).color(p.control));
     }
-    let ext = lower.rsplit('.').next().unwrap_or("");
     let hue = |l_dark: f32, l_light: f32, c: f32, h: f32| rune::oklcha(if p.dark { l_dark } else { l_light }, c, h, 1.0);
     let blue = hue(0.78, 0.56, 0.15, 255.0);
     let cyan = hue(0.80, 0.58, 0.12, 205.0);
@@ -453,7 +453,7 @@ fn collect_entries(s: &App, dir: &Path, depth: usize, out: &mut Vec<TreeEntry>) 
             continue;
         }
         let dir_flag = p.is_dir();
-        if !dir_flag && !is_text_file(&p) {
+        if !dir_flag && !is_listed_file(&p) {
             continue;
         }
         let expanded = dir_flag && s.tree_expanded.contains(&p);

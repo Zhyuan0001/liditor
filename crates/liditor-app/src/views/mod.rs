@@ -6,6 +6,7 @@
 //! - 本文件最值得讲的两段：① `view()` 里的**布局计算与浮层层级**（帮助页 > Diff 页 > 主编辑器区，以及最上层的 `floating_layer` 模态浮窗叠放）；② `glass_card` / `glass_sheen` / `background_layers`（Liditor 主打的毛玻璃与 Modern 卡片视觉是怎么用多层半透明色 + backdrop blur + 高光描边叠出来的）。
 
 pub(crate) mod editor;
+pub(crate) mod image;
 pub(crate) mod overlays;
 pub(crate) mod shell;
 pub(crate) mod sidebar;
@@ -91,16 +92,20 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
         // always renders in the plain code editor.
         let active_md = s.docs.get(s.active).is_some_and(|d| d.is_markdown());
         let md_mode = if active_md { s.md_mode } else { MarkdownMode::Source };
+        let image_mode = s.docs.get(s.active).is_some_and(|d| d.is_image());
         let table_mode = s.docs.get(s.active).is_some_and(|d| d.is_table()) && s.csv_table;
         let minimap_shown = matches!(md_mode, MarkdownMode::Source)
             && !table_mode
+            && !image_mode
             && !start_page
             && s.split.is_none()
             && s.split_extra.is_none()
             && s.config.show_minimap
             && editor_w > 520.0
             && s.docs.get(s.active).is_some_and(|d| d.edit.text.len() <= 512 * 1024);
-        let main = if table_mode {
+        let main = if image_mode {
+            row().w_full().grow(1.0).child(image::image_preview(s, &t, pane_h, editor_w))
+        } else if table_mode {
             row().w_full().grow(1.0).child(table::table_preview(s, &k, &t, pane_h, editor_w))
         } else {
         match md_mode {
@@ -264,7 +269,7 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
                 true
             })
             .child(main)
-            .child(if !start_page && !table_mode && s.split.is_none() && s.split_extra.is_none() && matches!(md_mode, MarkdownMode::Source) {
+            .child(if !start_page && !table_mode && !image_mode && s.split.is_none() && s.split_extra.is_none() && matches!(md_mode, MarkdownMode::Source) {
                 let width = (editor_w - if minimap_shown { 74.0 } else { 0.0 }).max(120.0);
                 editor::sticky_scroll(s, &t, width)
             } else {

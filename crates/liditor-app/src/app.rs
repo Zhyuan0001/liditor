@@ -130,6 +130,8 @@ pub(crate) struct Doc {
     pub preview: bool,
     /// The startup welcome/start page tab (an untitled buffer that shows the start view).
     pub welcome: bool,
+    /// Image viewer zoom for image buffers: `None` fits the pane, `Some(scale)` is natural pixels per point.
+    pub image_zoom: Option<f32>,
 }
 
 impl Doc {
@@ -160,6 +162,7 @@ impl Doc {
             pinned: false,
             preview: false,
             welcome: false,
+            image_zoom: None,
         }
     }
 
@@ -177,6 +180,11 @@ impl Doc {
     /// Field delimiter for the table preview (tabs for `.tsv`, commas otherwise).
     pub(crate) fn table_delimiter(&self) -> char {
         if self.name.to_ascii_lowercase().ends_with(".tsv") { '\t' } else { ',' }
+    }
+
+    /// Whether this buffer is an image shown by the read-only image viewer.
+    pub(crate) fn is_image(&self) -> bool {
+        crate::files::is_image_file(Path::new(&self.name))
     }
 
     /// Current 1-based (line, character column) of the primary caret for the status bar.
@@ -319,6 +327,9 @@ pub(crate) struct App {
     pub bg_cache: Option<rune::ImageCache>,
     /// Loaded wallpaper: `(path, handle)`; the handle decodes on Rune's image worker.
     pub bg_image: Option<(String, rune::Image)>,
+    /// Strong image handles for the image viewer, keyed by path: a decode is cancelled when its
+    /// last handle drops, so the viewer keeps them alive across view builds.
+    pub image_handles: std::cell::RefCell<std::collections::HashMap<PathBuf, rune::Image>>,
     pub lsp_key_input: TextEdit,
     pub lsp_cmd_input: TextEdit,
     pub lsp_form_error: String,
@@ -870,6 +881,9 @@ impl App {
 
     /// Ctrl+E / tab-bar buttons: table preview for CSV/TSV buffers, Markdown preview otherwise.
     pub(crate) fn toggle_preview(&mut self) {
+        if self.docs.get(self.active).is_some_and(|d| d.is_image()) {
+            return;
+        }
         if self.docs.get(self.active).is_some_and(|d| d.is_table()) {
             self.csv_table = !self.csv_table;
         } else {
@@ -879,6 +893,21 @@ impl App {
 
     pub(crate) fn set_csv_table(&mut self, on: bool) {
         self.csv_table = on;
+    }
+
+    /// Multiply the active image's zoom (`None` = fit the pane), clamped to 5%–1600%.
+    pub(crate) fn bump_image_zoom(&mut self, factor: f32, fit: f32) {
+        if let Some(d) = self.docs.get_mut(self.active) {
+            let base = d.image_zoom.unwrap_or(fit);
+            d.image_zoom = Some((base * factor).clamp(0.05, 16.0));
+        }
+    }
+
+    /// Set the active image's zoom: `None` fits the pane, `Some(1.0)` is 1:1 natural size.
+    pub(crate) fn set_image_zoom(&mut self, zoom: Option<f32>) {
+        if let Some(d) = self.docs.get_mut(self.active) {
+            d.image_zoom = zoom.map(|z| z.clamp(0.05, 16.0));
+        }
     }
 
     /// Switch between the modern rounded/frosted chrome and the classic square chrome.
@@ -1311,6 +1340,7 @@ pub(crate) fn init() -> App {
         },
         bg_cache: None,
         bg_image: None,
+        image_handles: Default::default(),
         lsp_key_input: {
             let mut e = TextEdit::new(String::new());
             e.set_single_line(true);
@@ -1566,6 +1596,19 @@ impl App {
         if let Some(i) = self.docs.iter().position(|d| d.path.as_deref() == Some(path)) {
             self.activate(i);
             self.tree_sel = Some(path.to_path_buf());
+            return;
+        }
+        if crate::files::is_image_file(path) && path.is_file() {
+            let name = name_of(path);
+            let mut doc = Doc::new(Some(path.to_path_buf()), name, String::new(), None, Eol::Lf, false, TextEncoding::Utf8, true);
+            doc.stamp = std::fs::metadata(path).ok().and_then(|m| m.modified().ok());
+            self.docs.push(doc);
+            let idx = self.docs.len() - 1;
+            self.active = idx;
+            self.palette = None;
+            self.expand_tree_to(path);
+            self.tree_sel = Some(path.to_path_buf());
+            self.after_activate();
             return;
         }
         let decoded = match encoding::read_file(path, None) {
@@ -2090,6 +2133,7 @@ impl App {
             pinned: false,
             preview: false,
             welcome: false,
+            image_zoom: None,
         });
         self.active = self.docs.len() - 1;
         self.after_activate();

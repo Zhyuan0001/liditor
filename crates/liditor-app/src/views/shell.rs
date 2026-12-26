@@ -480,36 +480,39 @@ pub(crate) fn status_bar(s: &App, t: &tok::Theme, line: usize, column: usize, se
         format!("{} {line}, {} {column}", s.t("status.ln"), s.t("status.col"))
     };
     let pos_text = if selected > 0 { format!("{pos_core}  ({selected})") } else { pos_core };
-    right = right.child(el().w(if s.is_zh() { 92.0 } else { 92.0 }).h(18.0).px(4.0).items_center().justify_end().child(text(&pos_text).font(type_::SECTION).color(t.text).truncate()));
-    right = right
-        .child(status_slot("status-indent", &format!("{}: {}", s.t("status.spaces"), s.config.tab_width.max(1)), t.text_secondary, t, 60.0, |s: &mut App| {
-            s.settings_open = true;
-            s.settings_cat = crate::app::SettingsCat::Editor;
-        }))
-        .child(status_slot("encoding", d.encoding.label(), t.text_secondary, t, 62.0, |s: &mut App| {
-            s.encoding_prompt = Some(crate::app::EncodingPrompt { reopen: true });
-        }))
-        .child(status_slot("eol", d.eol.label(), t.text_secondary, t, 36.0, |s: &mut App| {
-            if let Some(d) = s.docs.get_mut(s.active) {
-                d.eol = d.eol.next();
-                d.dirty = true;
-                let label = d.eol.label();
-                let note = if s.is_zh() { format!("换行符：{label}") } else { format!("line endings: {label}") };
-                s.note = note;
-            }
-        }))
-        .child(status_slot("bom", if d.bom { "BOM" } else { s.t("status.no_bom") }, t.text_secondary, t, 50.0, |s: &mut App| {
-            if let Some(d) = s.docs.get_mut(s.active) {
-                d.bom = !d.bom;
-                d.dirty = true;
-                let on = d.bom;
-                let note = if s.is_zh() { format!("BOM：{}", if on { "开" } else { "关" }) } else { format!("BOM: {}", if on { "on" } else { "off" }) };
-                s.note = note;
-            }
-        }));
+    if !d.is_image() {
+        right = right.child(el().w(if s.is_zh() { 92.0 } else { 92.0 }).h(18.0).px(4.0).items_center().justify_end().child(text(&pos_text).font(type_::SECTION).color(t.text).truncate()));
+        right = right
+            .child(status_slot("status-indent", &format!("{}: {}", s.t("status.spaces"), s.config.tab_width.max(1)), t.text_secondary, t, 60.0, |s: &mut App| {
+                s.settings_open = true;
+                s.settings_cat = crate::app::SettingsCat::Editor;
+            }))
+            .child(status_slot("encoding", d.encoding.label(), t.text_secondary, t, 62.0, |s: &mut App| {
+                s.encoding_prompt = Some(crate::app::EncodingPrompt { reopen: true });
+            }))
+            .child(status_slot("eol", d.eol.label(), t.text_secondary, t, 36.0, |s: &mut App| {
+                if let Some(d) = s.docs.get_mut(s.active) {
+                    d.eol = d.eol.next();
+                    d.dirty = true;
+                    let label = d.eol.label();
+                    let note = if s.is_zh() { format!("换行符：{label}") } else { format!("line endings: {label}") };
+                    s.note = note;
+                }
+            }))
+            .child(status_slot("bom", if d.bom { "BOM" } else { s.t("status.no_bom") }, t.text_secondary, t, 50.0, |s: &mut App| {
+                if let Some(d) = s.docs.get_mut(s.active) {
+                    d.bom = !d.bom;
+                    d.dirty = true;
+                    let on = d.bom;
+                    let note = if s.is_zh() { format!("BOM：{}", if on { "开" } else { "关" }) } else { format!("BOM: {}", if on { "on" } else { "off" }) };
+                    s.note = note;
+                }
+            }));
+    }
     if d.read_only {
-        right = right.child(el().w(58.0).h(18.0).px(4.0).radius(4.0).items_center().justify_end().child(text(s.t("status.read_only")).font(type_::SECTION).color(p.warning).truncate()).on_press(|s: &mut App| {
-            s.note = s.t("msg.read_only_non_utf8").to_string();
+        let read_only_note = if d.is_image() { s.t("image.readonly") } else { s.t("msg.read_only_non_utf8") };
+        right = right.child(el().w(58.0).h(18.0).px(4.0).radius(4.0).items_center().justify_end().child(text(s.t("status.read_only")).font(type_::SECTION).color(p.warning).truncate()).on_press(move |s: &mut App| {
+            s.note = read_only_note.to_string();
         }));
     }
     let cursors = s.cursor_count();
@@ -517,7 +520,7 @@ pub(crate) fn status_bar(s: &App, t: &tok::Theme, line: usize, column: usize, se
         right = right.child(el().w(58.0).h(18.0).items_center().justify_end().child(text(format!("{cursors} {}", s.t("status.cursors"))).font(type_::SECTION).color(p.accent).truncate()));
     }
     // Fixed slot for the language label so a change of document never shifts the other chips.
-    let lang = d.lang.unwrap_or_else(|| s.t("status.plain")).to_string();
+    let lang = if d.is_image() { s.t("status.image") } else { d.lang.unwrap_or_else(|| s.t("status.plain")) }.to_string();
     right = right.child(el().key("status-lang").w(72.0).h(18.0).px(4.0).items_center().justify_end().child(text(&lang).font(type_::SECTION).color(t.text).truncate()));
 
     let mut bar = row().w_full().h(STATUS_H).items_center().justify_between().padding(6.0).gap(4.0);

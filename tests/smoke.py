@@ -2402,6 +2402,26 @@ CASES = [
         "lacks": ['"key": "csv-preview"'],
         "value_has": ["a\tb"],
     },
+    {
+        # SVG files open in the read-only image viewer with metadata and zoom controls.
+        "name": "image preview renders SVG and supports 1:1 zoom",
+        "extra": {"pic.svg": '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="90"><rect width="160" height="90" fill="#3366cc"/></svg>\n'},
+        "events": [
+            *open_by_palette("pic", 0.2),
+            click("image-zoom-actual", 1.1),
+        ],
+        "at": 2.0,
+        "has": ['"key": "image-preview"', '"key": "image-toolbar"', '"key": "image-preview-el"', '"key": "image-zoom-actual"', "160 × 90", "SVG", "100%"],
+        "lacks": ['"key": "md-view-group"'],
+    },
+    {
+        # Raster PNG files decode through the same viewer.
+        "name": "image preview decodes PNG dimensions",
+        "extra_hex": {"pix.png": "89504e470d0a1a0a0000000d49484452000000080000000508060000007891ad55000000254944415478da637ce331f3bfbb9c31c3ce476719b0d14cf824773e3acbc0844f923a260000c5903c6ed9650cad0000000049454e44ae426082"},
+        "events": [*open_by_palette("pix", 0.2)],
+        "at": 2.0,
+        "has": ['"key": "image-preview"', '"key": "image-preview-el"', "8 × 5", "PNG"],
+    },
 
 ]
 

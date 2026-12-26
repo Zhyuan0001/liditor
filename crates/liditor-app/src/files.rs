@@ -257,6 +257,17 @@ pub(crate) fn is_text_file(p: &Path) -> bool {
     rune_kit::syntax::lang_for_path(&p.to_string_lossy()).is_some()
 }
 
+/// Image formats the built-in image viewer can decode (PNG/JPEG/GIF/WebP/BMP/ICO/AVIF/JXL/SVG).
+pub(crate) fn is_image_file(p: &Path) -> bool {
+    let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico" | "svg" | "svgz" | "avif" | "jxl")
+}
+
+/// Files the explorer and quick open list: text documents plus decodable images.
+pub(crate) fn is_listed_file(p: &Path) -> bool {
+    is_text_file(p) || is_image_file(p)
+}
+
 /// Order explorer entries: directories first, then by name ascending or newest modified first.
 /// 文件树排序：永远「目录排在文件前面」（`bd.cmp(&ad)` 降序布尔），同组内再按文件名或最后修改时间（新的在前）排。
 pub(crate) fn sort_tree_entries(entries: &mut [PathBuf], sort: liditor_core::config::TreeSort) {
@@ -291,7 +302,7 @@ pub(crate) fn size_label(bytes: u64) -> String {
 /// Scan the workspace for text files (capped at 600, hidden/gitignored paths skipped).
 /// 递归扫描工作区收集文本文件列表：调用 `core::glob::walk_files`（内部遵循忽略目录如 `.git`/`target`/`node_modules`，最多收 600 个文件、最大深度 5 层），再过滤掉非文本文件——限制数量与深度保证超大仓库（如 Linux 内核源码）也不会一扫就卡死。
 pub(crate) fn scan_files(root: &Path) -> Vec<PathBuf> {
-    walk_files(root, 600, Some(5)).into_iter().filter(|p| is_text_file(p)).collect()
+    walk_files(root, 600, Some(5)).into_iter().filter(|p| is_listed_file(p)).collect()
 }
 
 pub(crate) fn name_of(path: &Path) -> String {
