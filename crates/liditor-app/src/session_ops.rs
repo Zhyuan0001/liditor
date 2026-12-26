@@ -228,7 +228,7 @@ impl App {
     /// 若重读出来的文本和当前内存**完全一样**，只更新时间戳 `stamp`、清冲突标志并返回 `false`（不打扰光标和撤销栈！）；若文本确实变了，新建 `TextEdit` 载入新文本并尽量保持原光标偏移（`clamp_char_boundary` 保证落在合法 UTF-8 字符边界且不超过新长度），同步 `saved`、清 `dirty`/`conflict` 并更新编码/EOL/BOM。
     pub(crate) fn reload_from_disk(&mut self, i: usize) -> bool {
         let Some(path) = self.docs.get(i).and_then(|d| d.path.clone()) else { return false };
-        if self.docs.get(i).is_some_and(|d| d.is_image()) {
+        if self.docs.get(i).is_some_and(|d| d.is_image() || d.binary) {
             let stamp = std::fs::metadata(&path).ok().and_then(|m| m.modified().ok());
             if let Some(d) = self.docs.get_mut(i) {
                 d.stamp = stamp;

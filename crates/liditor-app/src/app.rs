@@ -132,6 +132,8 @@ pub(crate) struct Doc {
     pub welcome: bool,
     /// Image viewer zoom for image buffers: `None` fits the pane, `Some(scale)` is natural pixels per point.
     pub image_zoom: Option<f32>,
+    /// True for an opaque/binary file shown by the read-only binary info pane.
+    pub binary: bool,
 }
 
 impl Doc {
@@ -163,6 +165,7 @@ impl Doc {
             preview: false,
             welcome: false,
             image_zoom: None,
+            binary: false,
         }
     }
 
@@ -881,7 +884,7 @@ impl App {
 
     /// Ctrl+E / tab-bar buttons: table preview for CSV/TSV buffers, Markdown preview otherwise.
     pub(crate) fn toggle_preview(&mut self) {
-        if self.docs.get(self.active).is_some_and(|d| d.is_image()) {
+        if self.docs.get(self.active).is_some_and(|d| d.is_image() || d.binary) {
             return;
         }
         if self.docs.get(self.active).is_some_and(|d| d.is_table()) {
@@ -1537,7 +1540,7 @@ pub(crate) fn init() -> App {
             .files
             .iter()
             .find(|p| p.extension().and_then(|e| e.to_str()) == Some("md"))
-            .or(app.files.first())
+            .or_else(|| app.files.iter().find(|p| crate::files::file_kind(p) != crate::files::FileKind::Other))
             .cloned();
         match first {
             Some(p) => app.open(&p),
@@ -1601,6 +1604,20 @@ impl App {
         if crate::files::is_image_file(path) && path.is_file() {
             let name = name_of(path);
             let mut doc = Doc::new(Some(path.to_path_buf()), name, String::new(), None, Eol::Lf, false, TextEncoding::Utf8, true);
+            doc.stamp = std::fs::metadata(path).ok().and_then(|m| m.modified().ok());
+            self.docs.push(doc);
+            let idx = self.docs.len() - 1;
+            self.active = idx;
+            self.palette = None;
+            self.expand_tree_to(path);
+            self.tree_sel = Some(path.to_path_buf());
+            self.after_activate();
+            return;
+        }
+        if crate::files::file_kind(path) == crate::files::FileKind::Other && path.is_file() && crate::files::file_looks_binary(path) {
+            let name = name_of(path);
+            let mut doc = Doc::new(Some(path.to_path_buf()), name, String::new(), None, Eol::Lf, false, TextEncoding::Utf8, true);
+            doc.binary = true;
             doc.stamp = std::fs::metadata(path).ok().and_then(|m| m.modified().ok());
             self.docs.push(doc);
             let idx = self.docs.len() - 1;
@@ -2134,6 +2151,7 @@ impl App {
             preview: false,
             welcome: false,
             image_zoom: None,
+            binary: false,
         });
         self.active = self.docs.len() - 1;
         self.after_activate();
@@ -2283,7 +2301,7 @@ impl App {
             .files
             .iter()
             .find(|p| p.extension().and_then(|e| e.to_str()) == Some("md"))
-            .or(self.files.first())
+            .or_else(|| self.files.iter().find(|p| crate::files::file_kind(p) != crate::files::FileKind::Other))
             .cloned();
         match first {
             Some(p) => self.open(&p),

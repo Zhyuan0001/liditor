@@ -13,7 +13,7 @@ use rune_kit::glyphs;
 use liditor_ui::theme;
 
 use crate::app::App;
-use crate::files::{FsKind, is_listed_file, name_of, size_label, sort_tree_entries};
+use crate::files::{FileKind, FsKind, file_kind, name_of, size_label, sort_tree_entries};
 
 /// Colored 16 px file-type badge: a two-letter language mark on a tinted chip, so C, H, C++,
 /// Python, Rust, JS/TS, Markdown, JSON or TOML files are told apart at a glance.
@@ -433,6 +433,16 @@ struct TreeEntry {
     expanded: bool,
     open: bool,
     selected: bool,
+    kind: FileKind,
+}
+
+/// Icon / badge for an explorer file row: image files get the picture glyph, known text files
+/// keep their coloured language badge, and other/binary files get a muted generic file icon.
+fn tree_file_badge(kind: FileKind, name: &str, p: &theme::Palette, sf: &theme::Surface, t: &tok::Theme, icons: bool) -> El {
+    match kind {
+        FileKind::Other => el().size(16.0, 16.0).center().child(rune::icon(&glyphs::FILE, 15.0).color(t.text_secondary.alpha(0.5))),
+        _ => if icons { file_badge(name, p, sf) } else { el().size(16.0, 16.0) },
+    }
 }
 
 /// 递归收集文件树条目生成扁平化的 `Vec<TreeEntry>`（每个条目记录 `path`、是否目录、层级深度 `depth`、是否展开、是否被选中/已打开）：只把**展开目录**的子项继续递归收进来，缩进由 `8 + depth * 12` 像素在 `tree_row` 里画出来——这是扁平列表模拟树形控件的经典高效做法（不用嵌套一堆可伸缩布局容器）。
@@ -449,13 +459,10 @@ fn collect_entries(s: &App, dir: &Path, depth: usize, out: &mut Vec<TreeEntry>) 
             break;
         }
         let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        if name.starts_with('.') || name == "target" || name == "node_modules" {
+        if name == ".git" {
             continue;
         }
         let dir_flag = p.is_dir();
-        if !dir_flag && !is_listed_file(&p) {
-            continue;
-        }
         let expanded = dir_flag && s.tree_expanded.contains(&p);
         let open = !dir_flag && s.docs.iter().any(|d| d.path.as_deref() == Some(p.as_path()));
         out.push(TreeEntry {
@@ -466,6 +473,7 @@ fn collect_entries(s: &App, dir: &Path, depth: usize, out: &mut Vec<TreeEntry>) 
             expanded,
             open,
             selected: s.tree_sel.as_deref() == Some(p.as_path()),
+            kind: if dir_flag { FileKind::Text } else { file_kind(&p) },
         });
         shown += 1;
         if expanded {
@@ -518,9 +526,20 @@ fn tree_row(s: &App, e: &TreeEntry, t: &tok::Theme, p: &theme::Palette, sf: &the
         ));
     } else {
         r = r.child(el().size(14.0, 14.0));
-        r = r.child(if s.config.file_icons { file_badge(&e.name, p, sf) } else { el().size(16.0, 16.0) });
+        r = r.child(tree_file_badge(e.kind, &e.name, p, sf, t, s.config.file_icons));
     }
-    r = r.child(text(&e.name).font(type_::LABEL).color(if e.selected || e.open { t.text } else { t.text_secondary }).grow(1.0));
+    let is_other = !e.dir && e.kind == FileKind::Other;
+    let name_color = if is_other {
+        if e.selected || e.open { t.text_secondary } else { t.text_secondary.alpha(0.55) }
+    } else if e.selected || e.open {
+        t.text
+    } else {
+        t.text_secondary
+    };
+    r = r.child(text(&e.name).font(type_::LABEL).color(name_color).grow(1.0));
+    if is_other {
+        r = r.help(s.t("tree.other_hint").to_string());
+    }
     if s.config.tree_details && !e.dir {
         if let Ok(m) = std::fs::metadata(&e.path) {
             if m.is_file() {
@@ -593,8 +612,19 @@ fn filtered_tree(s: &App, q: &str, t: &tok::Theme) -> El {
             r = r.continuous_corners();
         }
         r = r.child(el().size(14.0, 14.0));
-        r = r.child(if s.config.file_icons { file_badge(&name, &p, &sf) } else { el().size(16.0, 16.0) });
-        r = r.child(text(&rel).font(type_::LABEL).color(if selected || open { t.text } else { t.text_secondary }));
+        let kind = file_kind(path);
+        r = r.child(tree_file_badge(kind, &name, &p, &sf, t, s.config.file_icons));
+        let name_color = if kind == FileKind::Other {
+            if selected || open { t.text_secondary } else { t.text_secondary.alpha(0.55) }
+        } else if selected || open {
+            t.text
+        } else {
+            t.text_secondary
+        };
+        r = r.child(text(&rel).font(type_::LABEL).color(name_color));
+        if kind == FileKind::Other {
+            r = r.help(s.t("tree.other_hint").to_string());
+        }
         let p1 = path.clone();
         let p2 = path.clone();
         let p3 = path.clone();

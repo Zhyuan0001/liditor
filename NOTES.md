@@ -641,3 +641,11 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 - **解码与查看器**：新增 `views/image.rs`：`ImageCache::file_scaled(path, 2048, 1.0)` 后台解码（PNG/JPEG/GIF/WebP/BMP/ICO/AVIF/JXL/SVG，SVG 由 resvg 光栅化并保留原始逻辑尺寸），解码句柄保存在 `App.image_handles`（按路径强引用，避免视图重建时句柄被丢弃导致解码任务取消）；工具条显示文件名 / 原始尺寸 / 格式，按钮支持缩小 / 放大 / 适应窗口 / 1:1，`Ctrl+滚轮` 缩放，`scroll_xy` 双向滚动平移；解码中/失败有中英文占位文案；画布尺寸超出视口时可滚动，小于视口时居中。
 - **周边适配**：状态栏语言槽对图片显示「图片 / Image」；文件徽标修正为按扩展名判断图片图标（原先拿完整文件名比扩展名导致图片永远显示 `Fl`）；`is_listed_file` 补齐 `.tsv` 等列表过滤。
 - **测试**：`cargo test --workspace` 全过；冒烟新增 `image preview renders SVG and supports 1:1 zoom`（打开 SVG、点 1:1 断言 `100%` 与 `160 × 90`）与 `image preview decodes PNG dimensions`（1 个 8×5 PNG 十六进制夹具断言 `8 × 5` / `PNG`）；无头 `--snap` 截图复核 SVG 渲染、工具条与状态栏；双语 README 功能表新增「图片预览 / Image Preview」行。不发版、不改版本号。
+
+
+### 第六十四批：资源管理器显示全部文件并按类型区分
+
+- **移除白名单过滤**：`files::scan_files` 不再按扩展名白名单过滤；资源管理器 `collect_entries` 不再跳过隐藏文件/`target`/`node_modules`，仅保留 `.git` 内部目录隐藏（原有 300/目录、2000 行与深度上限保留）。打开文件夹/启动时默认自动打开的文件优先 `.md`，其次首个非 `Other` 文件。
+- **文件分类**：`files::FileKind::{Text, Image, Other}` + `file_kind`（只按名称/扩展名判断，避免树每帧读文件内容）；`looks_binary` / `file_looks_binary`（前 8 KiB 含 NUL 或控制字符比例高判为二进制）。资源管理器中文本文件保留彩色语言徽标，图片显示图片图标，其余文件显示淡色通用文件图标 + 名称变淡 + 悬停提示。
+- **二进制安全打开**：`Doc.binary` 字段；`App::open` 对 `FileKind::Other` 且内容为二进制的文件创建只读二进制文档，不使用文本解码器，改由新增 `views/binary.rs` 显示文件图标、名称、大小/格式与「二进制文件，无法以文本方式显示」信息页；未知扩展名的文本文件（如 `.xyz`）仍走普通文本编辑器；状态栏对图片/二进制隐藏行列、编码、换行等文本芯片，语言槽分别显示「图片 / 二进制」；`reload_from_disk` 对图片/二进制只刷新时间戳；`Ctrl+E` 对二进制忽略。
+- **测试**：新增 `kind_tests`（分类与二进制嗅探 2 条）；冒烟新增 `explorer lists hidden unknown and binary files`、`binary file opens in the read-only info pane`、`unknown extension text file stays editable`；无头 `--snap` 截图复核文件树（`.github`、`.env`、`src`、`target`、`blob.bin`、`notes.xyz`、`pic.svg`）与二进制信息页；双语 README「项目与搜索」行同步。不发版、不改版本号。

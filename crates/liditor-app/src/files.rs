@@ -1,7 +1,7 @@
 //! Workspace scanning, file pickers and the new/rename/delete prompts.
 //!
 //! 中文模块导读（工作区文件扫描、字体列表探测、系统文件对话框与文件树增删改）：
-//! - 两大职责：① 纯函数与配置辅助（文件是否文本文件 `is_text_file`、目录遍历 `scan_files`、排序 `sort_tree_entries`、字体栈拼装 `mono_stack` 与系统已装字体枚举 `discover_local_fonts`）；② 与 `App` 交互的文件操作（打开文件/文件夹系统对话框、另存为、左侧文件树的右键新建/重命名/删除及对应的小输入框 `FsPrompt`）。
+//! - 两大职责：① 纯函数与配置辅助（文件分类 `file_kind` 与二进制嗅探 `looks_binary`、目录遍历 `scan_files`、排序 `sort_tree_entries`、字体栈拼装 `mono_stack` 与系统已装字体枚举 `discover_local_fonts`）；② 与 `App` 交互的文件操作（打开文件/文件夹系统对话框、另存为、左侧文件树的右键新建/重命名/删除及对应的小输入框 `FsPrompt`）。
 
 use std::path::{Path, PathBuf};
 
@@ -238,23 +238,20 @@ mod tests {
     }
 }
 
-/// Which files the explorer lists: every language the highlighter knows, plus common plain-text
-/// extensions. `.m` is read to tell MATLAB from Objective-C; `.mat` is binary data.
-/// 判断一个文件是否应作为文本出现在工作区列表和快速打开里：
-/// 对 `.m` 文件做特殊保护（小于 2MB 且能用 UTF-8 读入才认，排除 MATLAB 的二进制数据文件或超大文件）；**`.mat` 明确排除**（MATLAB 二进制矩阵文件！）；白名单扩展名（`txt`/`md`/`json`/`toml`/`yaml`/`env` 等无高亮语言注册的纯文本格式）直接认，其余交给 `rune_kit::syntax::lang_for_path` 判断是否为已知编程语言源码。
-pub(crate) fn is_text_file(p: &Path) -> bool {
-    let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("");
-    if ext.eq_ignore_ascii_case("m") {
-        let small = std::fs::metadata(p).map(|m| m.len() < 2 << 20).unwrap_or(false);
-        return small && std::fs::read_to_string(p).is_ok();
-    }
-    if ext.eq_ignore_ascii_case("mat") {
-        return false;
-    }
-    if matches!(ext.to_ascii_lowercase().as_str(), "txt" | "lock" | "mermaid" | "csv" | "tsv" | "log" | "env" | "md" | "json" | "toml" | "yml" | "yaml") {
-        return true;
-    }
-    rune_kit::syntax::lang_for_path(&p.to_string_lossy()).is_some()
+/// Well-known extensionless / dot-prefixed text files that editors should treat as text.
+const KNOWN_TEXT_NAMES: &[&str] = &[
+    "makefile", "dockerfile", "containerfile", "justfile", "procfile", "gemfile", "rakefile", "vagrantfile", "license",
+    "licence", "copying", "readme", "changelog", "authors", "notice", ".gitignore", ".gitattributes", ".editorconfig",
+    ".env", ".npmrc", ".prettierrc", ".eslintrc", ".babelrc", ".dockerignore",
+];
+
+fn is_text_extension(ext: &str) -> bool {
+    matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "txt" | "lock" | "mermaid" | "csv" | "tsv" | "log" | "env" | "md" | "markdown" | "json" | "jsonc" | "toml"
+            | "yml" | "yaml" | "ini" | "cfg" | "conf" | "properties" | "xml" | "html" | "htm" | "css" | "scss" | "less"
+            | "m" | "mm"
+    )
 }
 
 /// Image formats the built-in image viewer can decode (PNG/JPEG/GIF/WebP/BMP/ICO/AVIF/JXL/SVG).
@@ -263,9 +260,53 @@ pub(crate) fn is_image_file(p: &Path) -> bool {
     matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico" | "svg" | "svgz" | "avif" | "jxl")
 }
 
-/// Files the explorer and quick open list: text documents plus decodable images.
-pub(crate) fn is_listed_file(p: &Path) -> bool {
-    is_text_file(p) || is_image_file(p)
+/// Coarse file category used by the explorer (badges and row styling) and by `App::open`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FileKind {
+    /// Known text / source file (editable in the code editor).
+    Text,
+    /// Decodable image shown by the read-only image viewer.
+    Image,
+    /// Everything else: opaque/binary files (shown read-only) or unknown text formats.
+    Other,
+}
+
+/// Classify a file by name/extension only (no content read) so tree rows can call it every frame.
+pub(crate) fn file_kind(p: &Path) -> FileKind {
+    if is_image_file(p) {
+        return FileKind::Image;
+    }
+    let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("").to_ascii_lowercase();
+    if KNOWN_TEXT_NAMES.contains(&name.as_str()) {
+        return FileKind::Text;
+    }
+    let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("");
+    if is_text_extension(ext) || rune_kit::syntax::lang_for_path(&p.to_string_lossy()).is_some() {
+        return FileKind::Text;
+    }
+    FileKind::Other
+}
+
+/// Heuristic binary sniff for files without a known text extension: NUL bytes or a high share of
+/// control bytes in the first 8 KiB mean "do not decode as text".
+pub(crate) fn looks_binary(bytes: &[u8]) -> bool {
+    let head = &bytes[..bytes.len().min(8192)];
+    if head.is_empty() {
+        return false;
+    }
+    if head.contains(&0) {
+        return true;
+    }
+    let control = head.iter().filter(|b| **b < 0x09 || (**b > 0x0D && **b < 0x20)).count();
+    control * 10 > head.len()
+}
+
+/// Read up to 8 KiB of `path` and run [`looks_binary`].
+pub(crate) fn file_looks_binary(path: &Path) -> bool {
+    use std::io::Read;
+    let mut head = [0u8; 8192];
+    let n = std::fs::File::open(path).and_then(|mut f| f.read(&mut head)).unwrap_or(0);
+    looks_binary(&head[..n])
 }
 
 /// Order explorer entries: directories first, then by name ascending or newest modified first.
@@ -299,10 +340,12 @@ pub(crate) fn size_label(bytes: u64) -> String {
     }
 }
 
-/// Scan the workspace for text files (capped at 600, hidden/gitignored paths skipped).
-/// 递归扫描工作区收集文本文件列表：调用 `core::glob::walk_files`（内部遵循忽略目录如 `.git`/`target`/`node_modules`，最多收 600 个文件、最大深度 5 层），再过滤掉非文本文件——限制数量与深度保证超大仓库（如 Linux 内核源码）也不会一扫就卡死。
+/// Scan the workspace for files (capped at 600, hidden/gitignored paths skipped) for quick open,
+/// the explorer count and default-file selection. The explorer tree itself reads directories
+/// lazily and shows every entry except `.git`.
+/// 递归扫描工作区收集文件列表：调用 `core::glob::walk_files`（遵循 `.gitignore`，跳过 `.git`/`target`/`node_modules` 与隐藏项，最多 600 个文件、最大深度 5 层），不再按扩展名白名单过滤。
 pub(crate) fn scan_files(root: &Path) -> Vec<PathBuf> {
-    walk_files(root, 600, Some(5)).into_iter().filter(|p| is_listed_file(p)).collect()
+    walk_files(root, 600, Some(5)).into_iter().collect()
 }
 
 pub(crate) fn name_of(path: &Path) -> String {
@@ -554,4 +597,30 @@ pub(crate) fn fs_prompt_title(lang: liditor_core::config::Language, kind: FsKind
             FsKind::Delete => "fs.delete",
         },
     )
+}
+
+#[cfg(test)]
+mod kind_tests {
+    use super::*;
+
+    #[test]
+    fn classifies_known_text_images_and_other_files() {
+        assert_eq!(file_kind(Path::new("src/main.rs")), FileKind::Text);
+        assert_eq!(file_kind(Path::new("README.md")), FileKind::Text);
+        assert_eq!(file_kind(Path::new("Makefile")), FileKind::Text);
+        assert_eq!(file_kind(Path::new(".gitignore")), FileKind::Text);
+        assert_eq!(file_kind(Path::new("data.csv")), FileKind::Text);
+        assert_eq!(file_kind(Path::new("logo.png")), FileKind::Image);
+        assert_eq!(file_kind(Path::new("diagram.svg")), FileKind::Image);
+        assert_eq!(file_kind(Path::new("archive.zip")), FileKind::Other);
+        assert_eq!(file_kind(Path::new("notes.xyz")), FileKind::Other);
+    }
+
+    #[test]
+    fn binary_sniff_flags_nul_and_control_bytes() {
+        assert!(!looks_binary(b""));
+        assert!(!looks_binary("fn main() {}\n你好\n".as_bytes()));
+        assert!(looks_binary(b"PK\x03\x04\x14\x00\x00\x00"));
+        assert!(looks_binary(&[1, 2, 3, 4, 5, 6, 7, 8, b'a']));
+    }
 }

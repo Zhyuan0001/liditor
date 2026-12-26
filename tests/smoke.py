@@ -2422,6 +2422,33 @@ CASES = [
         "at": 2.0,
         "has": ['"key": "image-preview"', '"key": "image-preview-el"', "8 × 5", "PNG"],
     },
+    {
+        # The explorer lists every file (hidden, unknown, binary) and distinguishes them by style.
+        "name": "explorer lists hidden unknown and binary files",
+        "extra": {"notes.xyz": "custom text\n", ".env": "KEY=value\n"},
+        "extra_hex": {"blob.bin": "0001020304050607"},
+        "events": [],
+        "at": 1.4,
+        "has": ['"key": "tree-file-blob.bin"', '"key": "tree-file-notes.xyz"', '"key": "tree-file-.env"'],
+    },
+    {
+        # Binary files open in the read-only info pane instead of lossy text.
+        "name": "binary file opens in the read-only info pane",
+        "extra_hex": {"blob.bin": "0001020304050607"},
+        "events": [*open_by_palette("blob", 0.2)],
+        "at": 1.5,
+        "has": ['"key": "binary-preview"', '"key": "binary-card"', '"key": "binary-message"', "blob.bin", "二进制文件，无法以文本方式显示"],
+        "lacks": ['"key": "md-view-group"'],
+    },
+    {
+        # Unknown-extension text files still open in the normal editor.
+        "name": "unknown extension text file stays editable",
+        "extra": {"custom.xyz": "custom text\n"},
+        "events": [*open_by_palette("custom", 0.2)],
+        "at": 1.4,
+        "has": ["custom.xyz"],
+        "value_has": ["custom text"],
+    },
 
 ]
 
