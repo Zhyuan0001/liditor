@@ -80,13 +80,16 @@ jobs:
           CARGO_PROFILE_RELEASE_DEBUG: "false"
           CARGO_PROFILE_RELEASE_STRIP: symbols
         run: cargo build --release -p liditor-app --features rune/tooling
-      - name: Headless smoke on release-profile build (no pyright)
+      # Publish gate: run a representative subset against the release binary (the full --fast
+      # suite already runs in ci on every main push/PR). Unbuffered output + a 20-minute cap so a
+      # stalled release binary can never hang publishing indefinitely.
+      - name: Headless smoke on release-profile build (release gate, no pyright)
         run: |
           set -o pipefail
           ICD=$(ls /usr/share/vulkan/icd.d/*lvp*.json 2>/dev/null | head -1)
           echo "using ICD: $ICD"
           if ! VK_ICD_FILENAMES="$ICD" VK_DRIVER_FILES="$ICD" \
-            python3 tests/smoke.py target/release/liditor --fast 2>&1 | tee smoke-release.log; then
+            timeout 1200 python3 -u tests/smoke.py target/release/liditor --fast --release-gate 2>&1 | tee smoke-release.log; then
             bash scripts/ci-failure-annotations.sh smoke-release.log
             exit 1
           fi

@@ -2453,11 +2453,40 @@ CASES = [
 ]
 
 
+# Representative subset run against the release-profile binary during publishing. The full
+# suite runs in CI on every push/PR; this gate only proves the packaged release tooling works.
+RELEASE_GATE = [
+    "cli opens file at line and column",
+    "csv table preview renders parsed cells",
+    "tsv table preview toggles",
+    "image preview renders SVG",
+    "image preview decodes PNG",
+    "explorer lists hidden unknown",
+    "binary file opens in the read-only",
+    "unknown extension text file",
+    "sticky scroll pins",
+    "minimap hover previews",
+    "markdown preview mode renders rich content",
+    "status bar shows position",
+    "save inserts a final newline",
+    "source control stages a file and commits it",
+    "f12 jumps to the definition",
+]
+
+
 def main():
+    try:
+        sys.stdout.reconfigure(line_buffering=True)
+    except Exception:
+        pass
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     fast = "--fast" in sys.argv  # skip the pyright cases, which take minutes each
+    release_gate = "--release-gate" in sys.argv
     only = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--only=")), None)
     cases = [c for c in CASES if only is None or only.lower() in c["name"].lower()]
+    if release_gate:
+        cases = [c for c in cases if any(k in c["name"].lower() for k in RELEASE_GATE)]
+        print(f"release gate: {len(cases)} representative cases")
     binary = args[0] if args else "target/debug/liditor"
     if not os.path.exists(binary):
         sys.exit(f"binary not found: {binary}\nbuild it first: cargo build -p liditor-app")
