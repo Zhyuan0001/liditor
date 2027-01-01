@@ -649,3 +649,9 @@ python3 tests/smoke.py "$CARGO_TARGET_DIR/debug/liditor" --only="multi cursor"
 - **文件分类**：`files::FileKind::{Text, Image, Other}` + `file_kind`（只按名称/扩展名判断，避免树每帧读文件内容）；`looks_binary` / `file_looks_binary`（前 8 KiB 含 NUL 或控制字符比例高判为二进制）。资源管理器中文本文件保留彩色语言徽标，图片显示图片图标，其余文件显示淡色通用文件图标 + 名称变淡 + 悬停提示。
 - **二进制安全打开**：`Doc.binary` 字段；`App::open` 对 `FileKind::Other` 且内容为二进制的文件创建只读二进制文档，不使用文本解码器，改由新增 `views/binary.rs` 显示文件图标、名称、大小/格式与「二进制文件，无法以文本方式显示」信息页；未知扩展名的文本文件（如 `.xyz`）仍走普通文本编辑器；状态栏对图片/二进制隐藏行列、编码、换行等文本芯片，语言槽分别显示「图片 / 二进制」；`reload_from_disk` 对图片/二进制只刷新时间戳；`Ctrl+E` 对二进制忽略。
 - **测试**：新增 `kind_tests`（分类与二进制嗅探 2 条）；冒烟新增 `explorer lists hidden unknown and binary files`、`binary file opens in the read-only info pane`、`unknown extension text file stays editable`；无头 `--snap` 截图复核文件树（`.github`、`.env`、`src`、`target`、`blob.bin`、`notes.xyz`、`pic.svg`）与二进制信息页；双语 README「项目与搜索」行同步。不发版、不改版本号。
+
+### 第六十五批：发布前小打磨与 v0.7.0 准备（2027-01-01）
+
+- **打磨**：资源管理器文件计数加 tooltip（`sidebar.file_count_tip`，说明是遵循 `.gitignore` 的索引文件数，树里仍显示其余文件）；快速打开文件列表复用 `sidebar::file_badge_for_kind` 增加文本语言徽标 / 图片图标 / 淡色通用图标；`CODE_WALKTHROUGH` 双语补齐 `cli.rs`、`views/table.rs / image.rs / binary.rs` 速查行、演示前清单改为支持命令行打开并提示准备 CSV/图片/二进制/`.env` 演示 fixture、新增 Q23–Q26（CLI、粘性滚动与小地图、CSV/TSV 表格、图片/二进制/全文件资源管理器），单测数量更新为 218；导读行号用 `check-doc-links.py --fix` 刷新。
+- **版本与发布准备**：`Cargo.toml` / `Cargo.lock` 五个 crate → **0.7.0**；`CHANGELOG.md` 新增 v0.7.0（2027-01-01）双语条目；新增 `release-notes/v0.7.0.md` 双语发布说明；README 双语校验示例文件名更新为 0.7.0（启动实测表仍保留 v0.6.3 口径）；`.release-trigger` 更新触发便携包发布。
+- 发布工作流（`release-portable.yml`）会自动先跑全工作区单测、构建生产包、另跑 release 冒烟、校验 SHA256 再发布 `v0.7.0`；`publish` 仅 `main` 执行。

@@ -98,7 +98,7 @@ sha256sum -c SHA256SUMS.txt
 
 ```powershell
 # Windows PowerShell
-Get-FileHash .\liditor-0.6.3-windows-x64-portable.zip -Algorithm SHA256
+Get-FileHash .\liditor-0.7.0-windows-x64-portable.zip -Algorithm SHA256
 ```
 
 ## 命令行

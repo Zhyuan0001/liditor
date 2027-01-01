@@ -45,7 +45,7 @@
 
 | Crate | 核心职责 | 关键文件入口 | 安全性约束 | 演示讲解优先级 |
 | --- | --- | --- | --- | --- |
-| `liditor-core` | 纯逻辑底层积木，不依赖 GUI：文本偏移/最小 diff、编码嗅探与原子写、保注释 TOML 配置、搜索/模糊匹配、折叠计算、glob 遍历、防死锁子进程执行器 | [`lib.rs`](../crates/liditor-core/src/lib.rs#L1)、[`encoding.rs`](../crates/liditor-core/src/encoding.rs#L1)、[`config.rs`](../crates/liditor-core/src/config.rs#L1)、[`process.rs`](../crates/liditor-core/src/process.rs#L1) | 纯安全 Rust | ★★★★★（UTF-8/UTF-16、编码与原子写必讲） |
+| `liditor-core` | 纯逻辑底层积木，不依赖 GUI：文本偏移/最小 diff、编码嗅探与原子写、保注释 TOML 配置、搜索/模糊匹配、折叠计算、glob 遍历、防死锁子进程执行器、CSV/TSV 解析 | [`lib.rs`](../crates/liditor-core/src/lib.rs#L1)、[`encoding.rs`](../crates/liditor-core/src/encoding.rs#L1)、[`config.rs`](../crates/liditor-core/src/config.rs#L1)、[`process.rs`](../crates/liditor-core/src/process.rs#L1) | 纯安全 Rust | ★★★★★（UTF-8/UTF-16、编码与原子写必讲） |
 | `liditor-editor` | 编辑器纯操作层：`TextEdit` 上的行移动/多光标/缩进/注释操作、折叠到显示模型的映射、装饰 span 计算 | [`lib.rs`](../crates/liditor-editor/src/lib.rs#L1)、[`ops.rs`](../crates/liditor-editor/src/ops.rs#L1)、[`folding.rs`](../crates/liditor-editor/src/folding.rs#L1) | `#![forbid(unsafe_code)]` | ★★★（说明 `TextEdit` 怎么被操作即可） |
 | `liditor-lsp` | LSP 客户端库：JSON-RPC `Content-Length` 分帧、双后台读写线程与 channel 通信、`SyncTracker` 握手状态、LSP 协议类型与 `WorkspaceEdit` 应用、语言服务器默认表 | [`client.rs`](../crates/liditor-lsp/src/client.rs#L1)、[`protocol.rs`](../crates/liditor-lsp/src/protocol.rs#L1)、[`lang.rs`](../crates/liditor-lsp/src/lang.rs#L1) | `#![forbid(unsafe_code)]` | ★★★★★（协议分帧与同步握手很出彩） |
 | `liditor-ui` | 主题色板与毛玻璃材质参数、命令定义总表 `COMMANDS`、中英双语词条表与 `tr`、通用小控件与矢量图标 | [`lib.rs`](../crates/liditor-ui/src/lib.rs#L1)、[`theme.rs`](../crates/liditor-ui/src/theme.rs#L1)、[`commands.rs`](../crates/liditor-ui/src/commands.rs#L1) | `#![forbid(unsafe_code)]` | ★★★（讲主题令牌与双语切换很直观） |
@@ -69,10 +69,12 @@
 | `vim_ops.rs` | [`vim_ops.rs`](../crates/liditor-app/src/vim_ops.rs#L1) | Vim 状态机、文本对象、块插入单次撤销、Ex 命令 |
 | `git.rs` | [`git.rs`](../crates/liditor-app/src/git.rs#L1) | porcelain v2 解析、LCS 部分暂存补丁、空树与提交拓扑图 |
 | `git_worker.rs` | [`git_worker.rs`](../crates/liditor-app/src/git_worker.rs#L1) | Git 后台专用线程与请求/事件通道 |
-| `files.rs` | [`files.rs`](../crates/liditor-app/src/files.rs#L1) | 文件扫描、字体探测、文件树安全重命名/删除 |
+| `files.rs` | [`files.rs`](../crates/liditor-app/src/files.rs#L1) | 文件分类（文本/图片/其他）与二进制嗅探、扫描、字体探测、文件树安全重命名/删除 |
+| `cli.rs` | [`cli.rs`](../crates/liditor-app/src/cli.rs#L1) | 命令行 `path[:line[:col]]` / `-` / `--version` 解析与工作区根推断 |
 | `session_ops.rs` | [`session_ops.rs`](../crates/liditor-app/src/session_ops.rs#L1) | 会话恢复、Hot Exit 备份、本地历史与磁盘重载 |
 | `menu.rs / diag.rs / brand.rs / icon_rgba.rs` | [`menu.rs / diag.rs / brand.rs / icon_rgba.rs`](../crates/liditor-app/src/menu.rs#L1) | 菜单声明与动态文案 / 诊断日志 / 内嵌 Logo |
 | `views/` | [`views/`](../crates/liditor-app/src/views/mod.rs#L1) | 全部 UI 视图：根装配、编辑器、外壳、侧栏、overlays/ 弹窗 |
+| `views/table.rs / image.rs / binary.rs` | [`table.rs`](../crates/liditor-app/src/views/table.rs#L1)、[`image.rs`](../crates/liditor-app/src/views/image.rs#L1)、[`binary.rs`](../crates/liditor-app/src/views/binary.rs#L1) | CSV/TSV 表格预览、图片/SVG 查看器、二进制只读信息页 |
 ## 3. 核心数据结构速查表（上场前看这一节就够了）
 
 ### 先分清三个最容易混淆的「Text/Edit/Position」概念（老师最爱问！）
@@ -200,8 +202,8 @@
 
 ### 演示前 5 分钟准备清单（必看！少走弯路）
 
-1. **不要用 `liditor 某文件路径` 位置参数打开文件**——Liditor 不支持命令行位置文件参数（`main.rs` 只认 `--diag`）！正确方式：先 `cd` 到你的演示项目目录再启动 `./liditor`（或设环境变量 `LIDITOR_ROOT=/path/to/demo` 后启动），然后用 **`Ctrl+O` 开文件、`Ctrl+Shift+O` 开文件夹、`Ctrl+P` 模糊搜文件**。
-2. **提前准备好演示工作区**：在一个干净的 Git 仓库里预先制造「已暂存一部分 + 工作区再改几行」的文件（方便演示 Staged / Changes 分组和按行暂存）；准备两个以上打开的标签（方便演示分栏、前进后退、切换标签后的 LSP 防串台）。
+1. **可以直接用命令行打开目标**：`liditor 项目目录`（作为工作区）、`liditor src/main.rs:42:8`（打开并跳到行列）、`liditor -`（读标准输入）或 `--version`；也可以先 `cd` 到演示项目目录再启动 `./liditor`（或设 `LIDITOR_ROOT=/path/to/demo`），然后用 **`Ctrl+O` 开文件、`Ctrl+Shift+O` 开文件夹、`Ctrl+P` 模糊搜文件**。
+2. **提前准备好演示工作区**：在一个干净的 Git 仓库里预先制造「已暂存一部分 + 工作区再改几行」的文件（方便演示 Staged / Changes 分组和按行暂存）；准备两个以上打开的标签（方便演示分栏、前进后退、切换标签后的 LSP 防串台）；再放一份 `data.csv`、`pic.svg`/`shot.png`、一个二进制文件与 `.env`（演示表格预览、图片查看器、资源管理器全文件与二进制只读页）。
 3. **LSP 提前热身**：如果演示 Python/Rust/C++ 的 F12 和补全，提前打开对应语言文件等 2~3 秒让 `pyright`/`rust-analyzer`/`clangd` 完成 `initialize` 握手（握手完成前请求按钮不会空发）。如果现场没装 LSP 也没关系，直接演示内置语法高亮、本地 `lightweight_definition` 兜底跳转、离线代码片段（`fn` + Tab）和 Vim/搜索/Git。
 4. **字体与缩放**：演示大屏建议 `Ctrl+,` 在设置里把界面缩放调到 125%~150% 或代码字号调大，确保后排老师看得清；想知道某次操作耗时可以带 `--diag` 启动看性能日志。
 5. **两个顺手测试**：`Ctrl+Shift+P` 命令面板里输入 `>` 后能看到**中英双语并列**的命令名（解释 i18n 表共用同一 key）；按 `Ctrl+Z` 前故意多做一步可撤回的块插入，现场展示撤销粒度。
@@ -210,14 +212,14 @@
 
 | 时间段 | 屏幕上做什么操作 | 切去打开的代码位置（点击直达） | 口述要点（可以直接照着说） |
 | --- | --- | --- | --- |
-| 0:00–1:30 | 启动 Liditor（当前目录作为工作区），打开一个项目源文件；展示启动快、界面干净、左上角中英文可切 | [`main`](../crates/liditor-app/src/main.rs#L48)、[`init`](../crates/liditor-app/src/app.rs#L1281)、[`set_language`](../crates/liditor-app/src/app.rs#L1165)、[`tr`](../crates/liditor-ui/src/i18n.rs#L845) | 「Liditor 是介于记事本和 IDE 之间的原生 Rust 编辑器，基于 Rune 渲染，无 Electron/无遥测，单文件便携运行。整个程序只有一个 `App` 状态源，`view` 根据它画界面。」 |
+| 0:00–1:30 | 启动 Liditor（当前目录作为工作区），打开一个项目源文件；展示启动快、界面干净、左上角中英文可切 | [`main`](../crates/liditor-app/src/main.rs#L48)、[`init`](../crates/liditor-app/src/app.rs#L1281)、[`set_language`](../crates/liditor-app/src/app.rs#L1165)、[`tr`](../crates/liditor-ui/src/i18n.rs#L846) | 「Liditor 是介于记事本和 IDE 之间的原生 Rust 编辑器，基于 Rune 渲染，无 Electron/无遥测，单文件便携运行。整个程序只有一个 `App` 状态源，`view` 根据它画界面。」 |
 | 1:30–4:00 | 在 `config.toml` 里手加一行中文注释，通过设置面板（Ctrl+,）改主题/字体大小，再按 Ctrl+S 保存 `config.toml`：注释没丢且配置热重载；演示 GBK/编码菜单或另存 | [`save_value`](../crates/liditor-core/src/config.rs#L1214)、[`set_top_level`](../crates/liditor-core/src/config.rs#L1169)、[`persist`](../crates/liditor-app/src/app.rs#L692)、[`save_doc_at`](../crates/liditor-app/src/app.rs#L1855)、[`write_bytes_atomic`](../crates/liditor-core/src/encoding.rs#L211) | 「配置不是暴力序列化覆盖，而是行级替换保住用户注释；写盘按原编码/EOL/BOM 编码并做原子写，乱码风险文件直接只读保护。」 |
 | 4:00–7:00 | LSP 联动演示：输入触发补全（展示自动 import），F12 跳定义，Alt+← 跳回，F2 重命名跨文件符号，故意打错代码看 Problems 面板实时报错；若现场没装 LSP 就展示本地轻量跳转兜底并说明 | [`ensure_lsp`](../crates/liditor-app/src/lsp_ops.rs#L75)、[`request_completion`](../crates/liditor-app/src/lsp_ops.rs#L693)、[`handle_lsp_response`](../crates/liditor-app/src/lsp_ops.rs#L262)、[`accept_completion`](../crates/liditor-app/src/lsp_ops.rs#L1395)、[`plan_completion_edit`](../crates/liditor-app/src/lsp_ops.rs#L2151)、[`open_location`](../crates/liditor-app/src/lsp_ops.rs#L1551)、[`apply_workspace_edit_inner`](../crates/liditor-app/src/lsp_ops.rs#L1110)、[`lightweight_definition`](../crates/liditor-app/src/fallback.rs#L75) | 「最麻烦的不是把请求发出去，而是异步响应别串台：我们用 `(client_key, id)`、来源 URI 核对和弹窗代际号 `popup_gen` 三重隔离，再用 `undo_group` 把补全和自动 import 合成一步撤销。」 |
 | 7:00–9:30 | Ctrl+Shift+F 全局搜索某函数名（看实时进度），输入替换词点「预览替换」看红绿对照再确认；Ctrl+P 快速打开，Ctrl+\ 分栏，Markdown 文件按 Ctrl+E 切分屏预览 | [`start_project_search`](../crates/liditor-app/src/search_ops.rs#L576)、[`poll_search`](../crates/liditor-app/src/search_ops.rs#L655)、[`build_replace_preview`](../crates/liditor-app/src/search_ops.rs#L821)、[`replace_in_project`](../crates/liditor-app/src/search_ops.rs#L704)、[`palette_command_hits`](../crates/liditor-app/src/search_ops.rs#L216)、[`open_split`](../crates/liditor-app/src/app.rs#L2327)、[`preview_pane`](../crates/liditor-app/src/views/editor.rs#L1050) | 「跨文件替换预览和执行共用同一数据源；打开的脏缓冲区在内存替换保 dirty 可一次撤销，磁盘文件保护编码原子写。分栏存的是文档下标引用而非复制文件。」 |
-| 9:30–12:30 | 切到 Source Control 侧栏：展示改动文件、点 Diff 视图、**勾选某几行点部分暂存**、提交框写消息提交；切分支弹窗看彩色提交分支拓扑图 | [`source_control`](../crates/liditor-app/src/views/sidebar.rs#L725)、[`diff_view`](../crates/liditor-app/src/views/overlays/modals.rs#L485)、[`git_toggle_hunk_line`](../crates/liditor-app/src/git.rs#L1827)、[`partial_hunk_patch`](../crates/liditor-app/src/git.rs#L471)、[`apply_cached_patch`](../crates/liditor-app/src/git.rs#L605)、[`parse_log`](../crates/liditor-app/src/git.rs#L701)、[`poll_git`](../crates/liditor-app/src/git.rs#L1465) | 「所有 git 命令都在 `liditor-git` 后台线程跑，状态查询加 `--no-optional-locks` 绝不锁用户的 git。按行暂存用 LCS 动态规划重新拼合法补丁喂给 `git apply --cached`。」 |
+| 9:30–12:30 | 切到 Source Control 侧栏：展示改动文件、点 Diff 视图、**勾选某几行点部分暂存**、提交框写消息提交；切分支弹窗看彩色提交分支拓扑图 | [`source_control`](../crates/liditor-app/src/views/sidebar.rs#L731)、[`diff_view`](../crates/liditor-app/src/views/overlays/modals.rs#L485)、[`git_toggle_hunk_line`](../crates/liditor-app/src/git.rs#L1827)、[`partial_hunk_patch`](../crates/liditor-app/src/git.rs#L471)、[`apply_cached_patch`](../crates/liditor-app/src/git.rs#L605)、[`parse_log`](../crates/liditor-app/src/git.rs#L701)、[`poll_git`](../crates/liditor-app/src/git.rs#L1465) | 「所有 git 命令都在 `liditor-git` 后台线程跑，状态查询加 `--no-optional-locks` 绝不锁用户的 git。按行暂存用 LCS 动态规划重新拼合法补丁喂给 `git apply --cached`。」 |
 | 12:30–14:00 | 开启 Vim（Ctrl+Alt+V）：`ci"` 改引号内容、`3dd` 删三行、Ctrl+V 选列块按 `I` 插 `//` 按 Esc 后按 `u` 一次撤回整块；点状态栏 Vim 模式徽标或主题切换看毛玻璃外观 | [`vim_cmd`](../crates/liditor-app/src/vim_ops.rs#L484)、[`vim_object_range`](../crates/liditor-app/src/vim_ops.rs#L1114)、[`vim_apply_op`](../crates/liditor-app/src/vim_ops.rs#L1236)、[`vim_block_insert_finish`](../crates/liditor-app/src/vim_ops.rs#L188)、[`glass_card`](../crates/liditor-app/src/views/mod.rs#L697) | 「Vim 用操作符 × 动作/文本对象正交拆解；块插入收进单个 `undo_group` 一次撤销。毛玻璃是背景模糊、半透明填充、渐变高光描边和多层阴影实时合成的。」 |
 | 14:00–15:00 | 收尾总结架构并回答提问；若老师要求现场看结构，打开 `docs/CODE_WALKTHROUGH.md` 第 2 节的 crate 依赖图与本文件第 5 节调用链 | [`App`](../crates/liditor-app/src/app.rs#L293)、[`poll`](../crates/liditor-app/src/app.rs#L2436)、[`view`](../crates/liditor-app/src/views/mod.rs#L29) | 「一句话总结架构：底层纯逻辑拆在 `liditor-core` 方便单测，协议在 `liditor-lsp`，文本操作在 `liditor-editor`，UI 配色和文案在 `liditor-ui`，所有组装和异步编排收敛在 `liditor-app` 的 `App` 与 `poll`。」 |
-## 7. 老师高频追问 Q&A（22 题，附一句话回答与代码链接）
+## 7. 老师高频追问 Q&A（26 题，附一句话回答与代码链接）
 
 回答技巧：**先用一句话给结论，再用一个类比或关键函数名佐证，需要时再点开代码行指给老师看**。下面每题都配好了直达代码链接。
 
@@ -314,13 +316,29 @@ Liditor 在 [`run_command_with_timeout`](../crates/liditor-core/src/process.rs#L
 
 现在的做法是：① 入口处统一把 `\r\n` 和孤立 `\r` 归一为 `\n`（LSP 侧在 [`apply_text_edits`](../crates/liditor-lsp/src/protocol.rs#L930)，外部格式化在 [`apply_external_format_result`](../crates/liditor-app/src/fallback.rs#L186)（由 `run_external_format_cmd` 在收到子进程结果后调用），同时用 `String::from_utf8` 严格校验拒绝非 UTF-8 字节流、保留空输出护栏防把代码清成空白）；② 用 [`text_diff`](../crates/liditor-core/src/text.rs#L231)（公共前后缀剥离）只替换**最小差异区间**，一次撤销完整还原；③ 用 [`map_caret_after_replace`](../crates/liditor-core/src/text.rs#L268) 按「编辑前不动、编辑后按长度差平移、区间内部落到插入末尾」映射光标并 `clamp_char_boundary` 对齐 UTF-8 边界。LSP 格式化应用入口见 [`apply_text_edits_at`](../crates/liditor-app/src/lsp_ops.rs#L1012)。
 
+### Q23. `liditor path:line:col`、`liditor -` 和 `--version` 是怎么实现的？工作区根目录怎么推断？
+
+`main.rs` 在启动最早直接处理 `--version`/`-V` 与正式构建的 `--help`/`-h`（避免拉起窗口）；其余位置参数从 `rune::extra_args()` 读取——Rune 的工具参数（`--script`/`--tree` 等）先被剥离，单测构建下 `app_args()` 恒为空，避免 `cargo test` 的过滤词被当成文件名。`cli.rs` 的 [`parse_open_args`](../crates/liditor-app/src/cli.rs#L31) 跳过 `--` 选项；[`split_line_col`](../crates/liditor-app/src/cli.rs#L48) 从右侧最多剥掉两段数字（保留 Windows 盘符 `C:\...`）；[`resolve_root`](../crates/liditor-app/src/cli.rs#L67) 在未设 `LIDITOR_ROOT` 时按目标推断工作区（目录→该目录、cwd 外文件→父目录、cwd 内→cwd）；[`open_cli_targets`](../crates/liditor-app/src/cli.rs#L90) 依次打开文件或把 `-` 的标准输入读入未命名缓冲区，再通过 `goto_line_col` 跳行并设置 `cli_scroll`，让 `poll` 用 `scroll_to_y` 把目标行滚到视口顶部。
+
+### Q24. 粘性滚动与滚动时刷新是怎么做到不滞后、不错位的？小地图悬停预览怎么着色？
+
+吸顶作用域头由 [`sticky_scope_lines`](../crates/liditor-app/src/editor_ops.rs#L476) 计算：滚动偏移先经 [`top_display_line`](../crates/liditor-app/src/editor_ops.rs#L521) 扣掉 CodeEditor 顶部 8pt 内边距再按行高取整（避免真实标题还露在顶端就被提前吸顶重复），再经 `model_line_at_display` 跨过折叠区映射模型行，沿折叠作用域链取最多 3 层标题。`on_vertical_scroll` 回调更新共享偏移并唤醒一帧，滚动动画停止后 `poll` 按最终偏移重算 `sticky_headers`。渲染层 [`sticky_scroll`](../crates/liditor-app/src/views/editor.rs#L241) 用与编辑区相同的等宽字体、按 gutter+代码列对齐，并复用 `minimap::preview_lines` 给标题做语法着色。小地图悬停卡片 [`minimap_preview`](../crates/liditor-app/src/views/editor.rs#L798) 复用 [`preview_lines`](../crates/liditor-editor/src/minimap.rs#L119) 取上下文窗口、保留跨行注释/字符串高亮，目标行加强调条、底色与强调色行号。
+
+### Q25. CSV/TSV 表格预览怎么解析？为什么不会把大文件拖垮？
+
+`liditor-core::delimited` 的 [`parse_table`](../crates/liditor-core/src/delimited.rs#L25) 用状态机解析：双引号字段可含分隔符、换行与 `""` 转义，兼容 `\n`/`\r\n`/`\r`，达到行/列预算立即停止并置 `truncated_*` 标志；`views/table.rs` 的 [`table_preview`](../crates/liditor-app/src/views/table.rs#L19) 最多渲染 200 行 × 24 列网格（首行表头高亮、行号列、隔行底色、格线、双向滚动），截断时顶部给出提示；`Ctrl+E` 或标签栏按钮在源代码与表格间切换（`toggle_preview` 按 Markdown / CSV / TSV 分发）。
+
+### Q26. 图片/SVG 预览与二进制文件、资源管理器全文件显示是怎么配合的？
+
+资源管理器 [`collect_entries`](../crates/liditor-app/src/views/sidebar.rs#L455) 不再按扩展名白名单过滤，除 `.git` 外列出全部文件/目录；[`file_kind`](../crates/liditor-app/src/files.rs#L275) 只按名称/扩展名区分 Text/Image/Other，分别显示语言徽标、图片图标、淡色通用图标。打开图片（[`is_image_file`](../crates/liditor-app/src/files.rs#L258)）进入 [`image_preview`](../crates/liditor-app/src/views/image.rs#L14)：`ImageCache::file_scaled` 后台解码（SVG 矢量光栅化），工具条显示原始尺寸与格式，支持缩放/适应/1:1 与双向滚动；解码句柄由 `App.image_handles` 强持有，避免视图重建时句柄释放导致任务取消。其它文件先用 [`file_looks_binary`](../crates/liditor-app/src/files.rs#L305) 嗅探前 8 KiB（NUL 或控制字符比例），二进制进入只读 [`binary_preview`](../crates/liditor-app/src/views/binary.rs#L11) 信息页，未知扩展名的文本仍正常在编辑器打开。
+
 ## 8. 测试与质量保障速览
 
 讲代码最后可以提一句工程质量（证明这不是只能跑一次的玩具项目）：
 
 | 质量维度 | 本仓库做法与规模 | 验证命令 / 位置 |
 | --- | --- | --- |
-| Rust 单元测试 | workspace 5 个 crate 共 **约 200 个 `#[test]`**（可用 `cargo test --workspace` 完整复现）：覆盖编码/EOL/BOM 往返、TOML 注释保留、UTF-8/UTF-16 换算、LSP URI 与编辑顺序、Vim 块插入撤销、LCS 部分暂存补丁，以及外部进程通信/超时、格式化 EOL 与光标、UTF-8 边界安全 | `cargo test --workspace` |
+| Rust 单元测试 | workspace 5 个 crate 共 **218 个 `#[test]`**（可用 `cargo test --workspace` 完整复现）：覆盖编码/EOL/BOM 往返、TOML 注释保留、UTF-8/UTF-16 换算、LSP URI 与编辑顺序、Vim 块插入撤销、LCS 部分暂存补丁，以及外部进程通信/超时、格式化 EOL 与光标、UTF-8 边界安全 | `cargo test --workspace` |
 | 纯函数单元测试可测性 | 把易错的字符串/编码/偏移/补丁计算抽成不依赖 `App` 的纯函数放在 `liditor-core` 和 `git.rs`/`lsp_ops.rs` 自由函数里，秒级无窗口跑测试 | [`decode`](../crates/liditor-core/src/encoding.rs#L117)、[`partial_hunk_patch`](../crates/liditor-app/src/git.rs#L471)、[`plan_completion_edit`](../crates/liditor-app/src/lsp_ops.rs#L2151) |
 | 无头 UI 冒烟测试 | `tests/smoke.py` 启动真实二进制窗口，在无显示环境下模拟按键/鼠标/菜单点击验证行为（含真实 LSP 集成冒烟与假 LSP 脚本 `fake_lsp.py`） | `python3 tests/smoke.py target/debug/liditor --fast`（脚本在仓库 `tests/` 目录） |
 | 跨平台 CI | GitHub Actions `build.yml` 在 Linux（含真实 `pyright` F12 跳定义 live 测试）和 Windows（`cargo test --workspace`）双平台跑测试 | `.github/workflows/build.yml`（仓库内直接查看） |

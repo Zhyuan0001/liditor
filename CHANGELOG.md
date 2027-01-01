@@ -16,6 +16,31 @@ Every released version lists concise **English** highlights first, followed by *
 
 ---
 
+## v0.7.0 — 2027-01-01
+
+[GitHub Release](https://github.com/Zhyuan0001/liditor/releases/tag/v0.7.0) · Licence: **MITNC-1.0** · Archives: `liditor-0.7.0-*`
+Standalone bilingual file: [`release-notes/v0.7.0.md`](./release-notes/v0.7.0.md)
+
+**English**
+
+- **Command line:** `liditor path[:line[:col]]` opens a file (or folder as workspace) and scrolls the target line into view; `liditor -` reads standard input into an untitled buffer; `--version` / `-V` (and `--help` in production builds) print version/usage. Workspace root is inferred from the target when `LIDITOR_ROOT` is unset. (4 CLI unit tests + 3 smoke cases.)
+- **Editor reliability:** Markdown preview now schedules a trailing-edge wake inside the 180 ms throttle so the last edit is never lost; LaTeX math rendering warms the sandbox/font caches, distinguishes deterministic vs transient failures, retries up to 3 times with backoff (Rune patch 0008), and clears `Failed` entries when previews rest; headless `--settle` readiness replaces fixed sleeps in smoke tests.
+- **Sticky Scroll & minimap:** sticky scope headers subtract the editor's 8 pt top padding before mapping display lines (no early/duplicate pinning), refresh once after scroll animation settles, align with the gutter/code column and use syntax-coloured labels; the minimap hover card shows a syntax-highlighted context window with an accent bar, tinted row and accent line number on the target line and a wider card.
+- **CSV/TSV table preview:** `Ctrl+E` or the tab-bar Source/Table buttons toggle a read-only grid (header row, row numbers, alternating rows, grid lines, two-way scrolling); quoted fields support delimiters, newlines and `""` escapes; previews are capped at 200 rows × 24 columns with a truncation note.
+- **Image / SVG viewer:** PNG, JPEG, GIF, WebP, BMP, ICO, AVIF, JXL and SVG files open in a read-only viewer (SVG rasterized from vector) with natural dimensions/format in the toolbar, zoom out/in, Fit, 1:1, `Ctrl+wheel` zoom and two-way scrolling.
+- **Explorer shows everything:** all workspace files and folders (only `.git` stays hidden) with visual distinction — coloured language badges for text, a picture icon for images, and a muted generic icon for other/binary files; binary files open in a read-only info pane instead of lossy text, while unknown-extension text files still open in the editor; `.tsv` is now listed in the workspace index.
+- **Engineering & docs:** CI only runs on `main` pushes and PRs with concurrency cancellation, pinned checkout SHAs, full-workspace unit tests, release-profile smoke tests and checksum verification before publishing; actions upgraded to Node 24; bilingual release notes are generated from `release-notes/v<version>.md`; added `scripts/bench-startup.py` and `scripts/check-doc-links.py`; bilingual README metrics/policies and the 26-question code walkthrough updated; repository consolidated to a single `main` branch.
+
+**简体中文**
+
+- **命令行：** `liditor path[:line[:col]]` 打开文件（或把文件夹作为工作区）并把目标行滚到视口顶部；`liditor -` 从标准输入读入未命名缓冲区；`--version` / `-V`（正式构建还有 `--help`）打印版本/用法。未设置 `LIDITOR_ROOT` 时按目标推断工作区根。含 4 条 CLI 单测与 3 条冒烟。
+- **编辑可靠性：** Markdown 预览在 180 ms 节流窗口内安排尾部唤醒，不再丢失最后一次编辑；LaTeX 数学渲染预热沙箱/字体缓存，区分确定性/瞬时失败并最多退避重试 3 次（Rune 补丁 0008），所有预览休息后清理 `Failed` 缓存；无头 `--settle` 就绪等待替代冒烟里的固定 sleep。
+- **粘性滚动与小地图：** 吸顶标题先扣除编辑区 8pt 顶内边距再换算显示行（不再提前吸顶或重复盖住标题），滚动动画结束后再刷新一帧，按 gutter/代码列对齐并语法着色；小地图悬停卡片显示语法着色的上下文窗口，目标行带强调条、底色与强调色行号，卡片加宽。
+- **CSV/TSV 表格预览：** `Ctrl+E` 或标签栏「源代码 / 表格」按钮切换只读网格（表头行、行号列、隔行底色、格线、双向滚动）；引号字段支持分隔符、换行与 `""` 转义；最多预览 200 行 × 24 列并提示截断。
+- **图片 / SVG 查看器：** PNG、JPEG、GIF、WebP、BMP、ICO、AVIF、JXL、SVG 在只读查看器中打开（SVG 由矢量光栅化），工具条显示原始尺寸/格式，支持缩小/放大/适应/1:1、`Ctrl+滚轮` 缩放与双向滚动。
+- **资源管理器显示全部文件：** 除 `.git` 外列出所有文件/文件夹并用样式区分——文本用彩色语言徽标、图片用图片图标、其他/二进制用淡色通用图标；二进制进入只读信息页而不再按文本解码成乱码，未知扩展名的文本仍可在编辑器打开；工作区索引补齐 `.tsv`。
+- **工程与文档：** CI 仅在 `main` 推送与 PR 触发并按 ref 取消旧跑，checkout 固定 SHA；发布前强制执行全工作区单测、release 冒烟与 SHA256 校验；actions 升级到 Node 24；Release 正文自动读取 `release-notes/v<版本>.md` 生成双语；新增 `scripts/bench-startup.py` 与 `scripts/check-doc-links.py`；双语 README 指标/政策与 26 题代码导读更新；仓库统一为单一 `main` 分支。
+
 ## v0.6.3 — 2026-12-24
 
 [GitHub Release](https://github.com/Zhyuan0001/liditor/releases/tag/v0.6.3) · Licence: **MITNC-1.0** · Archives: `liditor-0.6.3-*`

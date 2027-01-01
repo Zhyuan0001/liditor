@@ -131,6 +131,7 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
     ("sidebar.open_file", "打开文件", "Open File"),
     ("sidebar.empty_hint", "选择文件夹或文件开始编辑", "Open a folder or a file to start"),
     ("sidebar.filter_placeholder", "按名称过滤…", "Filter by name…"),
+    ("sidebar.file_count_tip", "工作区索引文件数（遵循 .gitignore；资源管理器仍显示其余文件）", "Indexed workspace files (honours .gitignore; the explorer still lists the rest)"),
     ("sidebar.outline_empty", "没有可显示的符号", "No symbols to show"),
     ("sidebar.outline_filter", "过滤符号…", "Filter symbols…"),
     ("sidebar.scm_clean", "没有更改", "No changes"),

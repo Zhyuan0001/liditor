@@ -219,7 +219,13 @@ fn explorer(s: &App, t: &tok::Theme) -> El {
         .gap(1.0)
         .padding(8.0)
         .child(text(folder_name).font(type_::SECTION).color(t.text).grow(1.0))
-        .child(text(format!("{}", s.files.len())).font(type_::SECTION).color(t.text_secondary.alpha(0.65)).padding(4.0))
+        .child(
+            el()
+                .key("sidebar-file-count")
+                .padding(4.0)
+                .help(s.t("sidebar.file_count_tip").to_string())
+                .child(text(format!("{}", s.files.len())).font(type_::SECTION).color(t.text_secondary.alpha(0.65))),
+        )
         .child(tree_button("tree-new-file", s.t("sidebar.new_file"), &liditor_ui::icons::NEW_FILE, &p, t, move |s: &mut App, tx: &mut Tx| {
             s.open_fs_prompt(FsKind::NewFile, target_file.clone(), "untitled.md", tx);
         }))
@@ -438,7 +444,7 @@ struct TreeEntry {
 
 /// Icon / badge for an explorer file row: image files get the picture glyph, known text files
 /// keep their coloured language badge, and other/binary files get a muted generic file icon.
-fn tree_file_badge(kind: FileKind, name: &str, p: &theme::Palette, sf: &theme::Surface, t: &tok::Theme, icons: bool) -> El {
+pub(crate) fn file_badge_for_kind(kind: FileKind, name: &str, p: &theme::Palette, sf: &theme::Surface, t: &tok::Theme, icons: bool) -> El {
     match kind {
         FileKind::Other => el().size(16.0, 16.0).center().child(rune::icon(&glyphs::FILE, 15.0).color(t.text_secondary.alpha(0.5))),
         _ => if icons { file_badge(name, p, sf) } else { el().size(16.0, 16.0) },
@@ -526,7 +532,7 @@ fn tree_row(s: &App, e: &TreeEntry, t: &tok::Theme, p: &theme::Palette, sf: &the
         ));
     } else {
         r = r.child(el().size(14.0, 14.0));
-        r = r.child(tree_file_badge(e.kind, &e.name, p, sf, t, s.config.file_icons));
+        r = r.child(file_badge_for_kind(e.kind, &e.name, p, sf, t, s.config.file_icons));
     }
     let is_other = !e.dir && e.kind == FileKind::Other;
     let name_color = if is_other {
@@ -613,7 +619,7 @@ fn filtered_tree(s: &App, q: &str, t: &tok::Theme) -> El {
         }
         r = r.child(el().size(14.0, 14.0));
         let kind = file_kind(path);
-        r = r.child(tree_file_badge(kind, &name, &p, &sf, t, s.config.file_icons));
+        r = r.child(file_badge_for_kind(kind, &name, &p, &sf, t, s.config.file_icons));
         let name_color = if kind == FileKind::Other {
             if selected || open { t.text_secondary } else { t.text_secondary.alpha(0.55) }
         } else if selected || open {
